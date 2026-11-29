@@ -1,8 +1,8 @@
 import type {
+	OperationProgress,
 	RecoveryCandidatesDto,
 	RecoveryDecisions,
 	RecoveryPlan,
-	RecoveryProgress,
 	RecoveryReport
 } from '@/api/recovery'
 import {
@@ -32,7 +32,7 @@ export interface RecoveryClient {
 	discard(): Promise<boolean>
 
 	/** Подписка на прогресс восстановления. */
-	progress(handler: (progress: RecoveryProgress) => void): Promise<() => void>
+	progress(handler: (progress: OperationProgress) => void): Promise<() => void>
 
 	/** Перезагружает интерфейс после восстановления. */
 	reload(): void

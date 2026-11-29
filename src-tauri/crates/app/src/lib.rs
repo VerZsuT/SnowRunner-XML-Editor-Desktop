@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod archive;
+pub mod backups;
 pub mod changes;
 pub mod config;
 pub mod defaults;

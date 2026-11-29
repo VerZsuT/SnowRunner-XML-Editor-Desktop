@@ -37,7 +37,14 @@ pub struct WatcherState {
 
 impl WatcherState {
 	/// Наблюдает за файлами; пустой список выключает watcher.
-	pub fn watch(&self, app: &AppHandle, paths: Vec<PathBuf>) -> Result<(), notify::Error> {
+	///
+	/// `on_change` вызывается из потока watcher после debounce, когда события
+	/// утихли: один вызов на пачку изменений.
+	pub fn watch(
+		&self,
+		paths: Vec<PathBuf>,
+		on_change: impl Fn(Vec<String>) + Send + Sync + 'static,
+	) -> Result<(), notify::Error> {
 		*self.inner.lock().unwrap_or_else(|error| error.into_inner()) = None;
 		self.pending
 			.lock()
@@ -62,7 +69,7 @@ impl WatcherState {
 		let watched = Arc::clone(&self.watched);
 		let pending = Arc::clone(&self.pending);
 		let scheduled = Arc::clone(&self.scheduled);
-		let handle = app.clone();
+		let on_change: Arc<dyn Fn(Vec<String>) + Send + Sync> = Arc::new(on_change);
 		let mut watcher =
 			notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
 				let Ok(event) = result else {
@@ -101,7 +108,7 @@ impl WatcherState {
 
 				let pending = Arc::clone(&pending);
 				let scheduled = Arc::clone(&scheduled);
-				let handle = handle.clone();
+				let on_change = Arc::clone(&on_change);
 
 				thread::spawn(move || {
 					thread::sleep(Duration::from_millis(150));
@@ -120,13 +127,12 @@ impl WatcherState {
 						return;
 					}
 
-					let _ = DocumentsChanged {
-						paths: paths
+					on_change(
+						paths
 							.into_iter()
 							.map(|path| path.to_string_lossy().into_owned())
 							.collect(),
-					}
-					.emit(&handle);
+					);
 				});
 			})?;
 
@@ -154,6 +160,14 @@ pub fn watch_documents(
 	paths: Vec<String>,
 ) -> AppResult<()> {
 	watcher
-		.watch(&app, paths.into_iter().map(PathBuf::from).collect())
+		.watch(
+			paths.into_iter().map(PathBuf::from).collect(),
+			move |paths| {
+				let _ = DocumentsChanged { paths }.emit(&app);
+			},
+		)
 		.map_err(CommandError::internal)
 }
+
+#[cfg(test)]
+mod tests;

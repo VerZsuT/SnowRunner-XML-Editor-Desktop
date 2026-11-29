@@ -100,6 +100,22 @@ export const en: Locale = {
 		cancel: 'Cancel'
 	},
 
+	/** Background operation with the archive and documents. */
+	operations: {
+		title: 'Operation in progress',
+		unpack: 'Unpacking the archive',
+		refresh: 'Re-reading the archive',
+		update: 'Updating the archive',
+		save: 'Saving documents',
+		sync: 'Syncing mods',
+		recovery: 'Restoring parameters',
+		archive: 'Building the archive…',
+		files: '{} of {}',
+		cancel: 'Cancel',
+		cancelled: 'Operation cancelled. Steps already completed are kept.',
+		busy: 'Another operation is already running: wait for it to finish.'
+	},
+
 	/** Restoring parameters after a game update. */
 	recovery: {
 		title: 'Restore parameters',
@@ -200,6 +216,21 @@ export const en: Locale = {
 		loadError: 'Failed to read the settings'
 	},
 
+	/** Archive copies. */
+	backups: {
+		title: 'Archive copies',
+		empty: 'No archive copies',
+		dated: 'Dated copy',
+		original: '1.4.0',
+		size: 'Size',
+		date: 'Date',
+		restore: 'Restore',
+		refresh: 'Refresh',
+		confirm: 'Restore this copy?',
+		confirmText: 'The initial.pak file will be replaced by the selected copy and re-read immediately. Open documents must be saved.',
+		done: 'Files restored: {}'
+	},
+
 	/** Программные настройки. */
 	settings: {
 		title: 'Settings',
@@ -207,7 +238,9 @@ export const en: Locale = {
 		updates: 'Update the program',
 		mods: 'Edit modifications',
 		advanced: 'Advanced mode',
-		portable: 'Portable mode'
+		portable: 'Portable mode',
+		backupLimit: 'Archive copies to keep',
+		backupLimitHint: 'Each copy is a complete initial.pak'
 	},
 
 	/** 1.4.0 data import. */
@@ -374,7 +407,14 @@ export const en: Locale = {
 		scoutTrailers: 'Scout trailers',
 		truckTrailers: 'Conventional trailers',
 		add: 'Add',
-		remove: 'Delete'
+		remove: 'Delete',
+		externalChange: {
+			title: 'File changed outside the editor',
+			text: 'A file of an open document has changed on disk. Reload it from disk or keep your unsaved changes?',
+			reload: 'Reload from disk',
+			keep: 'Keep mine',
+			files: 'Changed files'
+		}
 	},
 
 	updateAlert: {
@@ -388,6 +428,11 @@ export const en: Locale = {
 		downloaded: 'Download complete. Starting the installer...',
 		downloadError: 'Failed to download the update',
 		close: 'Close'
+	},
+
+	/** Interface error messages. */
+	errors: {
+		dirty: 'Save changes in open documents first'
 	},
 
 	whatsNew: {
@@ -438,7 +483,9 @@ export const en: Locale = {
 			fuelConsumptionDesc: 'Basic fuel consumption of the gearbox',
 			idleFuelConsumption: 'IDLE fuel consumption',
 			idleFuelConsumptionDesc: 'Fuel consumption multiplier when the car is stationary with the engine running',
+			minBreakFreq: 'Min. break frequency',
 			minBreakFreqDesc: 'The minimum frequency of transmission failure, at the moment when the strength has reached a critical threshold',
+			maxBreakFreq: 'Max. break frequency',
 			maxBreakFreqDesc: 'The maximum frequency of transmission failure, at the moment when the strength is approaching zero'
 		},
 
@@ -463,6 +510,7 @@ export const en: Locale = {
 		},
 
 		suspension: {
+			wheelType: 'Wheel type',
 			height: 'Height',
 			heightDesc: 'Suspension height',
 			strength: 'Strength',
@@ -483,6 +531,7 @@ export const en: Locale = {
 			damageCapacityDesc: 'The amount of possible damage to the suspension',
 			criticalDamageThreshold: 'Critical damage threshold',
 			criticalDamageThresholdDesc: 'Suspension Critical Damage Threshold',
+			brokenWheelDamageMultiplier: 'Broken wheel damage multiplier',
 			brokenWheelDamageMultiplierDesc: 'The coefficient of increase in suspension damage with a punctured wheel'
 		},
 
@@ -506,11 +555,27 @@ export const en: Locale = {
 			torqueDesc: 'Type of wheel drive',
 			steeringAngle: 'Steering angle',
 			steeringAngleDesc: 'The maximum angle of rotation of the wheel when taxiing',
+			steeringCastor: 'Tilt angle',
 			steeringCastorDesc: 'The angle of inclination of the wheel in the direction of rotation',
 			suspensionHeight: 'Suspension height',
 			suspensionHeightDesc: 'Wheel suspension height',
 			suspensionStrength: 'Suspension strength',
 			suspensionStrengthDesc: 'Wheel suspension stiffness'
+		},
+
+		wheels: {
+			damageCapacity: 'Damage capacity',
+			radius: 'Radius',
+			width: 'Width',
+			radiusRear: 'Rear wheel radius',
+			widthRear: 'Rear wheel width'
+		},
+
+		wheel: {
+			mass: 'Mass',
+			radius: 'Radius',
+			width: 'Width',
+			damageCapacity: 'Damage capacity'
 		},
 
 		truckData: {
@@ -548,6 +613,12 @@ export const en: Locale = {
 			quantityDesc: 'Number of cargo slots'
 		},
 
+		addonSocket: {
+			names: 'Addon names',
+			namesBlock: 'Blocked addons',
+			defaultAddon: 'Default addon'
+		},
+
 		compatibleWheels: {
 			scale: 'Wheel size',
 			type: 'Name'
@@ -571,7 +642,8 @@ export const en: Locale = {
 			uiDesc: 'Description',
 			uiDescDesc: 'Description of the item',
 			uiName: 'Name',
-			uiNameDesc: 'Name of the item'
+			uiNameDesc: 'Name of the item',
+			uiIcon328x458: 'Icon'
 		},
 
 		physicsBody: {
@@ -584,7 +656,9 @@ export const en: Locale = {
 		},
 
 		tire: {
-			name: 'Name'
+			name: 'Name',
+			mass: 'Mass',
+			rearMassScale: 'Mass scale'
 		},
 
 		wheelFriction: {

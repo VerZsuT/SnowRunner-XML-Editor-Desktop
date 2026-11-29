@@ -89,4 +89,19 @@ fn отсутствующие_поля_получают_значения_по_у
 
 	assert_eq!(config.initial_path.as_deref(), Some("C:/game/initial.pak"));
 	assert!(config.use_mods);
+	assert_eq!(config.backup_limit, 3, "число бэкапов по умолчанию — 3");
+}
+
+#[test]
+fn число_бэкапов_приводится_к_диапазону() {
+	for (written, expected) in [(0_u8, 1_u8), (1, 1), (3, 3), (20, 20), (21, 20), (255, 20)] {
+		let mut config = Config {
+			backup_limit: written,
+			..Config::default()
+		};
+
+		config.sanitize_backup_limit();
+
+		assert_eq!(config.backup_limit, expected, "записано {written}");
+	}
 }

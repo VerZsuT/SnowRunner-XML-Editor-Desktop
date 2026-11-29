@@ -14,6 +14,7 @@ fn entry(name: &str, path: &str) -> ModEntry {
 		name: name.to_owned(),
 		path: path.to_owned(),
 		size: 1.0,
+		crc32: None,
 	}
 }
 
@@ -138,6 +139,7 @@ fn write_mod_pak(path: &Path, files: &[(&str, &[u8])]) {
 			changed: Vec::new(),
 			appended,
 		},
+		|_, _| {},
 	)
 	.unwrap();
 }
@@ -209,4 +211,139 @@ fn битый_список_даёт_пустой() {
 	fs::write(dir.join("mods.json"), "{").unwrap();
 
 	assert!(Mods::load(dir.join("mods.json")).entries().is_empty());
+}
+
+/// Запись мода по пути к готовому `.pak`.
+fn pak_entry(pak: &Path, name: &str) -> ModEntry {
+	let size = fs::metadata(pak).unwrap().len() as f64;
+
+	ModEntry {
+		file_name: format!("{name}.pak"),
+		name: name.to_owned(),
+		path: pak.to_string_lossy().into_owned(),
+		size,
+		crc32: None,
+	}
+}
+
+#[test]
+fn sync_rebuilds_only_when_crc_or_size_changes() {
+	let dir = work_dir();
+	let target = dir.join("modsTemp");
+	let pak = dir.join("mod.pak");
+
+	write_mod_pak(&pak, &[("classes\\truck.xml", b"AAAA")]);
+
+	let (synced, cancelled) = sync(
+		std::slice::from_ref(&pak_entry(&pak, "mod")),
+		&target,
+		|| false,
+		|_, _, _| {},
+	);
+
+	assert!(!cancelled);
+	assert_eq!(synced.len(), 1);
+	assert_eq!(
+		fs::read(target.join("mod/classes/truck.xml")).unwrap(),
+		b"AAAA"
+	);
+	let crc = synced[0].crc32.expect("CRC записан при распаковке");
+
+	// Тот же `.pak`: каталог не пересобирается, лишний файл остаётся.
+	fs::write(target.join("mod/stale.txt"), b"stale").unwrap();
+
+	let (again, cancelled) = sync(&synced, &target, || false, |_, _, _| {});
+
+	assert!(!cancelled);
+	assert_eq!(again[0].crc32, Some(crc));
+	assert!(
+		target.join("mod/stale.txt").exists(),
+		"неизменённый мод не пересобирается"
+	);
+
+	// Другой `.pak` того же размера: проверка по размеру его не видит.
+	let size_before = fs::metadata(&pak).unwrap().len();
+	write_mod_pak(&pak, &[("classes\\truck.xml", b"BBBB")]);
+	assert_eq!(fs::metadata(&pak).unwrap().len(), size_before);
+
+	let (rebuilt, cancelled) = sync(&again, &target, || false, |_, _, _| {});
+
+	assert!(!cancelled);
+	assert_ne!(rebuilt[0].crc32, Some(crc), "CRC изменился");
+	assert_eq!(
+		fs::read(target.join("mod/classes/truck.xml")).unwrap(),
+		b"BBBB"
+	);
+	assert!(
+		!target.join("mod/stale.txt").exists(),
+		"изменённый мод пересобран целиком"
+	);
+
+	let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sync_writes_crc_for_old_entry_without_it() {
+	let dir = work_dir();
+	let target = dir.join("modsTemp");
+	let pak = dir.join("mod.pak");
+
+	write_mod_pak(&pak, &[("classes\\truck.xml", b"AAAA")]);
+
+	// Старый mods.json: размер совпадает, CRC нет — нужна одна пересборка.
+	assert!(!target.join("mod").is_dir());
+	unpack(&pak, &target, "mod").unwrap();
+	fs::write(target.join("mod/stale.txt"), b"stale").unwrap();
+
+	let old = pak_entry(&pak, "mod");
+	let (synced, cancelled) = sync(std::slice::from_ref(&old), &target, || false, |_, _, _| {});
+
+	assert!(!cancelled);
+	assert!(synced[0].crc32.is_some(), "CRC записан после пересборки");
+	assert!(
+		!target.join("mod/stale.txt").exists(),
+		"запись без CRC пересобирается один раз"
+	);
+
+	let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sync_cancels_between_mods() {
+	let dir = work_dir();
+	let target = dir.join("modsTemp");
+	let first = dir.join("first.pak");
+	let second = dir.join("second.pak");
+
+	write_mod_pak(&first, &[("classes\\a.xml", b"A")]);
+	write_mod_pak(&second, &[("classes\\b.xml", b"B")]);
+
+	let entries = vec![pak_entry(&first, "first"), pak_entry(&second, "second")];
+	let mut calls = 0usize;
+	let mut progress = Vec::new();
+	let (synced, cancelled) = sync(
+		&entries,
+		&target,
+		|| {
+			calls += 1;
+
+			calls > 1
+		},
+		|done, total, name| progress.push((done, total, name.to_owned())),
+	);
+
+	assert!(cancelled, "отмена должна вернуть true");
+	assert_eq!(synced.len(), 2, "список модов сохраняется целиком");
+	assert!(target.join("first/classes/a.xml").is_file());
+	assert!(
+		!target.join("second").exists(),
+		"мод после отмены не распаковывается"
+	);
+	assert_eq!(
+		progress,
+		vec![(1, 2, "first".to_owned())],
+		"прогресс содержит имя мода"
+	);
+
+	let _ = fs::remove_dir_all(&dir);
 }

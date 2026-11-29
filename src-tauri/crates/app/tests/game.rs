@@ -1,51 +1,42 @@
-//! Тест доступа к файлам игры на фикстуре `initialpak/`.
+//! Тест доступа к файлам игры на фикстуре.
 //!
-//! Каталог `initialpak/` не хранится в репозитории, поэтому при его отсутствии
-//! тест пропускается с сообщением и не выполняет проверок.
+//! Дерево игры даёт [`GameFixture`]: синтетическое из репозитория или локальное
+//! `initialpak/`. Проверки используют имена файлов, которые есть в обоих
+//! деревьях, поэтому тест выполняется и на машине с игрой, и без неё.
 
-use std::path::{Path, PathBuf};
+mod common;
+mod fixture;
 
-use sxmle_app::game::{GameDirs, GameError, GameFiles};
+use std::path::Path;
 
-/// Каталоги игры из фикстуры.
-fn dirs() -> Option<GameDirs> {
-	let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../initialpak/[media]");
-	let classes = media.join("classes");
-
-	classes.is_dir().then(|| GameDirs {
-		root: media.clone(),
-		classes,
-		templates: media.join("_templates"),
-		dlc: media.join("_dlc"),
-		mods: PathBuf::from("нет"),
-	})
-}
+use fixture::GameFixture;
+use sxmle_app::game::GameError;
 
 #[test]
 fn находит_траки_и_двигатели_фикстуры() {
-	let Some(dirs) = dirs() else {
-		eprintln!("фикстура отсутствует, тест пропущен");
-
-		return;
-	};
-	let files = GameFiles::new(dirs, None);
+	let fixture = GameFixture::new("game-vehicles");
+	let files = fixture.files();
 	let trucks = files.vehicle_files(false).unwrap();
+	let trailers = files.vehicle_files(true).unwrap();
 
-	assert_eq!(
-		trucks.iter().filter(|file| file.dlc.is_none()).count(),
-		42,
-		"основных траков фикстуры: {}",
-		trucks.len()
+	assert!(!trucks.is_empty(), "основные траки не найдены");
+	assert!(!trailers.is_empty(), "прицепы не найдены");
+	assert!(
+		trucks.iter().any(|file| file.dlc.is_some()),
+		"трак из DLC не попал в список"
 	);
-	assert!(trucks.iter().any(|file| file.name == "ank_mk38"));
+	assert!(
+		trucks
+			.iter()
+			.any(|file| file.name == "ank_mk38" && file.dlc.is_none())
+	);
 	assert!(
 		!trucks
 			.iter()
-			.any(|file| file.name == "scout_trailer_flatbed_1")
+			.any(|file| file.name == "scout_trailer_flatbed_1"),
+		"прицеп попал в список траков"
 	);
 	assert!(files.resolve("trucks", "missing_truck").is_none());
-
-	let trailers = files.vehicle_files(true).unwrap();
 
 	assert!(
 		trailers
@@ -53,9 +44,10 @@ fn находит_траки_и_двигатели_фикстуры() {
 			.any(|file| file.name == "scout_trailer_flatbed_1" && file.dlc.is_none())
 	);
 	assert!(!trailers.iter().any(|file| file.name == "ank_mk38"));
-	assert!(trailers.iter().any(
-		|file| file.name == "semitrailer_fishing_boat" && file.dlc.as_deref() == Some("dlc_10")
-	));
+	assert!(
+		trailers.iter().any(|file| file.dlc.is_some()),
+		"прицеп из DLC не попал в список"
+	);
 
 	let truck = files.open_truck("ank_mk38").unwrap();
 	let physics = truck
@@ -102,14 +94,11 @@ fn находит_траки_и_двигатели_фикстуры() {
 		other => panic!("ожидалась NotFound, получено {other:?}"),
 	}
 }
+
 #[test]
 fn открывает_остальные_сущности_фикстуры() {
-	let Some(dirs) = dirs() else {
-		eprintln!("фикстура отсутствует, тест пропущен");
-
-		return;
-	};
-	let files = GameFiles::new(dirs, None);
+	let fixture = GameFixture::new("game-entities");
+	let files = fixture.files();
 
 	let gearboxes = files.open_gearboxes("gearboxes_scouts").unwrap();
 
@@ -161,12 +150,8 @@ fn открывает_остальные_сущности_фикстуры() {
 
 #[test]
 fn перечисляет_аддоны_трака() {
-	let Some(dirs) = dirs() else {
-		eprintln!("фикстура отсутствует, тест пропущен");
-
-		return;
-	};
-	let files = GameFiles::new(dirs, None);
+	let fixture = GameFixture::new("game-addons");
+	let files = fixture.files();
 	let addons = files.addon_files("ank_mk38").unwrap();
 
 	assert!(!addons.is_empty());
@@ -203,12 +188,8 @@ fn перечисляет_аддоны_трака() {
 
 #[test]
 fn аддон_наследует_сокет_из_родителя() {
-	let Some(dirs) = dirs() else {
-		eprintln!("фикстура отсутствует, тест пропущен");
-
-		return;
-	};
-	let files = GameFiles::new(dirs, None);
+	let fixture = GameFixture::new("game-addon-inherit");
+	let files = fixture.files();
 	let addons = files.addon_files("ank_mk38").unwrap();
 	let snorkel = addons
 		.iter()

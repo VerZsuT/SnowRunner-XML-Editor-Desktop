@@ -117,4 +117,5 @@ npm run tauri:dev
 * Документы — в `docs/`, по одной теме на файл.
 * Ссылки на код — относительные.
 * Не копируйте сюда `bindings.ts` и не дублируйте таблицу команд.
-* Исторические файлы (`MIGRATION-PLAN.md`, `.env.example`, `AGENTS.md`) не являются спецификацией.
+* Исторический [plans/MIGRATION-PLAN.md](../plans/MIGRATION-PLAN.md) не является спецификацией;
+  `.env.example` удалён, `AGENTS.md` актуален.

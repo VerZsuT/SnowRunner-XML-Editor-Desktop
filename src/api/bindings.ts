@@ -34,6 +34,8 @@ export const commands = {
 	 *  Распаковывает файлы игры из архива в каталог данных приложения.
 	 * 
 	 *  Прежняя распаковка удаляется: новый `mainTemp` не смешивается со старым.
+	 *  Отмена между файлами возвращает `Ok` с `cancelled: true`: `mainTemp`,
+	 *  `previous_initial` и отпечаток остаются прежними.
 	 */
 	unpackInitial: (archivePath: string, options?: InvokeOptions) => typedError<UnpackResultDto, CommandError>(__TAURI_INVOKE("unpack_initial", { archivePath }, options)),
 	/**
@@ -41,17 +43,32 @@ export const commands = {
 	 * 
 	 *  `mod_name` задаёт мод: его файлы берутся из `modsTemp/<мод>`.
 	 *  Основной архив пересобирается только при совпадении отпечатка.
+	 *  Пересборка не прерывается: отмена возможна только до её начала.
 	 */
 	updateArchive: (archivePath: string, modName: string | null, options?: InvokeOptions) => typedError<UpdateResultDto, CommandError>(__TAURI_INVOKE("update_archive", { archivePath, modName }, options)),
-	/**  Делает бэкап архива в каталог данных приложения. */
-	backupArchive: (archivePath: string, suffix: string | null, options?: InvokeOptions) => typedError<string, CommandError>(__TAURI_INVOKE("backup_archive", { archivePath, suffix }, options)),
 	/**
-	 *  Восстанавливает `initial.pak` из бэкапа каталога данных.
+	 *  Делает датированную копию архива в каталоге данных приложения.
 	 * 
-	 *  Отпечаток не перезаписывается: событие несёт фактическое состояние, и обычно
-	 *  это `changed`, потому что содержимое архива уже не совпадает с распаковкой.
+	 *  Имя — `initial_<локальное время>.pak`; `backups/initial.pak` не трогается.
+	 *  После успешного создания удаляются старейшие копии сверх `backupLimit`.
 	 */
-	restoreBackup: (archivePath: string, options?: InvokeOptions) => typedError<number | null, CommandError>(__TAURI_INVOKE("restore_backup", { archivePath }, options)),
+	backupArchive: (archivePath: string, options?: InvokeOptions) => typedError<string, CommandError>(__TAURI_INVOKE("backup_archive", { archivePath }, options)),
+	/**
+	 *  Копии архива в каталоге `backups`.
+	 * 
+	 *  Всегда `Ok`: отсутствующий каталог — пустой список.
+	 */
+	backupsList: (options?: InvokeOptions) => typedError<BackupDto[], CommandError>(__TAURI_INVOKE("backups_list", undefined, options)),
+	/**
+	 *  Восстанавливает выбранную копию архива и сразу перечитывает архив.
+	 * 
+	 *  Порядок фиксирован: проверить копию → заменить архив → распаковать →
+	 *  запомнить отпечаток. `previous_initial` не создаётся и не удаляется:
+	 *  источник восстановления параметров (02) остаётся прежним.
+	 */
+	restoreBackup: (archivePath: string, name: string, options?: InvokeOptions) => typedError<RestoreResultDto, CommandError>(__TAURI_INVOKE("restore_backup", { archivePath, name }, options)),
+	/**  Отменяет идущую длительную операцию; false — отменять нечего. */
+	cancelOperation: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("cancel_operation", undefined, options),
 	/**
 	 *  Кандидаты на восстановление.
 	 * 
@@ -63,15 +80,18 @@ export const commands = {
 	recoveryPlan: (options?: InvokeOptions) => typedError<RecoveryPlan, CommandError>(__TAURI_INVOKE("recovery_plan", undefined, options)),
 	/**  Восстанавливает документы по решениям пользователя. */
 	recoverPrevious: (decisions: RecoveryDecisions, options?: InvokeOptions) => typedError<RecoveryReport, CommandError>(__TAURI_INVOKE("recover_previous", { decisions }, options)),
-	/**  Отменяет идущее восстановление; false — восстановление не идёт. */
-	cancelRecovery: (options?: InvokeOptions) => typedError<boolean, CommandError>(__TAURI_INVOKE("cancel_recovery", undefined, options)),
 	/**  Удаляет копию `previous_initial`. */
 	discardPrevious: (options?: InvokeOptions) => typedError<boolean, CommandError>(__TAURI_INVOKE("discard_previous", undefined, options)),
 	/**  Найденные каталоги 1.4.0. */
 	legacyScan: (options?: InvokeOptions) => __TAURI_INVOKE<LegacyScanDto>("legacy_scan", undefined, options),
 	/**  Проверяет каталог, выбранный вручную; `null` — данных 1.4.0 нет. */
 	legacyProbe: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<LegacyCandidateDto | null>("legacy_probe", { path }, options),
-	/**  Переносит данные 1.4.0; распаковка архива не выполняется. */
+	/**
+	 *  Переносит данные 1.4.0; распаковка архива не выполняется.
+	 * 
+	 *  Импорт — длительная операция: прогресс идёт по копируемым файлам, отмена
+	 *  между файлами оставляет уже скопированное и возвращает `cancelled: true`.
+	 */
 	legacyImport: (path: string, options?: InvokeOptions) => typedError<LegacyReportDto, CommandError>(__TAURI_INVOKE("legacy_import", { path }, options)),
 	/**  Избранные файлы. */
 	listFavorites: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("list_favorites", undefined, options),
@@ -87,10 +107,21 @@ export const commands = {
 	findMods: (options?: InvokeOptions) => __TAURI_INVOKE<ModCandidate[]>("find_mods", undefined, options),
 	/**  Добавляет `.pak` моду: распаковывает файлы игры и сохраняет запись в списке. */
 	addMod: (path: string, options?: InvokeOptions) => typedError<ModEntry[], CommandError>(__TAURI_INVOKE("add_mod", { path }, options)),
-	/**  Убирает мод из списка; `.pak` и распакованные файлы остаются на диске. */
+	/**
+	 *  Убирает мод из списка и удаляет его распакованные файлы; `.pak` остаётся.
+	 * 
+	 *  Запись списка уже удалена, поэтому ошибка удаления каталога не возвращается
+	 *  как ошибка команды: она попадает в журнал, а `.pak` можно добавить заново.
+	 */
 	removeMod: (name: string, options?: InvokeOptions) => typedError<ModEntry[], CommandError>(__TAURI_INVOKE("remove_mod", { name }, options)),
-	/**  Пересобирает распакованные файлы модов, которых нет на диске или которые изменились. */
-	syncMods: (options?: InvokeOptions) => typedError<ModEntry[], CommandError>(__TAURI_INVOKE("sync_mods", undefined, options)),
+	/**
+	 *  Пересобирает распакованные файлы модов, чей `.pak` изменился.
+	 * 
+	 *  Мод пересобирается при смене CRC32 central directory или размера; отмена
+	 *  между модами возвращает `Ok` с `cancelled: true`: уже синхронизированные
+	 *  моды остаются, список сохраняется целиком.
+	 */
+	syncMods: (options?: InvokeOptions) => typedError<SyncModsResultDto, CommandError>(__TAURI_INVOKE("sync_mods", undefined, options)),
 	/**  Траки из основной игры, DLC и модов. */
 	listTrucks: (options?: InvokeOptions) => typedError<VehicleFile[], CommandError>(__TAURI_INVOKE("list_trucks", undefined, options)),
 	/**  Прицепы из основной игры, DLC и модов. */
@@ -188,7 +219,7 @@ export const commands = {
 export const events = {
 	archiveStatusChanged: makeEvent<ArchiveStatusChanged, ArchiveStatusChanged>("archive-status-changed"),
 	documentsChanged: makeEvent<DocumentsChanged, DocumentsChanged>("documents-changed"),
-	recoveryProgress: makeEvent<RecoveryProgress, RecoveryProgress>("recovery-progress"),
+	operationProgress: makeEvent<OperationProgress, OperationProgress>("operation-progress"),
 	updateProgress: makeEvent<UpdateProgress, UpdateProgress>("update-progress"),
 };
 
@@ -313,6 +344,18 @@ export type AttrKind =
 /**  Позиция `(x; y; z)`. */
 "position";
 
+/**  Копия архива в каталоге `backups`. */
+export type BackupDto = {
+	/**  Имя файла копии. */
+	name: string,
+	/**  Размер в байтах. */
+	size: number | null,
+	/**  Время изменения в миллисекундах UNIX. */
+	modifiedMs: number | null,
+	/**  Датированная копия; `false` — `initial.pak`. */
+	dated: boolean,
+};
+
 /**  Информация о взаимодействии сущности с окружающим миром (`<GameData>`). */
 export type BaseGameData = {
 	/**  Цена. */
@@ -373,6 +416,8 @@ export type Config = {
 	openWhatsNew?: boolean,
 	/**  Расширенный режим. */
 	advancedMode?: boolean,
+	/**  Сколько датированных бэкапов хранить (1–20). */
+	backupLimit?: number,
 };
 
 /**  Кран, который устанавливается в сокет трака. */
@@ -745,6 +790,8 @@ export type LegacyReportDto = {
 	initialPath: string | null,
 	/**  Файл по `initial_path` существует. */
 	initialPathExists: boolean,
+	/**  Импорт прерван пользователем: часть данных уже скопирована. */
+	cancelled: boolean,
 };
 
 /**  Результат сканирования. */
@@ -794,6 +841,13 @@ export type ModEntry = {
 	path: string,
 	/**  Размер `.pak` при последней распаковке. */
 	size?: number | null,
+	/**
+	 *  CRC32 central directory `.pak` при последней распаковке.
+	 * 
+	 *  `None` у старых `mods.json`: первая синхронизация пересоберёт мод один раз
+	 *  и запишет CRC, дальше сравнение идёт без распаковки.
+	 */
+	crc32?: number | null,
 };
 
 /**  Результат мутации. */
@@ -808,6 +862,37 @@ export type MutationResult = {
 	value: string | null,
 	/**  Есть несохранённые правки: после мутации всегда true. */
 	dirty: boolean,
+};
+
+/**  Вид длительной операции. */
+export type OperationKind = 
+/**  Распаковка архива в `mainTemp`. */
+"unpack" | 
+/**  Перечитывание изменившегося архива. */
+"refresh" | 
+/**  Пересборка архива из распакованных файлов. */
+"updateArchive" | 
+/**  Сохранение документов в архив. */
+"saveDocuments" | 
+/**  Восстановление датированной копии архива. */
+"restore" | 
+/**  Синхронизация распакованных модов. */
+"syncMods" | 
+/**  Восстановление параметров после обновления игры. */
+"recovery" | 
+/**  Импорт данных 1.4.0. */
+"legacyImport";
+
+/**  Прогресс длительной операции. */
+export type OperationProgress = {
+	/**  Какую операцию описывает событие. */
+	operation: OperationKind,
+	/**  Сколько единиц обработано. */
+	current: number,
+	/**  Всего единиц; 0 — объём неизвестен. */
+	total: number,
+	/**  Обрабатываемый файл или мод; `null` — пересборка архива. */
+	file: string | null,
 };
 
 /**  Пути программы в виде, пригодном для webview. */
@@ -1034,16 +1119,6 @@ export type RecoveryPlanMode =
 /**  «Нет истории»: сравнение старого и нового файлов. */
 "legacy";
 
-/**  Прогресс восстановления. */
-export type RecoveryProgress = {
-	/**  Сколько файлов обработано. */
-	current: number,
-	/**  Всего файлов. */
-	total: number,
-	/**  Обрабатываемый файл; `null` — пересборка архива. */
-	file: string | null,
-};
-
 /**  Итог пересборки архива. */
 export type RecoveryRebuild = 
 /**  Пересборка не требовалась. */
@@ -1091,6 +1166,20 @@ export type RefreshResultDto = {
 	previousInitial: boolean,
 	/**  Каталог, который не удалось удалить после подмены. */
 	leftover: string | null,
+	/**  Операция прервана пользователем: архив не менялся. */
+	cancelled: boolean,
+};
+
+/**  Итог восстановления копии: архив уже заменён и перечитан. */
+export type RestoreResultDto = {
+	/**  Имя восстановленной копии. */
+	name: string,
+	/**  Сколько файлов распаковано. */
+	files: number,
+	/**  Сколько байт записано. */
+	bytes: number | null,
+	/**  Длительность операции в миллисекундах. */
+	durationMs: number,
 };
 
 /**  Результат сохранения документа. */
@@ -1147,6 +1236,14 @@ export type SwitchModeDto = {
 	dataRoot: string,
 	/**  Сколько json-файлов перенесено. */
 	copied: number,
+};
+
+/**  Итог синхронизации модов. */
+export type SyncModsResultDto = {
+	/**  Список модов после синхронизации. */
+	mods: ModEntry[],
+	/**  Синхронизация прервана пользователем: часть модов осталась как была. */
+	cancelled: boolean,
 };
 
 /**  Сцепление шины с поверхностью. */
@@ -1421,6 +1518,8 @@ export type UnpackResultDto = {
 	durationMs: number,
 	/**  Каталог, который не удалось удалить после подмены. */
 	leftover: string | null,
+	/**  Операция прервана пользователем: архив и распаковка не менялись. */
+	cancelled: boolean,
 };
 
 /**  Прогресс загрузки обновления. */

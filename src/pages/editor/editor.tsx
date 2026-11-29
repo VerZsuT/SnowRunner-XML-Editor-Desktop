@@ -8,23 +8,28 @@ import {
 	UndoOutlined
 } from '@ant-design/icons'
 import type { AddonFile, DefaultValue, GameTexts, Truck, TruckAddon } from '@/api/bindings'
-import { isArchiveChanged } from '@/api/archive'
+import { isArchiveChanged, isConflict } from '@/api/archive'
 import type { DocumentClient, DocumentSession } from '@/api/documents'
 import { DocumentSession as Session, documentClient } from '@/api/documents'
 import { openPath } from '@/api/system'
 import { loadGameTexts, translate } from '@/api/texts'
+import { describeProgress } from '@/api/operations'
 import { useArchiveGuard } from '@/components/archive-guard'
 import { Header } from '@/components/header'
+import { OperationProgressModal, useOperationProgress } from '@/components/operation-progress'
 import { useConfig } from '@/config'
 import { open, save as saveFileDialog } from '@tauri-apps/plugin-dialog'
+import { LOCALES } from '@/utilities/localization'
 import { formatString, prettyString } from '@/utilities/strings'
 import { App, Button, Dropdown, Menu, Result, Spin, Tooltip } from 'antd'
 import type { MenuProps } from 'antd'
-import { useEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { AddonDocument } from './components/addons'
 import { DefaultsProvider } from './components/defaults'
 import type { DefaultsStore, DocumentDefaults } from './components/defaults'
+import type { ExternalChangeFile } from './components/external-change'
+import { ExternalChangeDialog } from './components/external-change'
 import type { RelatedDocument } from './components/related'
 import { loadRelated } from './components/related'
 import { TrailerTable } from './components/trailer-table'
@@ -94,11 +99,19 @@ export function EditorPage({
 	const { message, modal } = App.useApp()
 	const config = useConfig()
 	const { readOnly, reportChanged } = useArchiveGuard()
+	const operations = LOCALES[config.lang].operations
+	const externalTexts = LOCALES[config.lang].editor.externalChange
+	const saveProgress = useOperationProgress(['saveDocuments'])
 	const [data, setData] = useState<EditorData | null>(null)
 	const [menuOpen, setMenuOpen] = useState(false)
 	const [error, setError] = useState<string | null>(null)
 	const [reload, setReload] = useState(0)
 	const [busy, setBusy] = useState(false)
+	const [saving, setSaving] = useState(false)
+	const [external, setExternal] = useState<{ files: ExternalChangeFile[], paths: string[] } | null>(null)
+	// Файлы, изменения которых пользователь решил не перечитывать: события watcher
+	// по ним игнорируются до сохранения, перечитывания или закрытия редактора.
+	const [ignoredPaths, setIgnoredPaths] = useState<Set<string>>(() => new Set())
 	const [gameTexts, setGameTexts] = useState<GameTexts | null>(null)
 	const [defaults, setDefaults] = useState<DefaultsStore>({})
 	const [, forceRender] = useReducer((value: number) => value + 1, 0)
@@ -161,6 +174,9 @@ export function EditorPage({
 					return
 				}
 
+				// Другой документ: решения по прежнему изменению больше не действуют.
+				setIgnoredPaths(new Set())
+				setExternal(null)
 				setData(previous => ({
 					session: current,
 					truck,
@@ -209,6 +225,55 @@ export function EditorPage({
 		].join('\u0000')
 		: ''
 
+	/** Перечитывает указанные файлы и обновляет показанные модели. */
+	const reloadPaths = useCallback(async (current: EditorData, changed: string[]) => {
+		if (changed.includes(current.session.path)) {
+			await current.session.reset()
+
+			const truck = await current.session.readTruck()
+
+			setData(previous => previous ? { ...previous, truck } : previous)
+		}
+
+		for (const item of current.related) {
+			if (!changed.includes(item.session.path)) {
+				continue
+			}
+
+			await item.session.reset()
+
+			const updated = await reloadRelated(item)
+
+			setData(previous => previous
+				? {
+					...previous,
+					related: previous.related.map(doc => doc.session.docId === updated.session.docId
+						? updated
+						: doc)
+				}
+				: previous)
+		}
+
+		for (const item of current.addons) {
+			if (!changed.includes(item.session.path)) {
+				continue
+			}
+
+			await item.session.reset()
+
+			const model = await item.session.readAddon()
+
+			setData(previous => previous
+				? {
+					...previous,
+					addons: previous.addons.map(doc => doc.session.docId === item.session.docId
+						? { ...doc, model }
+						: doc)
+				}
+				: previous)
+		}
+	}, [])
+
 	useEffect(() => {
 		dataRef.current = data
 	}, [data])
@@ -234,52 +299,41 @@ export function EditorPage({
 				return
 			}
 
+			const relevant = changed.filter(path => !ignoredPaths.has(path))
+
+			if (relevant.length === 0) {
+				return
+			}
+
+			const opened = [
+				current.session,
+				...current.related.map(item => item.session),
+				...current.addons.map(item => item.session)
+			]
+			const dirty = opened.filter(session => session.dirty && relevant.includes(session.path))
+			const clean = relevant.filter(path => !dirty.some(session => session.path === path))
+
+			// Решение по изменённым файлам принимает пользователь: правки не теряются.
+			if (dirty.length > 0) {
+				setExternal(previous => {
+					const files = [...(previous?.files ?? [])]
+
+					for (const session of dirty) {
+						if (!files.some(file => file.path === session.path)) {
+							files.push({ name: session.name, path: session.path })
+						}
+					}
+
+					return { files, paths: files.map(file => file.path) }
+				})
+			}
+
+			if (clean.length === 0) {
+				return
+			}
+
 			try {
-				if (changed.includes(current.session.path)) {
-					await current.session.reset()
-
-					const truck = await current.session.readTruck()
-
-					setData(previous => previous ? { ...previous, truck } : previous)
-				}
-
-				for (const item of current.related) {
-					if (!changed.includes(item.session.path)) {
-						continue
-					}
-
-					await item.session.reset()
-
-					const updated = await reloadRelated(item)
-
-					setData(previous => previous
-						? {
-							...previous,
-							related: previous.related.map(doc => doc.session.docId === updated.session.docId
-								? updated
-								: doc)
-						}
-						: previous)
-				}
-
-				for (const item of current.addons) {
-					if (!changed.includes(item.session.path)) {
-						continue
-					}
-
-					await item.session.reset()
-
-					const model = await item.session.readAddon()
-
-					setData(previous => previous
-						? {
-							...previous,
-							addons: previous.addons.map(doc => doc.session.docId === item.session.docId
-								? { ...doc, model }
-								: doc)
-						}
-						: previous)
-				}
+				await reloadPaths(current, clean)
 			} catch (reason) {
 				message.error(toMessage(reason))
 			}
@@ -301,7 +355,7 @@ export function EditorPage({
 			disposed = true
 			stop?.()
 		}
-	}, [client, message, watchKey])
+	}, [client, ignoredPaths, message, reloadPaths, watchKey])
 
 	// Значения по умолчанию нужны для подсказок и сброса отдельных полей.
 	useEffect(() => {
@@ -427,7 +481,11 @@ export function EditorPage({
 		}
 
 		suppressWatcher(LONG_WATCH_SUPPRESSION)
+		setIgnoredPaths(new Set())
+		setExternal(null)
 		setBusy(true)
+		setSaving(true)
+		saveProgress.reset()
 
 		try {
 			// force=true важен и для повтора после ошибки пересборки архива:
@@ -450,12 +508,15 @@ export function EditorPage({
 		} catch (reason) {
 			if (isArchiveChanged(reason)) {
 				reportChanged()
+			} else if (isConflict(reason)) {
+				message.warning(operations.busy)
 			} else {
 				message.error(toMessage(reason))
 			}
 		}
 
 		setBusy(false)
+		setSaving(false)
 		forceRender()
 	}
 
@@ -510,7 +571,11 @@ export function EditorPage({
 		}
 
 		suppressWatcher(LONG_WATCH_SUPPRESSION)
+		setIgnoredPaths(new Set())
+		setExternal(null)
 		setBusy(true)
+		setSaving(true)
+		saveProgress.reset()
 
 		try {
 			const report = await data.session.importEpf(path)
@@ -532,15 +597,48 @@ export function EditorPage({
 		} catch (reason) {
 			if (isArchiveChanged(reason)) {
 				reportChanged()
+			} else if (isConflict(reason)) {
+				message.warning(operations.busy)
 			} else {
 				message.error(toMessage(reason))
 			}
 		}
 
 		setBusy(false)
+		setSaving(false)
+	}
+
+	/** Оставляет правки: события этих путей игнорируются до сохранения. */
+	function keepExternal() {
+		setIgnoredPaths(previous => {
+			const next = new Set(previous)
+
+			for (const path of external?.paths ?? []) {
+				next.add(path)
+			}
+
+			return next
+		})
+		setExternal(null)
+	}
+
+	/** Перечитывает изменённые файлы с диска: несохранённые правки теряются. */
+	function reloadExternal() {
+		const paths = external?.paths ?? []
+		const current = dataRef.current
+
+		setExternal(null)
+
+		if (!current || paths.length === 0) {
+			return
+		}
+
+		void reloadPaths(current, paths).catch(reason => message.error(toMessage(reason)))
 	}
 
 	async function close() {
+		setIgnoredPaths(new Set())
+		setExternal(null)
 		await Promise.all(sessions.map(async session => session.close(true).catch(() => false)))
 		onBack()
 	}
@@ -552,6 +650,8 @@ export function EditorPage({
 			cancelText: texts.cancel,
 			onOk: async () => {
 				suppressWatcherUntil = Date.now() + 2000
+				setIgnoredPaths(new Set())
+				setExternal(null)
 
 				try {
 					const reports = await Promise.all(sessions.map(async session => session.resetDefaults()))
@@ -755,6 +855,29 @@ export function EditorPage({
 							: <Spin className="editor-page-spin" size="large" />}
 				</DefaultsProvider>
 			</div>
+
+			{saving && (
+				<OperationProgressModal
+					open
+					title={operations.save}
+					progress={saveProgress.progress}
+					cancellable={false}
+					cancelText={operations.cancel}
+					onCancel={() => {}}
+					text={saveProgress.progress
+						? describeProgress(saveProgress.progress, operations)
+						: operations.archive}
+				/>
+			)}
+			{external && (
+				<ExternalChangeDialog
+					open
+					files={external.files}
+					texts={externalTexts}
+					onReload={reloadExternal}
+					onKeep={keepExternal}
+				/>
+			)}
 		</div>
 	)
 }

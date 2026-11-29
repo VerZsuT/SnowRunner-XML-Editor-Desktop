@@ -1,0 +1,18 @@
+<_templates>
+	<TruckData>
+		<DlcTruckData
+			BackSteerSpeed="0.02"
+			DiffLockType="Installed"
+			Responsiveness="0.25"
+			SteerSpeed="0.04"
+		/>
+	</TruckData>
+	<Wheel>
+		<DlcWheel
+			Location="front"
+			SteeringAngle="35"
+			SteeringCastor="6"
+			Torque="default"
+		/>
+	</Wheel>
+</_templates>

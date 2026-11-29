@@ -43,7 +43,7 @@ SnowRunner XML Editor Desktop — десктопный редактор XML-фа
 | Конфигурация | [config.rs](../src-tauri/crates/app/src/config.rs) и [config.ts](../src/config.ts) |
 | Доменная модель игры | `src-tauri/crates/domain/src/game/` |
 | Сайт и автообновление | [site/README.md](../site/README.md), [site/version-info.json](../site/version-info.json) |
-| План миграции 1.x → 2.x | [MIGRATION-PLAN.md](../MIGRATION-PLAN.md) — исторический документ, не текущая спецификация |
+| План миграции 1.x → 2.x | [plans/MIGRATION-PLAN.md](../plans/MIGRATION-PLAN.md) — исторический документ, не текущая спецификация |
 
 ## Ключевые инварианты
 
@@ -64,9 +64,10 @@ SnowRunner XML Editor Desktop — десктопный редактор XML-фа
 
 ## Устаревшие следы
 
-В репозитории остались файлы эпохи 1.x и Electron: `MIGRATION-PLAN.md`, `.env.example`, `AGENTS.md`.
-Упоминания `emr-bridge`, `valtio`, `electron`, WinRAR и переменных `DEV_*` относятся к старой архитектуре;
-текущий код их не использует. Не переносите эти решения в новые задачи.
+Исторический план миграции 1.x → 2.x лежит в [plans/MIGRATION-PLAN.md](../plans/MIGRATION-PLAN.md)
+и текущей спецификацией не является; `AGENTS.md` актуален. `.env.example` удалён.
+Упоминания `emr-bridge`, `valtio`, `electron`, WinRAR и переменных `DEV_*` относятся к старой
+архитектуре; текущий код их не использует. Не переносите эти решения в новые задачи.
 
 ## Как поддерживать документы
 

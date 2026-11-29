@@ -7,6 +7,16 @@
 		gap: 12px;
 		align-items: center;
 		justify-content: center;
+
+		& + & {
+			margin-top: 12px;
+		}
+	}
+
+	&-hint {
+		display: block;
+		margin-top: 4px;
+		font-size: 12px;
 	}
 
 	&-checkboxes {

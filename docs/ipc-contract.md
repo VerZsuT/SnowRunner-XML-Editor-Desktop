@@ -36,7 +36,7 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 
 Команды без `Result` (списки и словари, которые не могут отказать) возвращают значение напрямую:
 `list_favorites`, `list_edited`, `list_mods`, `find_mods`, `game_texts`, `list_documents`,
-`dirty_documents`. Для них `call()` не нужен.
+`dirty_documents`, `cancel_operation`. Для них `call()` не нужен.
 
 ## Ошибки
 
@@ -51,7 +51,7 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 | `xml` | разбор/запись XML, кодировка | показать файл, не сохранять |
 | `invalidArgument` | плохой путь, имя мода, версия `.epf` | исправить ввод |
 | `notFound` | нет документа, файла, элемента, сокета | обновить список |
-| `conflict` | устаревшая `revision`, изменённый документ, занятое восстановление, устаревший план восстановления | перечитать/подтвердить закрытие, перестроить план |
+| `conflict` | устаревшая `revision`, изменённый документ, занятая длительная операция, устаревший план восстановления | перечитать/подтвердить закрытие, дождаться окончания операции, перестроить план |
 | `update` | сеть, HTTP, версия, загрузка | повторить позже |
 | `internal` | прочее | лог и сообщение |
 
@@ -79,7 +79,9 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 | `config` | — | `Config` |
 | `save_config` | `config` | `Config` после проверки |
 
-`save_config` сохраняет версию и тип сборки от текущего состояния, проверяет язык.
+`save_config` сохраняет версию и тип сборки от текущего состояния, проверяет язык и
+приводит `backupLimit` к диапазону 1–20. `Config.backupLimit` — сколько датированных
+копий архива хранить (по умолчанию 3).
 
 ### Архив
 
@@ -90,8 +92,9 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 | `refresh_archive` | — | `RefreshResultDto` |
 | `unpack_initial` | `archivePath` | `UnpackResultDto` |
 | `update_archive` | `archivePath`, `modName` | `UpdateResultDto` |
-| `backup_archive` | `archivePath`, `suffix` | путь бэкапа |
-| `restore_backup` | `archivePath` | число байт |
+| `backup_archive` | `archivePath` | путь созданной датированной копии |
+| `backups_list` | — | `BackupDto[]` |
+| `restore_backup` | `archivePath`, `name` | `RestoreResultDto` |
 
 Списки распаковки встроены в бинарник: `unpack-list.lst` для основного архива
 (каталог `[media]\_dlc` взят целиком, поэтому новая DLC не требует правки списка) и
@@ -107,12 +110,45 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 `refresh_archive` перечитывает выбранный архив основным списком, уносит прежний
 `mainTemp` в `previous_initial`, очищает реестр документов и пишет отпечаток.
 `unpack_initial` делает то же без сохранения прежнего каталога; оба возвращают
-`leftover` — каталог, который не удалось удалить.
+`leftover` — каталог, который не удалось удалить, и `cancelled`: отмена между файлами
+возвращает `Ok`, при этом `mainTemp`, `previous_initial` и отпечаток не меняются.
 
 `update_archive` с `modName = null` пересобирает основной архив только при совпадении
-отпечатка и записывает новый; для мода отпечаток не используется. `restore_backup`
-отпечаток не перезаписывает. Ошибка `archiveChanged` означает, что архив изменился или
-его отпечатка нет: запись не выполнена.
+отпечатка и записывает новый; для мода отпечаток не используется. Пересборка не
+прерывается: отмена возможна только до её начала (`conflict`). Ошибка `archiveChanged`
+означает, что архив изменился или его отпечатка нет: запись не выполнена.
+
+`backup_archive` создаёт `backups/initial_<локальное время>.pak` и не трогает
+`backups/initial.pak`; после успешного создания удаляются старейшие копии сверх
+`config.backupLimit` (1–20, по умолчанию 3). `backups_list` всегда `Ok`: отсутствующий
+каталог — пустой список. `restore_backup` проверяет имя и структуру копии, заменяет
+`archive_path`, сразу перечитывает архив (`unpack_and_remember`) и пишет отпечаток `ok`;
+`previous_initial` не создаётся и не удаляется. При непустом `documents().dirty()` —
+`conflict`; отмены нет. DTO:
+
+* `BackupDto { name, size, modifiedMs, dated }`: `dated = false` — `initial.pak`.
+* `RestoreResultDto { name, files, bytes, durationMs }` — архив уже заменён и перечитан.
+
+### Длительные операции
+
+| Команда | Аргументы | Результат |
+|---|---|---|
+| `cancel_operation` | — | `boolean`: отмена запрошена; `false` — отменять нечего |
+
+Все длительные сценарии занимают `OperationControl` до конца команды; повторный запуск
+операции во время операции возвращает `conflict` («другая операция уже выполняется»).
+`OperationKind`: `unpack`, `refresh`, `updateArchive`, `saveDocuments`, `restore`,
+`syncMods`, `recovery`, `legacyImport`. Отмена между файлами работает для `unpack`,
+`refresh`, `syncMods`, `recovery`, `legacyImport`; не отменяются `updateArchive`,
+`saveDocuments`, `restore` — для них `cancel_operation` возвращает `false`.
+Отдельной `cancel_recovery` больше нет: восстановление параметров отменяется тем же
+`cancel_operation`.
+
+Прерванная операция не превращается в ошибку: `unpack_initial` и `refresh_archive`
+возвращают `Ok` с `cancelled: true` (распаковка и отпечаток прежние), `sync_mods` —
+`SyncModsResultDto { mods, cancelled: true }` (уже синхронизированные моды остаются),
+`legacy_import` — `LegacyReportDto.cancelled: true` (скопированное остаётся),
+`recover_previous` — `RecoveryReport.cancelled`. Уже записанное не откатывается.
 
 ### Избранное и изменённые
 
@@ -131,7 +167,14 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 | `find_mods` | — | `ModCandidate[]` |
 | `add_mod` | `path` | `ModEntry[]` |
 | `remove_mod` | `name` | `ModEntry[]` |
-| `sync_mods` | — | `ModEntry[]` |
+| `sync_mods` | — | `SyncModsResultDto` |
+
+`add_mod` распаковывает `.pak` в `modsTemp/<имя>` и сохраняет запись. `remove_mod`
+убирает запись и удаляет `modsTemp/<имя>`; `.pak` пользователя остаётся, ошибка удаления
+каталога не превращается в ошибку команды (попадает в журнал). `sync_mods` удаляет записи
+с пропавшими `.pak` и пересобирает мод, если каталога нет, CRC32 central directory или
+размер `.pak` изменились. `SyncModsResultDto { mods, cancelled }`; отмена между модами
+возвращает `Ok` с `cancelled: true`.
 
 ### Игра
 
@@ -215,7 +258,6 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 | `recovery_candidates` | — | `RecoveryCandidatesDto` |
 | `recovery_plan` | — | `RecoveryPlan` |
 | `recover_previous` | `decisions` | `RecoveryReport` |
-| `cancel_recovery` | — | `boolean`: отмена запрошена |
 | `discard_previous` | — | `boolean`: копия удалена |
 
 `recovery_candidates` всегда `Ok`: нет `previous_initial` — пустой список. Возвращает
@@ -244,10 +286,11 @@ state, outcome, fields, actions, skippedFields, error }`; `outcome` — `restore
 `archiveChanged`, `failed`.
 
 Перед работой команда проверяет `dirty`-документы, `initialPath` и `previous_initial`,
-занимает `RecoveryControl` и выключает watcher. Отмена — только между файлами:
-применённое сохраняется, копия остаётся.
+занимает `OperationControl` с `OperationKind::Recovery` и выключает watcher. Отмена
+запрашивается общим `cancel_operation` и работает только между файлами: применённое
+сохраняется, копия остаётся; итог — `RecoveryReport.cancelled`.
 
-Ошибки: `conflict` — восстановление уже идёт, есть `dirty`-документы или решения не
+Ошибки: `conflict` — другая операция уже идёт, есть `dirty`-документы или решения не
 совпали с пересчитанным планом («план устарел»); `archiveChanged` — архив изменился
 между планом и применением; `notFound` — нет `previous_initial`; `invalidArgument` —
 архив не выбран.
@@ -276,11 +319,14 @@ state, outcome, fields, actions, skippedFields, error }`; `outcome` — `restore
 * повторный импорт не создаёт дублей и не перезаписывает существующие записи и бэкапы;
 * настройки применяются, только если 2.0.0 ещё не настроена (пустой `initialPath`);
 * импорт из каталога, совпадающего с данными 2.0.0, отклоняется `invalidArgument`;
-* выполняется в `spawn_blocking`; копирование бэкапов идёт под общим замком архива.
+* выполняется в `spawn_blocking` под `OperationKind::LegacyImport`; прогресс идёт
+  событием `operation-progress` по копируемым файлам, отмена — общим `cancel_operation`
+  между файлами: уже скопированное остаётся, отчёт возвращается с `cancelled: true`;
+* копирование бэкапов идёт под общим замком архива.
 
 Ошибки: `notFound` — каталог не является данными 1.4.0; `io` — не прочитан каталог
-или файл; `invalidArgument` — битый json 1.4.0 или каталог совпал с данными 2.0.0.
-Событий и прогресса у импорта нет.
+или файл; `invalidArgument` — битый json 1.4.0 или каталог совпал с данными 2.0.0;
+`conflict` — уже идёт другая длительная операция.
 
 DTO:
 
@@ -291,9 +337,10 @@ DTO:
   вид кандидата, остальные поля — найденные данные и их наличие. `favorites`, `edited`
   и `mods` — число записей, `backupDated` — число датированных бэкапов.
 * `LegacyReportDto { config, favorites, edited, mods, backups, previousInitial, skipped,
-  errors, initialPath, initialPathExists }`: `config` — настройки применены;
+  errors, initialPath, initialPathExists, cancelled }`: `config` — настройки применены;
   `backups` — имена скопированных файлов; `skipped` и `errors` — пропущенные пункты
-  и ошибки; `initialPath` — итоговый путь из конфигурации 2.0.0.
+  и ошибки; `initialPath` — итоговый путь из конфигурации 2.0.0; `cancelled` — импорт
+  прерван пользователем.
 * `LegacySkipDto { item, reason }` — пропущенный пункт или ошибка.
 * `LegacyKind`: `installed`, `portable`, `manual`.
 
@@ -313,18 +360,26 @@ DTO:
 |---|---|---|
 | `update-progress` | `{ percent, downloaded, total }` | загрузка обновления |
 | `archive-status-changed` | `{ state: 'ok' \| 'changed' \| 'unknown' }` | архив перечитан, пересобран или восстановлен из бэкапа |
-| `recovery-progress` | `{ current, total, file: string \| null }` | идёт восстановление параметров; `file = null` — пересборка архива |
+| `operation-progress` | `{ operation: OperationKind, current, total, file: string \| null }` | идёт длительная операция; `total = 0` — объём неизвестен, `file = null` — пересборка архива |
 | `documents-changed` | `{ paths: string[] }` | файл открытого документа изменён извне |
+
+`operation-progress` заменяет прежний `recovery-progress`: `operation` называет вид
+операции (`unpack`, `refresh`, `updateArchive`, `saveDocuments`, `restore`, `syncMods`,
+`recovery`, `legacyImport`), `file` — обрабатываемый файл или мод. Одно событие на файл;
+счётчик `current / total`, `total = 0` — «Сборка архива…» без процентов. Подписка —
+`onOperationProgress` в [operations.ts](../src/api/operations.ts). Отмена — командой
+`cancel_operation` (для восстановления параметров обёртка `cancelRecovery` в
+[recovery.ts](../src/api/recovery.ts) вызывает её же).
 
 `percent` — 0–99 (100 не отправляется), `total` — `null`, если сервер не сообщил размер.
 Подписка: `events.updateProgress.listen(...)` в [updates.ts](../src/api/updates.ts).
 `archive-status-changed` отправляют `unpack_initial`, `refresh_archive`, `update_archive`,
 `save_document`/`save_all_documents`, `restore_backup` и `recover_previous`.
 После перечитывания и пересборки
-основного архива состояние `ok`; `restore_backup` сообщает фактическое состояние после
-подмены, а пересборка только мода — фактическое состояние основного архива (режим чтения
-не снимается ложно). Подписка — `onArchiveStatusChanged` в
-[archive.ts](../src/api/archive.ts).
+основного архива состояние `ok`; `restore_backup` после успеха пишет отпечаток и сообщает
+`ok`, а при ошибке после подмены — фактическое состояние; пересборка только мода —
+фактическое состояние основного архива (режим чтения не снимается ложно). Подписка —
+`onArchiveStatusChanged` в [archive.ts](../src/api/archive.ts).
 `watch_documents` заменяет набор наблюдаемых файлов (пустой список выключает watcher);
 событие `documents-changed` приходит после 150 мс тишины, чтобы не дублировать записи
 одного сохранения. Подписка — `events.documentsChanged.listen(...)` в

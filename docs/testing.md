@@ -41,15 +41,42 @@ cargo test --manifest-path src-tauri/Cargo.toml -p sxmle-app
 Каталог `initialpak/` не хранится в git (см. `.gitignore`). В нём лежат:
 
 * `initial.pak` — копия архива игры;
+* `initial_original_latest.pak` — чистый архив для генератора выгрузки;
 * `[media]/classes` — распакованные XML;
 * `[media]/_templates`, `[media]/_dlc`, `[strings]`.
 
-Интеграционные тесты `game`, `documents`, `game_fixture` проверяют наличие каталога
-и **пропускаются**, если его нет. В CI фикстуры нет, поэтому эти тесты не выполняются;
-локально они дают основную проверку реальных файлов.
+Интеграционные тесты `archive`, `documents`, `game` не зависят от каталога:
+дерево и архив им даёт `GameFixture` (`crates/app/tests/fixture/mod.rs`). Если
+`initialpak/` есть, `GameFixture::new` берёт её дерево и архив (как раньше);
+тестам, которые пишут, выдаётся копия (`GameFixture::writable`) в
+`CARGO_TARGET_TMPDIR`, поэтому оригинал не меняется.
 
-Тесты, которым нужна запись, копируют фикстуру во временный каталог
-(`CARGO_TARGET_TMPDIR`) и не портят оригинал.
+### Синтетическая фикстура
+
+Каталог `src-tauri/crates/app/tests/fixture/game/` — минимальное дерево игры,
+написанное вручную (не копия файлов игры): трак `ank_mk38` с `TruckData`,
+`GameData`, `PhysicsModel` и `AddonSockets`, прицепы, аддоны с `_parent`
+(включая тюнинг), двигатели, коробка передач, подвески, лебёдки, шины и одиночное
+колесо, шаблоны `_templates`, DLC-трак, прицеп и аддон в `_dlc/dlc_1`, строки
+`[strings]`. `GameFixture::new` копирует дерево в `CARGO_TARGET_TMPDIR/<name>` и
+собирает из него `initial.pak` хелпером `common::build_stored_zip`.
+
+Переменная `SXMLE_SYNTHETIC_FIXTURE=1` заставляет всегда использовать
+синтетическое дерево даже на машине с `initialpak/`:
+
+```powershell
+$env:SXMLE_SYNTHETIC_FIXTURE='1'
+cargo test --manifest-path src-tauri/Cargo.toml -p sxmle-app
+```
+
+Так проверяется путь CI: распаковка, пересборка, отпечаток, реестр документов и
+восстановление проходят без архива игры. Имена файлов в проверках `game.rs`
+(`ank_mk38`, `e_ru_truck_modern`, `gearboxes_scouts`, аддоны `ank_mk38_*`) есть и
+в синтетическом дереве, и в реальной игре, поэтому оба прогона проверяют одно и
+то же поведение.
+
+`defaults.rs` остаётся на реальной `initialpak/`: генератору выгрузки нужен полный
+архив `initial_original_latest.pak`, синтетическое дерево его не заменяет.
 
 ### Фикстура `legacy_dir`
 
@@ -71,7 +98,8 @@ cargo test --manifest-path src-tauri/Cargo.toml -p sxmle-app
 * lossless-разбор и форматирование XML, кодировки, сущности, несколько корней;
 * селекторы и мутации;
 * шаблоны `_templates`;
-* модели Truck/Engine/Gearbox/Suspension/Winch/Wheels/Addon на фикстуре;
+* модели Truck/Engine/Gearbox/Suspension/Winch/Wheels/Addon на синтетической
+  фикстуре и на реальной игре;
 * реестр документов: открытие, версии, сохранение, сброс, EPF, действия;
 * выгрузка значений по умолчанию: формат v2 (метаданные, контрольные суммы `files`/`fields`),
   поиск по `archive_name`, классификация записей генератором на фикстуре;
@@ -235,7 +263,7 @@ cargo test --manifest-path src-tauri/Cargo.toml -p sxmle-app
 | Изменение | Обязательные тесты |
 |---|---|
 | XML/селектор | `cargo test -p sxmle-domain`, фикстуры `xml_core`, `xml_fixture` |
-| Модель/поле | unit-тест сущности + `game_fixture` при наличии фикстуры |
+| Модель/поле | unit-тест сущности + `crates/app/tests/game.rs` |
 | Поле в журнале/восстановлении | правило в `crates/domain/src/game/editable.rs` + `editable/tests.rs`; `crates/app/tests/recovery.rs` |
 | Команда | Rust-тест сценария + проверка `bindings.ts` через `typegen` |
 | Документы/сохранение | `crates/app/tests/documents.rs` (копия фикстуры) |
@@ -254,4 +282,5 @@ cargo test --manifest-path src-tauri/Cargo.toml -p sxmle-app
 * Нет тестов watcher (`notify`) и задержки `documents-changed`.
 * Нет тестов на повреждённый архив/сбой питания, кроме unit-сценариев.
 * Нет порога покрытия.
-* Фикстурные тесты в CI пропускаются.
+* Синтетическая фикстура покрывает CI; на машине с `initialpak/` те же тесты
+  выполняются на реальной игре.

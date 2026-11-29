@@ -220,6 +220,7 @@ fn слияние_модов_не_меняет_существующие() {
 		name: "a".to_owned(),
 		path: "D:/a.pak".to_owned(),
 		size: 5.0,
+		crc32: None,
 	})
 	.unwrap();
 
@@ -230,12 +231,14 @@ fn слияние_модов_не_меняет_существующие() {
 				name: "a".to_owned(),
 				path: "D:/other/a.pak".to_owned(),
 				size: 1.0,
+				crc32: None,
 			},
 			ModEntry {
 				file_name: "b.pak".to_owned(),
 				name: "b".to_owned(),
 				path: "D:/b.pak".to_owned(),
 				size: 0.0,
+				crc32: None,
 			},
 		])
 		.expect("слияние");
@@ -259,12 +262,14 @@ fn невалидное_имя_мода_в_skipped() {
 				name: "../escape".to_owned(),
 				path: "D:/escape.pak".to_owned(),
 				size: 0.0,
+				crc32: None,
 			},
 			ModEntry {
 				file_name: "good.pak".to_owned(),
 				name: "good".to_owned(),
 				path: "D:/good.pak".to_owned(),
 				size: 0.0,
+				crc32: None,
 			},
 		])
 		.expect("слияние");
@@ -444,4 +449,49 @@ fn copy_backup_чистит_part_при_ошибке() {
 	assert!(copy_backup(&source, &target).is_err());
 	assert!(!target.exists());
 	assert!(!dir.join("backups/initial.pak.part").exists());
+}
+
+#[test]
+fn копирование_каталога_отменяется_между_файлами() {
+	let dir = work_dir();
+	let source = dir.join("previous_initial");
+	let target = dir.join("copy");
+
+	write(&source.join("a.xml"), b"a");
+	write(&source.join("b.xml"), b"b");
+	write(&source.join("sub/c.xml"), b"c");
+
+	let mut calls = 0usize;
+	let mut progress = Vec::new();
+	let (copied, cancelled) = copy_dir_with(
+		&source,
+		&target,
+		|| {
+			calls += 1;
+
+			calls > 2
+		},
+		|done, total, path| {
+			progress.push((
+				done,
+				total,
+				path.file_name()
+					.map(|name| name.to_string_lossy().into_owned()),
+			))
+		},
+	)
+	.expect("копирование");
+
+	assert!(cancelled, "отмена должна вернуть признак");
+	assert!(copied < 3, "скопировано файлов: {copied}");
+	assert!(
+		progress.iter().all(|(_, total, _)| *total == 3),
+		"прогресс знает общее число файлов"
+	);
+	assert!(
+		progress
+			.iter()
+			.any(|(done, _, name)| *done > 0 && name.is_some()),
+		"прогресс приходит с именем скопированного файла"
+	);
 }

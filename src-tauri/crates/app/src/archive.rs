@@ -97,7 +97,11 @@ pub fn find_initial(dir: &Path) -> Option<PathBuf> {
 pub enum ArchiveError {
 	/// Ошибка zip-слоя.
 	#[error("{0}")]
-	Zip(#[from] ZipError),
+	Zip(ZipError),
+
+	/// Операция прервана по запросу пользователя.
+	#[error("операция отменена")]
+	Cancelled,
 
 	/// Ошибка файловой системы.
 	#[error("ошибка файловой системы: {0}")]
@@ -135,6 +139,16 @@ pub enum ArchiveError {
 	},
 }
 
+impl From<ZipError> for ArchiveError {
+	/// Отмена отличается от ошибки zip: команда превращает её в `Ok(cancelled)`.
+	fn from(error: ZipError) -> Self {
+		match error {
+			ZipError::Cancelled => Self::Cancelled,
+			other => Self::Zip(other),
+		}
+	}
+}
+
 /// Отчёт о распаковке.
 #[derive(Debug, Clone, Copy)]
 pub struct UnpackReport {
@@ -162,10 +176,14 @@ pub struct UpdateResult {
 }
 
 /// Распаковывает из архива записи по списку.
+///
+/// `cancel` проверяется перед каждой записью: `true` прерывает распаковку
+/// с [ArchiveError::Cancelled], уже записанные файлы остаются в `dest`.
 pub fn unpack(
 	archive_path: &Path,
 	list: &UnpackList,
 	dest: &Path,
+	cancel: impl FnMut() -> bool,
 	mut on_progress: impl FnMut(usize, usize),
 ) -> Result<UnpackReport, ArchiveError> {
 	if !archive_path.is_file() {
@@ -177,8 +195,12 @@ pub fn unpack(
 
 	fs::create_dir_all(dest)?;
 
-	let extracted =
-		archive.extract_selected(|entry| list.matches(&entry.name), dest, &mut on_progress)?;
+	let extracted = archive.extract_selected(
+		|entry| list.matches(&entry.name),
+		dest,
+		cancel,
+		&mut on_progress,
+	)?;
 
 	Ok(UnpackReport {
 		files: extracted.files,
@@ -208,6 +230,7 @@ pub fn unpack_fresh(
 	list: &UnpackList,
 	dest: &Path,
 	previous: Option<&Path>,
+	cancel: impl FnMut() -> bool,
 	on_progress: impl FnMut(usize, usize),
 ) -> Result<FreshUnpack, ArchiveError> {
 	remove_leftovers(dest);
@@ -217,7 +240,7 @@ pub fn unpack_fresh(
 		.map(Path::to_path_buf)
 		.unwrap_or_else(|| sibling(dest, "old"));
 
-	let report = match unpack(archive_path, list, &staging, on_progress) {
+	let report = match unpack(archive_path, list, &staging, cancel, on_progress) {
 		Ok(report) => report,
 		Err(error) => {
 			let _ = fs::remove_dir_all(&staging);
@@ -238,9 +261,10 @@ pub fn unpack_and_remember(
 	dest: &Path,
 	previous: Option<&Path>,
 	store: &Path,
+	cancel: impl FnMut() -> bool,
 	on_progress: impl FnMut(usize, usize),
 ) -> Result<FreshUnpack, ArchiveError> {
-	let result = unpack_fresh(archive_path, list, dest, previous, on_progress)?;
+	let result = unpack_fresh(archive_path, list, dest, previous, cancel, on_progress)?;
 
 	integrity::remember(archive_path, store)?;
 
@@ -253,10 +277,11 @@ pub fn update_checked(
 	archive_path: &Path,
 	dir: &Path,
 	store: &Path,
+	on_progress: impl FnMut(usize, usize),
 ) -> Result<UpdateResult, ArchiveError> {
 	integrity::require_unchanged(archive_path, store)?;
 
-	let result = update_from_dir(archive_path, dir)?;
+	let result = update_from_dir(archive_path, dir, on_progress)?;
 
 	integrity::remember(archive_path, store)?;
 
@@ -371,7 +396,11 @@ fn remove_dir_all_if_exists(path: &Path) -> io::Result<()> {
 ///
 /// Файлы, содержимое которых совпадает с записью архива (CRC32 и размер), не пересобираются.
 /// Маркер `edited` не добавляется: в 2.0.0 признак правки — обновлённый отпечаток архива.
-pub fn update_from_dir(archive_path: &Path, dir: &Path) -> Result<UpdateResult, ArchiveError> {
+pub fn update_from_dir(
+	archive_path: &Path,
+	dir: &Path,
+	on_progress: impl FnMut(usize, usize),
+) -> Result<UpdateResult, ArchiveError> {
 	if !archive_path.is_file() {
 		return Err(ArchiveError::ArchiveNotFound(archive_path.to_path_buf()));
 	}
@@ -416,7 +445,11 @@ pub fn update_from_dir(archive_path: &Path, dir: &Path) -> Result<UpdateResult, 
 	let changed_names = changed.iter().map(|(name, _)| name.clone()).collect();
 	let added_names = appended.iter().map(|(name, _)| name.clone()).collect();
 
-	let report = zip::update(archive_path, &ArchiveUpdate { changed, appended })?;
+	let report = zip::update(
+		archive_path,
+		&ArchiveUpdate { changed, appended },
+		on_progress,
+	)?;
 
 	Ok(UpdateResult {
 		report,

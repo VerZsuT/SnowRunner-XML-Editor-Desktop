@@ -1,0 +1,32 @@
+<WinchVariants>
+	<Winch
+		IsEngineIgnitionRequired="true"
+		Length="14"
+		Name="w_scout_default"
+		StrengthMult="1.0"
+	>
+		<GameData Price="1000" UnlockByExploration="false" UnlockByRank="1">
+			<UiDesc
+				UiDesc="UI_WINCH_UPGRADE_SCOUT_DEFAULT_DESC"
+				UiIcon30x30=""
+				UiIcon40x40=""
+				UiName="UI_WINCH_UPGRADE_SCOUT_DEFAULT_NAME"
+			/>
+		</GameData>
+	</Winch>
+	<Winch
+		IsEngineIgnitionRequired="true"
+		Length="21"
+		Name="w_scout_ext"
+		StrengthMult="1.2"
+	>
+		<GameData Price="7500" UnlockByExploration="false" UnlockByRank="6">
+			<UiDesc
+				UiDesc="UI_WINCH_UPGRADE_SCOUT_EXT_DESC"
+				UiIcon30x30=""
+				UiIcon40x40=""
+				UiName="UI_WINCH_UPGRADE_SCOUT_EXT_NAME"
+			/>
+		</GameData>
+	</Winch>
+</WinchVariants>

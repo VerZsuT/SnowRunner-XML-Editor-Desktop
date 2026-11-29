@@ -1,0 +1,13 @@
+.operation-progress {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding-top: 8px;
+
+	.operation-progress-file {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+}

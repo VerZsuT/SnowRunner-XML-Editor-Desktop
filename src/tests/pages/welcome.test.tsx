@@ -37,7 +37,7 @@ function client(overrides: Partial<WelcomeClient> = {}): WelcomeClient {
 		saveConfig: vi.fn(async (next: Config) => next),
 		findInitial: vi.fn(async () => ARCHIVE),
 		backup: vi.fn(async () => 'C:/data/backups/initial.pak'),
-		unpack: vi.fn(async () => 120),
+		unpack: vi.fn(async () => ({ files: 120, bytes: 0, durationMs: 0, leftover: null, cancelled: false })),
 		reload: vi.fn(),
 		...overrides
 	}
@@ -154,5 +154,25 @@ describe('WelcomePage', () => {
 		expect(await screen.findByText('Архив не найден, укажите папку игры')).toBeInTheDocument()
 		expect(screen.queryByRole('button', { name: /Распаковать этот архив/ })).not.toBeInTheDocument()
 		expect(screen.getByRole('button', { name: /Папка с игрой/ })).toBeInTheDocument()
+	})
+
+	it('не перезагружает окно после отмены распаковки', async () => {
+		registerConfig({ initialPath: ARCHIVE })
+		const fake = client({
+			unpack: vi.fn(async () => ({
+				files: 0,
+				bytes: 0,
+				durationMs: 0,
+				leftover: null,
+				cancelled: true
+			}))
+		})
+
+		draw(fake)
+		await userEvent.click(await screen.findByRole('button', { name: /Распаковать этот архив/ }))
+
+		expect(await screen.findByText('Операция отменена. Уже выполненные шаги сохранены.'))
+			.toBeInTheDocument()
+		expect(fake.reload).not.toHaveBeenCalled()
 	})
 })

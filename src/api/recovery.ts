@@ -1,4 +1,5 @@
 import type {
+	OperationProgress,
 	RecoveryCandidateDto,
 	RecoveryCandidateOrigin,
 	RecoveryCandidateState,
@@ -9,13 +10,14 @@ import type {
 	RecoveryPlanField,
 	RecoveryPlanFieldState,
 	RecoveryPlanFile,
-	RecoveryProgress,
 	RecoveryReport
 } from './bindings'
-import { commands, events } from './bindings'
+import { commands } from './bindings'
+import { cancelOperation, onOperationProgress } from './operations'
 import { CommandFailure, call } from './invoke'
 
 export type {
+	OperationProgress,
 	RecoveryCandidateDto,
 	RecoveryCandidateOrigin,
 	RecoveryCandidateState,
@@ -26,7 +28,6 @@ export type {
 	RecoveryPlanField,
 	RecoveryPlanFieldState,
 	RecoveryPlanFile,
-	RecoveryProgress,
 	RecoveryReport
 }
 
@@ -45,9 +46,9 @@ export async function recoverPrevious(decisions: RecoveryDecisions): Promise<Rec
 	return call(commands.recoverPrevious(decisions))
 }
 
-/** Отменяет идущее восстановление; `false` — восстановление не идёт. */
+/** Отменяет идущую длительную операцию; `false` — отменять нечего. */
 export async function cancelRecovery(): Promise<boolean> {
-	return call(commands.cancelRecovery())
+	return cancelOperation()
 }
 
 /** Удаляет копию `previous_initial`. */
@@ -57,9 +58,13 @@ export async function discardPrevious(): Promise<boolean> {
 
 /** Подписывает на прогресс восстановления. */
 export function onRecoveryProgress(
-	handler: (progress: RecoveryProgress) => void
+	handler: (progress: OperationProgress) => void
 ): Promise<() => void> {
-	return events.recoveryProgress.listen(event => handler(event.payload))
+	return onOperationProgress(progress => {
+		if (progress.operation === 'recovery') {
+			handler(progress)
+		}
+	})
 }
 
 /** Ошибка означает, что архив изменился и запись в него запрещена. */

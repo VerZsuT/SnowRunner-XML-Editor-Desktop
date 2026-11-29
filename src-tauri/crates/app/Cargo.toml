@@ -11,6 +11,7 @@ name = "defaults"
 path = "src/bin/defaults.rs"
 
 [dependencies]
+chrono = { workspace = true }
 crc32fast = { workspace = true }
 flate2 = { workspace = true }
 reqwest = { workspace = true }

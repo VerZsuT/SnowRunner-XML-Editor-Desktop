@@ -1,13 +1,28 @@
 //! Команды модификаций: список, добавление, удаление и синхронизация.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 
+use serde::{Deserialize, Serialize};
+use specta::Type;
 use sxmle_app::mods::{self, ModCandidate, ModEntry};
-use tauri::State;
+use tauri::{AppHandle, State};
 
+use crate::commands::operations::{OperationKind, emit_progress};
 use crate::error::{AppResult, CommandError};
 use crate::state::AppState;
+
+/// Итог синхронизации модов.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncModsResultDto {
+	/// Список модов после синхронизации.
+	pub mods: Vec<ModEntry>,
+
+	/// Синхронизация прервана пользователем: часть модов осталась как была.
+	pub cancelled: bool,
+}
 
 /// Установленные моды.
 #[tauri::command]
@@ -58,6 +73,7 @@ pub async fn add_mod(state: State<'_, AppState>, path: String) -> AppResult<Vec<
 		name,
 		path: pak.to_string_lossy().into_owned(),
 		size,
+		crc32: mods::archive_crc(&pak),
 	};
 
 	let mut store = state.mods();
@@ -67,58 +83,91 @@ pub async fn add_mod(state: State<'_, AppState>, path: String) -> AppResult<Vec<
 	Ok(store.entries().to_vec())
 }
 
-/// Убирает мод из списка; `.pak` и распакованные файлы остаются на диске.
+/// Убирает мод из списка и удаляет его распакованные файлы; `.pak` остаётся.
+///
+/// Запись списка уже удалена, поэтому ошибка удаления каталога не возвращается
+/// как ошибка команды: она попадает в журнал, а `.pak` можно добавить заново.
 #[tauri::command]
 #[specta::specta]
-pub fn remove_mod(state: State<'_, AppState>, name: String) -> AppResult<Vec<ModEntry>> {
-	let mut store = state.mods();
+pub async fn remove_mod(state: State<'_, AppState>, name: String) -> AppResult<Vec<ModEntry>> {
+	let dir = {
+		let mut store = state.mods();
 
-	store.remove(&name)?;
-
-	Ok(store.entries().to_vec())
-}
-
-/// Пересобирает распакованные файлы модов, которых нет на диске или которые изменились.
-#[tauri::command]
-#[specta::specta]
-pub async fn sync_mods(state: State<'_, AppState>) -> AppResult<Vec<ModEntry>> {
-	state.mods().retain_existing()?;
-
-	let entries = state.mods().entries().to_vec();
-	let target = state.paths().mods_temp();
-
-	let synced = tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
-		let mut result = Vec::with_capacity(entries.len());
-
-		for entry in entries {
-			let pak = Path::new(&entry.path);
-			let unpacked = target.join(&entry.name);
-			let size = fs::metadata(pak)
-				.map(|meta| meta.len() as f64)
-				.unwrap_or_default();
-
-			if unpacked.is_dir() && (entry.size - size).abs() < f64::EPSILON {
-				result.push(entry);
-
-				continue;
-			}
-
-			match mods::unpack(pak, &target, &entry.name) {
-				Ok(size) => result.push(ModEntry { size, ..entry }),
-				// Повреждённый мод не должен ломать запуск: запись остаётся как есть.
-				Err(_) => result.push(entry),
-			}
+		if !store.remove(&name)? {
+			return Ok(store.entries().to_vec());
 		}
 
-		result
+		state.paths().mods_temp().join(&name)
+	};
+
+	tauri::async_runtime::spawn_blocking(move || {
+		let _guard = crate::commands::archive_guard();
+
+		if dir.is_dir()
+			&& let Err(error) = fs::remove_dir_all(&dir)
+		{
+			eprintln!(
+				"не удалось удалить распакованный мод {}: {error}",
+				dir.display()
+			);
+		}
 	})
 	.await
 	.map_err(CommandError::internal)?;
 
+	Ok(state.mods().entries().to_vec())
+}
+
+/// Пересобирает распакованные файлы модов, чей `.pak` изменился.
+///
+/// Мод пересобирается при смене CRC32 central directory или размера; отмена
+/// между модами возвращает `Ok` с `cancelled: true`: уже синхронизированные
+/// моды остаются, список сохраняется целиком.
+#[tauri::command]
+#[specta::specta]
+pub async fn sync_mods(app: AppHandle, state: State<'_, AppState>) -> AppResult<SyncModsResultDto> {
+	let guard = state
+		.operation()
+		.try_start(OperationKind::SyncMods)
+		.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?;
+
+	state.mods().retain_existing()?;
+
+	let entries = state.mods().entries().to_vec();
+	let target = state.paths().mods_temp();
+	let cancel = state.operation().flag();
+	let progress_app = app.clone();
+
+	let (synced, cancelled) = tauri::async_runtime::spawn_blocking(move || {
+		let _guard = crate::commands::archive_guard();
+
+		mods::sync(
+			&entries,
+			&target,
+			|| cancel.load(Ordering::SeqCst),
+			|current, total, name| {
+				emit_progress(
+					&progress_app,
+					OperationKind::SyncMods,
+					current,
+					total,
+					Some(name),
+				);
+			},
+		)
+	})
+	.await
+	.map_err(CommandError::internal)?;
+
+	drop(guard);
+
 	let mut store = state.mods();
 
-	store.set(synced)?;
+	store.set(synced.clone())?;
+	drop(store);
 
-	Ok(store.entries().to_vec())
+	Ok(SyncModsResultDto {
+		mods: synced,
+		cancelled,
+	})
 }

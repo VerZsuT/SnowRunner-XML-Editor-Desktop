@@ -53,6 +53,7 @@ function report(overrides: Partial<LegacyReportDto> = {}): LegacyReportDto {
 		errors: [],
 		initialPath: ARCHIVE,
 		initialPathExists: true,
+		cancelled: false,
 		...overrides
 	}
 }
@@ -237,7 +238,7 @@ function welcome(): WelcomeClient {
 		saveConfig: vi.fn(async (next: Config) => next),
 		findInitial: vi.fn(async () => null),
 		backup: vi.fn(async () => 'C:/data/backups/initial.pak'),
-		unpack: vi.fn(async () => 1),
+		unpack: vi.fn(async () => ({ files: 1, bytes: 0, durationMs: 0, leftover: null, cancelled: false })),
 		reload: vi.fn()
 	}
 }

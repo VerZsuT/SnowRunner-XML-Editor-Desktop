@@ -87,6 +87,9 @@ npm run typegen
 git diff --exit-code src/api/bindings.ts
 ```
 
+Список Tauri-команд, DTO и событий (включая `cancel_operation`, `backups_list` и
+изменённые сигнатуры) — в [ipc-contract.md](ipc-contract.md).
+
 ## Значения по умолчанию
 
 Выгрузка значений игры (формат v2) встроена в бинарник (`src-tauri/assets/defaults.json.gz`).
@@ -230,4 +233,5 @@ taskkill /IM SnowRunnerXMLEditor.exe /F
 
 * `npm run start`, `npm run make`, `npm run package` — команды Electron 1.x, удалены.
 * Отдельной команды `npm run server` нет: фронтенд обслуживает Vite/Tauri.
-* `.env.example` содержит переменные старой архитектуры; текущий код их не читает.
+* Файла `.env.example` нет: переменные старой архитектуры (`DEV_*`,
+  `DISABLE_UNPACK_OPTIMIZER`, `FORCE_DEVTOOLS`, `DEBUG_ARCHIVER`) нигде не читаются.

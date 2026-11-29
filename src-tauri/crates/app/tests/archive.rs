@@ -1,22 +1,20 @@
 //! Тесты сценариев работы с архивом: на синтетике и на фикстуре `initial.pak`.
 
 mod common;
+mod fixture;
 
+use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::build_stored_zip;
+use fixture::GameFixture;
 use sxmle_app::archive::{
 	EDITED_MARKER, UnpackList, backup_file, find_initial, restore_backup, unpack,
 	unpack_and_remember, update_checked, update_from_dir,
 };
 use sxmle_app::integrity::{self, ArchiveState};
 use sxmle_storage::zip::ZipArchive;
-
-/// Путь к фикстуре архива.
-fn fixture() -> PathBuf {
-	Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../initialpak/initial.pak")
-}
 
 /// Создаёт пустой рабочий каталог для теста.
 fn work_dir(name: &str) -> PathBuf {
@@ -93,7 +91,8 @@ fn unpack_matches_slash_separated_archive_names() {
 		],
 	);
 
-	let report = unpack(&archive, &UnpackList::main(), &dest, |_, _| {}).expect("распаковка");
+	let report =
+		unpack(&archive, &UnpackList::main(), &dest, || false, |_, _| {}).expect("распаковка");
 
 	assert_eq!(
 		report.files, 2,
@@ -113,51 +112,64 @@ fn unpack_matches_slash_separated_archive_names() {
 
 #[test]
 fn unpack_and_update_fixture() {
-	let source = fixture();
-
-	if !source.is_file() {
-		eprintln!("фикстура отсутствует, тест пропущен");
-		return;
-	}
-
-	let root = work_dir("archive-roundtrip");
+	let fixture = GameFixture::new("archive-roundtrip");
+	let root = work_dir("archive-roundtrip-work");
 	let archive_path = root.join("work.pak");
 	let dest = root.join("mainTemp");
+	let list = UnpackList::main();
 
-	fs::copy(&source, &archive_path).expect("копия архива");
+	fs::copy(&fixture.archive, &archive_path).expect("копия архива");
 
-	let report = unpack(&archive_path, &UnpackList::main(), &dest, |_, _| {}).expect("распаковка");
-
-	assert!(report.files > 100, "извлечено файлов: {}", report.files);
-	assert!(dest.join("[media]/classes/trucks").is_dir());
-	assert!(dest.join("[strings]").is_dir());
-
-	let original = ZipArchive::open(&source).expect("исходный архив");
-	let original_entries: Vec<String> = original
+	let source = ZipArchive::open(&fixture.archive).expect("исходный архив");
+	let original_entries: Vec<String> = source
 		.entries()
 		.iter()
 		.map(|entry| entry.name.clone())
 		.collect();
-	let original_compressed: Vec<(String, Vec<u8>)> = original
+	let expected: Vec<String> = source
+		.entries()
+		.iter()
+		.filter(|entry| !entry.is_directory() && list.matches(&entry.name))
+		.map(|entry| entry.name.clone())
+		.collect();
+	let original_compressed: Vec<(String, Vec<u8>)> = source
 		.entries()
 		.iter()
 		.map(|entry| {
 			(
 				entry.name.clone(),
-				original
+				source
 					.read_compressed(entry)
 					.expect("сжатые данные исходной записи"),
 			)
 		})
 		.collect();
 
+	let report = unpack(&archive_path, &list, &dest, || false, |_, _| {}).expect("распаковка");
+
+	assert_eq!(
+		report.files,
+		expected.len(),
+		"распакованы все записи дерева фикстуры"
+	);
+	assert!(report.files > 0, "архив фикстуры пуст");
+	assert!(dest.join("[media]/classes/trucks").is_dir());
+	assert!(dest.join("[strings]").is_dir());
+
+	for name in &expected {
+		assert!(
+			entry_path(&dest, name).is_file(),
+			"не распакована запись {name}"
+		);
+	}
+
 	let truck = first_file(&dest.join("[media]/classes/trucks")).expect("файл трака");
 	let content = fs::read_to_string(&truck).expect("чтение трака");
 	fs::write(&truck, format!("{content}<!-- проверка -->\r\n")).expect("правка трака");
 
-	drop(original);
+	drop(source);
 
-	let result = update_from_dir(&archive_path, &dest).expect("обновление архива");
+	let result = update_from_dir(&archive_path, &dest, |_, _| {}).expect("обновление архива");
 
 	assert_eq!(
 		result.changed.len(),
@@ -210,7 +222,8 @@ fn unpack_and_update_fixture() {
 	drop(updated);
 
 	// Повторное сохранение не должно падать и добавлять записи.
-	let again = update_from_dir(&archive_path, &dest).expect("повторное обновление архива");
+	let again =
+		update_from_dir(&archive_path, &dest, |_, _| {}).expect("повторное обновление архива");
 
 	assert!(again.changed.is_empty());
 	assert!(again.added.is_empty());
@@ -254,6 +267,13 @@ fn find_initial_ищет_архив_в_каталоге_игры() {
 	assert_eq!(find_initial(&root.join("empty")), None);
 
 	let _ = fs::remove_dir_all(&root);
+}
+
+/// Путь распакованной записи архива: разделители `/` и `\` равнозначны.
+fn entry_path(root: &Path, name: &str) -> PathBuf {
+	name.split(['\\', '/'])
+		.filter(|part| !part.is_empty())
+		.fold(root.to_path_buf(), |path, part| path.join(part))
 }
 
 /// Первый файл каталога (рекурсивно).
@@ -301,7 +321,7 @@ fn unpack_and_remember_replaces_expanded_files() {
 			("[strings]\\strings_english.str", b""),
 		],
 	);
-	let first = unpack_and_remember(&archive, &list, &dest, None, &store, |_, _| {})
+	let first = unpack_and_remember(&archive, &list, &dest, None, &store, || false, |_, _| {})
 		.expect("первая распаковка");
 
 	assert_eq!(first.report.files, 2);
@@ -317,7 +337,7 @@ fn unpack_and_remember_replaces_expanded_files() {
 	assert!(!has_staging(&root), "остался промежуточный каталог");
 
 	build_stored_zip(&archive, &[("[media]\\classes\\trucks\\b.xml", b"second")]);
-	unpack_and_remember(&archive, &list, &dest, None, &store, |_, _| {})
+	unpack_and_remember(&archive, &list, &dest, None, &store, || false, |_, _| {})
 		.expect("вторая распаковка");
 
 	assert!(
@@ -338,6 +358,68 @@ fn unpack_and_remember_replaces_expanded_files() {
 }
 
 #[test]
+fn unpack_cancel_keeps_destination_and_skips_fingerprint() {
+	let root = work_dir("archive-cancel");
+	let archive = root.join("initial.pak");
+	let dest = root.join("mainTemp");
+	let previous = root.join("backups/previous_initial");
+	let store = root.join("jsons/archive.json");
+	let list = UnpackList::main();
+
+	build_stored_zip(&archive, &[("[media]\\classes\\trucks\\a.xml", b"old")]);
+	unpack_and_remember(&archive, &list, &dest, None, &store, || false, |_, _| {})
+		.expect("первая распаковка");
+
+	let fingerprint = fs::read(&store).expect("отпечаток первой распаковки");
+	build_stored_zip(
+		&archive,
+		&[
+			("[media]\\classes\\trucks\\a.xml", b"new"),
+			("[media]\\classes\\trucks\\b.xml", b"new-b"),
+		],
+	);
+
+	let calls = Cell::new(0usize);
+	let error = unpack_and_remember(
+		&archive,
+		&list,
+		&dest,
+		Some(&previous),
+		&store,
+		|| {
+			calls.set(calls.get() + 1);
+
+			calls.get() > 1
+		},
+		|_, _| {},
+	)
+	.expect_err("распаковка должна прерываться");
+
+	assert!(matches!(error, sxmle_app::archive::ArchiveError::Cancelled));
+	assert_eq!(
+		fs::read(dest.join("[media]/classes/trucks/a.xml")).expect("файл прежней распаковки"),
+		b"old",
+		"mainTemp не должен меняться при отмене"
+	);
+	assert!(
+		!dest.join("[media]/classes/trucks/b.xml").exists(),
+		"новые файлы не попадают в mainTemp"
+	);
+	assert!(
+		!previous.exists(),
+		"previous_initial при отмене не создаётся"
+	);
+	assert_eq!(
+		fs::read(&store).expect("отпечаток не тронут"),
+		fingerprint,
+		"отмена не пишет отпечаток"
+	);
+	assert!(!has_staging(&root), "остался промежуточный каталог");
+
+	let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn unpack_fresh_keeps_previous_copy() {
 	let root = work_dir("archive-previous");
 	let archive = root.join("initial.pak");
@@ -347,12 +429,20 @@ fn unpack_fresh_keeps_previous_copy() {
 	let list = UnpackList::main();
 
 	build_stored_zip(&archive, &[("[media]\\classes\\trucks\\a.xml", b"old")]);
-	unpack_and_remember(&archive, &list, &dest, None, &store, |_, _| {})
+	unpack_and_remember(&archive, &list, &dest, None, &store, || false, |_, _| {})
 		.expect("первая распаковка");
 
 	build_stored_zip(&archive, &[("[media]\\classes\\trucks\\b.xml", b"new")]);
-	unpack_and_remember(&archive, &list, &dest, Some(&previous), &store, |_, _| {})
-		.expect("вторая распаковка");
+	unpack_and_remember(
+		&archive,
+		&list,
+		&dest,
+		Some(&previous),
+		&store,
+		|| false,
+		|_, _| {},
+	)
+	.expect("вторая распаковка");
 
 	assert_eq!(
 		fs::read(previous.join("[media]/classes/trucks/a.xml")).expect("старая копия"),
@@ -379,13 +469,14 @@ fn broken_archive_keeps_expanded_files() {
 	let list = UnpackList::main();
 
 	build_stored_zip(&archive, &[("[media]\\classes\\trucks\\a.xml", b"first")]);
-	unpack_and_remember(&archive, &list, &dest, None, &store, |_, _| {}).expect("распаковка");
+	unpack_and_remember(&archive, &list, &dest, None, &store, || false, |_, _| {})
+		.expect("распаковка");
 
 	let before = fs::read(dest.join("[media]/classes/trucks/a.xml")).expect("прежний файл");
 	fs::write(&archive, b"not a zip archive").expect("битый архив");
 
 	assert!(
-		unpack_and_remember(&archive, &list, &dest, None, &store, |_, _| {}).is_err(),
+		unpack_and_remember(&archive, &list, &dest, None, &store, || false, |_, _| {}).is_err(),
 		"битый архив должен отвергаться"
 	);
 	assert_eq!(
@@ -406,7 +497,8 @@ fn replacement_blocks_update_and_keeps_archive() {
 	let list = UnpackList::main();
 
 	build_stored_zip(&archive, &[("[media]\\classes\\trucks\\a.xml", b"first")]);
-	unpack_and_remember(&archive, &list, &dest, None, &store, |_, _| {}).expect("распаковка");
+	unpack_and_remember(&archive, &list, &dest, None, &store, || false, |_, _| {})
+		.expect("распаковка");
 
 	build_stored_zip(&archive, &[("[media]\\classes\\trucks\\a.xml", b"outside")]);
 	let before = fs::read(&archive).expect("архив читается");
@@ -416,7 +508,7 @@ fn replacement_blocks_update_and_keeps_archive() {
 		Err(sxmle_app::archive::ArchiveError::Changed(_))
 	));
 	assert!(
-		update_checked(&archive, &dest, &store).is_err(),
+		update_checked(&archive, &dest, &store, |_, _| {}).is_err(),
 		"пересборка изменившегося архива запрещена"
 	);
 	assert_eq!(fs::read(&archive).expect("архив цел"), before);
@@ -439,12 +531,13 @@ fn update_checked_refreshes_fingerprint() {
 			(EDITED_MARKER, b""),
 		],
 	);
-	unpack_and_remember(&archive, &list, &dest, None, &store, |_, _| {}).expect("распаковка");
+	unpack_and_remember(&archive, &list, &dest, None, &store, || false, |_, _| {})
+		.expect("распаковка");
 
 	let file = dest.join("[media]/classes/trucks/a.xml");
 	fs::write(&file, b"edited").expect("правка файла");
 
-	let result = update_checked(&archive, &dest, &store).expect("пересборка");
+	let result = update_checked(&archive, &dest, &store, |_, _| {}).expect("пересборка");
 	assert_eq!(result.changed.len(), 1);
 	assert_eq!(
 		integrity::check(Some(&archive), &store).state,
@@ -472,6 +565,52 @@ fn update_checked_refreshes_fingerprint() {
 }
 
 #[test]
+fn update_checked_reports_progress_for_each_entry() {
+	let root = work_dir("archive-progress");
+	let archive = root.join("initial.pak");
+	let dest = root.join("mainTemp");
+	let store = root.join("jsons/archive.json");
+	let list = UnpackList::main();
+
+	build_stored_zip(
+		&archive,
+		&[
+			("[media]\\classes\\trucks\\a.xml", b"first"),
+			("[media]\\classes\\engines\\b.xml", b"second"),
+		],
+	);
+	unpack_and_remember(&archive, &list, &dest, None, &store, || false, |_, _| {})
+		.expect("распаковка");
+	fs::write(dest.join("[media]/classes/trucks/a.xml"), b"edited").expect("правка файла");
+
+	let mut calls = Vec::new();
+	update_checked(&archive, &dest, &store, |done, total| {
+		calls.push((done, total));
+	})
+	.expect("пересборка");
+
+	let total = calls
+		.first()
+		.map(|(_, total)| *total)
+		.expect("прогресс не вызывался");
+
+	assert!(total >= 2, "в архиве должно быть не меньше двух записей");
+	assert_eq!(
+		calls.len(),
+		total,
+		"прогресс вызывается для каждой записи архива"
+	);
+	assert_eq!(calls.first().copied(), Some((1, total)));
+	assert_eq!(
+		calls.last().copied(),
+		Some((total, total)),
+		"последний вызов прогресса — конец архива"
+	);
+
+	let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn restore_backup_changes_or_keeps_state() {
 	let root = work_dir("archive-restore");
 	let archive = root.join("initial.pak");
@@ -481,7 +620,8 @@ fn restore_backup_changes_or_keeps_state() {
 	let list = UnpackList::main();
 
 	build_stored_zip(&archive, &[("[media]\\classes\\trucks\\a.xml", b"first")]);
-	unpack_and_remember(&archive, &list, &dest, None, &store, |_, _| {}).expect("распаковка");
+	unpack_and_remember(&archive, &list, &dest, None, &store, || false, |_, _| {})
+		.expect("распаковка");
 	backup_file(&archive, &backup).expect("бэкап");
 
 	let modified = fs::metadata(&archive)

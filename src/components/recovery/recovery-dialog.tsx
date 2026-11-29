@@ -1,16 +1,18 @@
 import { errorMessage } from '@/api/errors'
 import type {
+	OperationProgress,
 	RecoveryCandidatesDto,
 	RecoveryDecisions,
 	RecoveryPlan,
-	RecoveryProgress,
 	RecoveryReport
 } from '@/api/recovery'
 import { isArchiveChanged, isRecoveryConflict } from '@/api/recovery'
+import { describeProgress, operationTitle } from '@/api/operations'
+import { OperationProgressModal } from '@/components/operation-progress'
 import { useConfig } from '@/config'
 import { LOCALES } from '@/utilities/localization'
 import { formatString } from '@/utilities/strings'
-import { App as AntApp, Alert, Button, Empty, Listy, Modal, Progress, Space, Spin, Tag } from 'antd'
+import { App as AntApp, Alert, Button, Empty, Listy, Modal, Space, Spin, Tag } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { RecoveryClient } from './client'
@@ -58,9 +60,8 @@ export function RecoveryDialog({
 	const [candidates, setCandidates] = useState<RecoveryCandidatesDto | null>(null)
 	const [plan, setPlan] = useState<RecoveryPlan | null>(null)
 	const [report, setReport] = useState<RecoveryReport | null>(null)
-	const [progress, setProgress] = useState<RecoveryProgress | null>(null)
+	const [progress, setProgress] = useState<OperationProgress | null>(null)
 	const [error, setError] = useState<string | null>(null)
-	const [cancelling, setCancelling] = useState(false)
 	// Отчёт об изменившемся архиве показывается один раз: окно целостности
 	// поднимется поверх и больше не должно дребезжать на повторных рендерах.
 	const changedReported = useRef(false)
@@ -165,8 +166,7 @@ export function RecoveryDialog({
 	/** Применяет восстановление и показывает прогресс, затем отчёт. */
 	async function apply(decisions: RecoveryDecisions) {
 		setError(null)
-		setProgress({ current: 0, total: 0, file: null })
-		setCancelling(false)
+		setProgress({ operation: 'recovery', current: 0, total: 0, file: null })
 		setStep('progress')
 
 		try {
@@ -182,8 +182,6 @@ export function RecoveryDialog({
 
 	/** Останавливает восстановление между файлами; окно ждёт отчёт. */
 	function cancelRun() {
-		setCancelling(true)
-
 		void client.cancel().catch(reason => message.error(errorMessage(reason)))
 	}
 
@@ -218,6 +216,7 @@ export function RecoveryDialog({
 		client.reload()
 	}
 
+	const operations = LOCALES[config.lang].operations
 	const title = step === 'conflicts'
 		? texts.conflictsTitle
 		: step === 'progress' ? texts.progress : texts.title
@@ -242,10 +241,6 @@ export function RecoveryDialog({
 	} else if (step === 'report') {
 		footer = <Button type="primary" onClick={closeReport}>{texts.close}</Button>
 	}
-
-	const percent = progress && progress.total > 0
-		? Math.round((progress.current / progress.total) * 100)
-		: 0
 
 	let content: ReactNode
 
@@ -308,14 +303,16 @@ export function RecoveryDialog({
 			/>
 		)
 	} else if (step === 'progress') {
-		content = (
-			<div className="recovery-progress">
-				<Progress percent={percent} status="active" />
-				<p>{progress?.file ? `${progress.current} / ${progress.total}: ${progress.file}` : texts.building}</p>
-				{progress?.file !== null && progress?.file !== undefined && (
-					<Button danger loading={cancelling} onClick={cancelRun}>{texts.cancel}</Button>
-				)}
-			</div>
+		return (
+			<OperationProgressModal
+				open={open}
+				title={operationTitle('recovery', operations)}
+				progress={progress}
+				cancellable
+				cancelText={operations.cancel}
+				onCancel={cancelRun}
+				text={progress ? describeProgress(progress, operations) : operations.archive}
+			/>
 		)
 	} else if (step === 'report' && report) {
 		const problems = report.files.filter(file => file.error !== null)
@@ -356,14 +353,10 @@ export function RecoveryDialog({
 			title={title}
 			width={620}
 			centered
-			closable={step !== 'progress'}
-			keyboard={step !== 'progress'}
+			closable
+			keyboard
 			mask={{ closable: false }}
-			onCancel={() => {
-				if (step !== 'progress') {
-					onClose()
-				}
-			}}
+			onCancel={onClose}
 			footer={footer}
 		>
 			{content}

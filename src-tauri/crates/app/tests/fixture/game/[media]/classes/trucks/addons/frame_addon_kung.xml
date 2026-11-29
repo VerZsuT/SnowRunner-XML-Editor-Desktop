@@ -1,0 +1,32 @@
+<_templates Include="trucks">
+	<Body>
+		<Antenna Collisions="None" Mass="2">
+			<Constraint Type="Ragdoll" />
+		</Antenna>
+	</Body>
+</_templates>
+<TruckAddon IsChassisFullOcclusion="true">
+	<TruckData RepairsCapacity="800" WheelRepairsCapacity="6" />
+	<PhysicsModel Mesh="trucks/addons/frame_addon_kung">
+		<Body Mass="3000">
+			<Constraint Type="Rigid" />
+			<Body _template="Antenna" ModelFrame="BoneAntenna_cdt" />
+		</Body>
+	</PhysicsModel>
+	<GameData
+		CameraPreset="addon_1"
+		Category="frame_addons"
+		IsCustomizable="true"
+		Price="4500"
+		UnlockByExploration="false"
+		UnlockByRank="1"
+	>
+		<UiDesc
+			UiDesc="UI_ADDON_FRAME_KUNG_DESC"
+			UiIcon30x30=""
+			UiIcon40x40=""
+			UiName="UI_ADDON_FRAME_KUNG_NAME"
+		/>
+		<InstallSocket Type="FrameAddonKung" />
+	</GameData>
+</TruckAddon>

@@ -374,20 +374,66 @@ pub fn copy_backup(source: &Path, target: &Path) -> Result<bool, LegacyError> {
 /// Ошибка на одном файле не прерывает остальные: копируем всё, что можем,
 /// и возвращаем первую ошибку — каталог остаётся неполным, о чём сообщает отчёт.
 pub fn copy_dir(source: &Path, target: &Path) -> Result<usize, LegacyError> {
+	copy_dir_with(source, target, || false, |_, _, _| {}).map(|(copied, _)| copied)
+}
+
+/// Копирует каталог с прогрессом и отменой.
+///
+/// `cancel` проверяется перед каждым файлом: `true` прекращает копирование,
+/// уже скопированные файлы остаются. Возвращает число скопированных файлов и
+/// признак отмены. Ошибка на одном файле не прерывает остальные (как у
+/// [copy_dir]); `progress` вызывается после каждого скопированного файла.
+pub fn copy_dir_with(
+	source: &Path,
+	target: &Path,
+	mut cancel: impl FnMut() -> bool,
+	mut progress: impl FnMut(usize, usize, &Path),
+) -> Result<(usize, bool), LegacyError> {
 	fs::create_dir_all(target).map_err(|source| LegacyError::Io {
 		path: target.to_path_buf(),
 		source,
 	})?;
 
+	let total = count_files(source);
 	let mut copied = 0_usize;
 	let mut first_error = None;
+	let mut cancelled = false;
 
-	copy_dir_into(source, target, &mut copied, &mut first_error);
+	copy_dir_into(
+		source,
+		target,
+		&mut copied,
+		&mut first_error,
+		&mut cancel,
+		&mut progress,
+		total,
+		&mut cancelled,
+	);
 
 	match first_error {
 		Some(error) => Err(error),
-		None => Ok(copied),
+		None => Ok((copied, cancelled)),
 	}
+}
+
+/// Число файлов каталога рекурсивно; ошибки чтения пропускаются.
+fn count_files(dir: &Path) -> usize {
+	let mut total = 0_usize;
+	let Ok(entries) = fs::read_dir(dir) else {
+		return 0;
+	};
+
+	for entry in entries.flatten() {
+		let path = entry.path();
+
+		if path.is_dir() {
+			total += count_files(&path);
+		} else if path.is_file() {
+			total += 1;
+		}
+	}
+
+	total
 }
 
 /// Импорт в самого себя: каталог данных 2.0.0 совпадает с 1.4.0 или лежит внутри.
@@ -580,12 +626,23 @@ fn part_path(target: &Path) -> PathBuf {
 }
 
 /// Копирует содержимое каталога, продолжая после ошибки.
+#[allow(clippy::too_many_arguments)]
 fn copy_dir_into(
 	source: &Path,
 	target: &Path,
 	copied: &mut usize,
 	first_error: &mut Option<LegacyError>,
+	cancel: &mut dyn FnMut() -> bool,
+	progress: &mut dyn FnMut(usize, usize, &Path),
+	total: usize,
+	cancelled: &mut bool,
 ) {
+	if cancel() {
+		*cancelled = true;
+
+		return;
+	}
+
 	let entries = match fs::read_dir(source) {
 		Ok(entries) => entries,
 		Err(source_error) => {
@@ -602,6 +659,12 @@ fn copy_dir_into(
 	};
 
 	for entry in entries.flatten() {
+		if *cancelled || cancel() {
+			*cancelled = true;
+
+			return;
+		}
+
 		let path = entry.path();
 		let destination = target.join(entry.file_name());
 
@@ -618,7 +681,20 @@ fn copy_dir_into(
 				continue;
 			}
 
-			copy_dir_into(&path, &destination, copied, first_error);
+			copy_dir_into(
+				&path,
+				&destination,
+				copied,
+				first_error,
+				cancel,
+				progress,
+				total,
+				cancelled,
+			);
+
+			if *cancelled {
+				return;
+			}
 
 			continue;
 		}
@@ -628,7 +704,10 @@ fn copy_dir_into(
 		}
 
 		match fs::copy(&path, &destination) {
-			Ok(_) => *copied += 1,
+			Ok(_) => {
+				*copied += 1;
+				progress(*copied, total, &path);
+			}
 			Err(source_error) => remember(
 				first_error,
 				LegacyError::Io {

@@ -64,7 +64,6 @@ function client(overrides: Partial<MenuBarClient> = {}): MenuBarClient {
 		backup: vi.fn(),
 		refresh: vi.fn(),
 		update: vi.fn(),
-		restore: vi.fn(),
 		openPath: vi.fn(),
 		openUrl: vi.fn(),
 		reset: vi.fn(),
@@ -243,4 +242,5 @@ describe('MenuBar', () => {
 		expect(fake.backup).toHaveBeenCalledWith(ARCHIVE)
 		expect(fake.reload).toHaveBeenCalledTimes(1)
 	})
+
 })

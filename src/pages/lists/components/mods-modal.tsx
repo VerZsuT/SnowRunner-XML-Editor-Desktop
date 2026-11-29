@@ -1,9 +1,15 @@
 import type { ModCandidate, ModEntry } from '@/api/bindings'
+import { isConflict } from '@/api/archive'
 import { addMod, findMods, listMods, removeMod, syncMods } from '@/api/mods'
+import type { SyncModsResultDto } from '@/api/mods'
+import { cancelOperation, describeProgress } from '@/api/operations'
+import { useOperationProgress } from '@/components/operation-progress'
+import { useConfig } from '@/config'
 import type { Locale } from '@/utilities/localization'
+import { LOCALES } from '@/utilities/localization'
 import { DeleteOutlined, PlusOutlined, SyncOutlined } from '@ant-design/icons'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
-import { App as AntApp, Button, Checkbox, Empty, Modal, Spin, Typography } from 'antd'
+import { App as AntApp, Button, Checkbox, Empty, Modal, Progress, Spin, Typography } from 'antd'
 import { useEffect, useState } from 'react'
 import './mods-modal.scss'
 
@@ -21,8 +27,8 @@ export interface ModsClient {
 	/** Убирает мод; возвращает новый список. */
 	remove(name: string): Promise<ModEntry[]>
 
-	/** Пересобирает распакованные моды; возвращает новый список. */
-	sync(): Promise<ModEntry[]>
+	/** Пересобирает распакованные моды; `cancelled` — прервано пользователем. */
+	sync(): Promise<SyncModsResultDto>
 }
 
 /** Клиент управления модами по умолчанию. */
@@ -70,10 +76,14 @@ export function ModsModal({
 	client = modsClient
 }: ModsModalProps) {
 	const { message } = AntApp.useApp()
+	const config = useConfig()
+	const operations = LOCALES[config.lang].operations
+	const syncProgress = useOperationProgress(['syncMods'])
 	const [items, setItems] = useState<ModEntry[] | null>(null)
 	const [found, setFound] = useState<ModCandidate[] | null>(null)
 	const [selected, setSelected] = useState<string[]>([])
 	const [busy, setBusy] = useState(false)
+	const [syncing, setSyncing] = useState(false)
 
 	useEffect(() => {
 		if (!open) {
@@ -206,14 +216,24 @@ export function ModsModal({
 
 	async function syncItems() {
 		setBusy(true)
+		setSyncing(true)
+		syncProgress.reset()
 
 		try {
-			setItems(await client.sync())
+			const result = await client.sync()
+
+			setItems(result.mods)
 			onChanged()
-			message.success(texts.saved)
+
+			if (result.cancelled) {
+				message.info(operations.cancelled)
+			} else {
+				message.success(texts.saved)
+			}
 		} catch (reason) {
-			message.error(toMessage(reason))
+			message.error(isConflict(reason) ? operations.busy : toMessage(reason))
 		} finally {
+			setSyncing(false)
 			setBusy(false)
 		}
 	}
@@ -289,6 +309,29 @@ export function ModsModal({
 									onClick={() => void addSelected()}
 								>
 									{texts.addSelected}
+								</Button>
+							)}
+						</div>
+						<div className="mods-modal-progress">
+							<Progress
+								percent={syncProgress.progress && syncProgress.progress.total > 0
+									? Math.round((syncProgress.progress.current / syncProgress.progress.total) * 100)
+									: 0}
+								status="active"
+								showInfo={!!syncProgress.progress && syncProgress.progress.total > 0}
+							/>
+							<Typography.Text type="secondary">
+								{syncProgress.progress
+									? describeProgress(syncProgress.progress, operations)
+									: operations.archive}
+							</Typography.Text>
+							{syncProgress.progress !== null && syncProgress.progress.total > 0 && (
+								<Button
+									danger
+									size="small"
+									onClick={() => void cancelOperation().catch(() => false)}
+								>
+									{operations.cancel}
 								</Button>
 							)}
 						</div>

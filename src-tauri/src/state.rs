@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use crate::commands::operations::OperationKind;
 use crate::error::AppResult;
 use sxmle_app::config::{Config, ConfigError, ConfigStore};
 use sxmle_app::documents::Documents;
@@ -11,56 +12,104 @@ use sxmle_app::mods::Mods;
 use sxmle_app::paths::{Paths, PathsContext};
 use tauri::{AppHandle, Manager};
 
-/// Управление восстановлением после обновления игры.
+/// Управление длительными операциями.
 ///
-/// Одновременно может идти только одно восстановление: команда занимает
-/// управление, а отмена выставляет флаг, который проверяется между файлами.
+/// Одновременно идёт не более одной операции: команда занимает управление,
+/// отпускает его через [OperationGuard], а отмена выставляет флаг, который
+/// сценарий проверяет между файлами.
+#[derive(Debug, Default, Clone)]
+pub struct OperationControl {
+	/// Общие данные контроля и выданных охранников.
+	inner: Arc<OperationInner>,
+}
+
+/// Данные, общие для управления и охранника.
 #[derive(Debug, Default)]
-pub struct RecoveryControl {
-	/// Восстановление уже выполняется.
-	running: AtomicBool,
+struct OperationInner {
+	/// Вид идущей операции.
+	running: Mutex<Option<OperationKind>>,
 
 	/// Запрошена отмена.
 	cancel: Arc<AtomicBool>,
 }
 
-impl RecoveryControl {
-	/// Занимает управление; false — восстановление уже идёт.
-	pub fn try_start(&self) -> bool {
-		if self.running.swap(true, Ordering::SeqCst) {
-			return false;
+/// Занятое управление: освобождается при Drop, в том числе при ошибке и панике.
+pub struct OperationGuard {
+	/// Общие данные управления.
+	inner: Arc<OperationInner>,
+}
+
+impl OperationControl {
+	/// Занимает управление; None — операция уже идёт.
+	pub fn try_start(&self, kind: OperationKind) -> Option<OperationGuard> {
+		let mut running = self
+			.inner
+			.running
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner);
+
+		if running.is_some() {
+			return None;
 		}
 
-		self.cancel.store(false, Ordering::SeqCst);
+		self.inner.cancel.store(false, Ordering::SeqCst);
+		*running = Some(kind);
 
-		true
+		Some(OperationGuard {
+			inner: Arc::clone(&self.inner),
+		})
 	}
 
-	/// Освобождает управление после завершения.
-	pub fn finish(&self) {
-		self.cancel.store(false, Ordering::SeqCst);
-		self.running.store(false, Ordering::SeqCst);
+	/// Вид идущей операции.
+	pub fn kind(&self) -> Option<OperationKind> {
+		*self
+			.inner
+			.running
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
 	}
 
-	/// Запрашивает отмену; false — восстановление не идёт.
-	pub fn cancel(&self) -> bool {
-		if !self.running.load(Ordering::SeqCst) {
-			return false;
+	/// Запрашивает отмену; None — операции нет или она не отменяемая.
+	pub fn cancel(&self) -> Option<OperationKind> {
+		let running = self
+			.inner
+			.running
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner);
+		let kind = (*running)?;
+
+		if !kind.cancellable() {
+			return None;
 		}
 
-		self.cancel.store(true, Ordering::SeqCst);
+		self.inner.cancel.store(true, Ordering::SeqCst);
 
-		true
+		Some(kind)
 	}
 
-	/// Восстановление выполняется.
-	pub fn is_running(&self) -> bool {
-		self.running.load(Ordering::SeqCst)
-	}
-
-	/// Общий флаг отмены: сценарий проверяет его между файлами.
+	/// Флаг для сценария: проверяется между файлами.
 	pub fn flag(&self) -> Arc<AtomicBool> {
-		Arc::clone(&self.cancel)
+		Arc::clone(&self.inner.cancel)
+	}
+}
+
+impl Drop for OperationGuard {
+	fn drop(&mut self) {
+		self.inner.cancel.store(false, Ordering::SeqCst);
+		*self
+			.inner
+			.running
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner) = None;
+	}
+}
+
+impl std::fmt::Debug for OperationGuard {
+	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter
+			.debug_struct("OperationGuard")
+			.field("running", &self.inner.running)
+			.finish()
 	}
 }
 
@@ -71,7 +120,7 @@ pub struct AppState {
 	documents: Mutex<Documents>,
 	library: Mutex<Library>,
 	mods: Mutex<Mods>,
-	recovery: RecoveryControl,
+	operation: OperationControl,
 }
 
 impl AppState {
@@ -91,7 +140,7 @@ impl AppState {
 			documents: Mutex::new(Documents::new()),
 			library: Mutex::new(library),
 			mods: Mutex::new(mods),
-			recovery: RecoveryControl::default(),
+			operation: OperationControl::default(),
 		}
 	}
 
@@ -116,6 +165,7 @@ impl AppState {
 		next.version.clone_from(&current.version);
 		next.build_type.clone_from(&current.build_type);
 		next.sanitize_lang();
+		next.sanitize_backup_limit();
 
 		ConfigStore::new(self.paths.json("config")).save(&next)?;
 		*current = next.clone();
@@ -140,14 +190,9 @@ impl AppState {
 			.unwrap_or_else(PoisonError::into_inner)
 	}
 
-	/// Управление восстановлением после обновления игры.
-	pub fn recovery(&self) -> &RecoveryControl {
-		&self.recovery
-	}
-
-	/// Освобождает управление восстановлением.
-	pub fn finish_recovery(&self) {
-		self.recovery.finish();
+	/// Управление длительными операциями.
+	pub fn operation(&self) -> &OperationControl {
+		&self.operation
 	}
 
 	/// Возвращает программу к первоначальному состоянию.
@@ -193,4 +238,83 @@ pub fn resolve_paths(app: &AppHandle) -> AppResult<Paths> {
 	let context = paths_context(app)?;
 
 	Ok(Paths::resolve(&context, |path| path.is_file()))
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn второй_старт_отклоняется() {
+		let control = OperationControl::default();
+		let _guard = control
+			.try_start(OperationKind::Unpack)
+			.expect("первый старт");
+
+		assert!(control.try_start(OperationKind::Refresh).is_none());
+		assert_eq!(control.kind(), Some(OperationKind::Unpack));
+	}
+
+	#[test]
+	fn drop_освобождает_управление() {
+		let control = OperationControl::default();
+
+		{
+			let _guard = control.try_start(OperationKind::Unpack).expect("старт");
+		}
+
+		assert_eq!(control.kind(), None);
+		assert!(control.try_start(OperationKind::Refresh).is_some());
+	}
+
+	#[test]
+	fn отмена_недоступна_для_неотменяемых() {
+		for kind in [
+			OperationKind::UpdateArchive,
+			OperationKind::SaveDocuments,
+			OperationKind::Restore,
+		] {
+			let control = OperationControl::default();
+			let _guard = control.try_start(kind).expect("старт");
+
+			assert!(control.cancel().is_none(), "{kind:?} не отменяется");
+			assert!(!control.flag().load(Ordering::SeqCst));
+		}
+	}
+
+	#[test]
+	fn отмена_ставит_флаг_и_возвращает_вид() {
+		for kind in [
+			OperationKind::Unpack,
+			OperationKind::Refresh,
+			OperationKind::SyncMods,
+			OperationKind::Recovery,
+			OperationKind::LegacyImport,
+		] {
+			let control = OperationControl::default();
+			let _guard = control.try_start(kind).expect("старт");
+
+			assert_eq!(control.cancel(), Some(kind));
+			assert!(control.flag().load(Ordering::SeqCst));
+		}
+	}
+
+	#[test]
+	fn флаг_сбрасывается_при_старте_и_освобождении() {
+		let control = OperationControl::default();
+		let flag = control.flag();
+		let guard = control.try_start(OperationKind::Unpack).expect("старт");
+
+		assert_eq!(control.cancel(), Some(OperationKind::Unpack));
+		assert!(flag.load(Ordering::SeqCst));
+
+		drop(guard);
+		assert!(!flag.load(Ordering::SeqCst), "освобождение сбрасывает флаг");
+
+		let _second = control
+			.try_start(OperationKind::SyncMods)
+			.expect("второй старт");
+
+		assert!(!flag.load(Ordering::SeqCst));
+	}
 }

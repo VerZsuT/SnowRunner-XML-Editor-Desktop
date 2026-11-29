@@ -100,6 +100,22 @@ export const ch: Locale = {
 		cancel: '取消'
 	},
 
+	/** 与压缩包和文档相关的后台操作。 */
+	operations: {
+		title: '正在执行操作',
+		unpack: '正在解包压缩包',
+		refresh: '正在重新读取压缩包',
+		update: '正在更新压缩包',
+		save: '正在保存文档',
+		sync: '正在同步模组',
+		recovery: '正在恢复参数',
+		archive: '正在打包压缩包…',
+		files: '{} / {}',
+		cancel: '取消',
+		cancelled: '操作已取消。已完成的步骤已保留。',
+		busy: '另一个操作正在执行：请等待其完成。'
+	},
+
 	/** 游戏更新后恢复参数。 */
 	recovery: {
 		title: '恢复参数',
@@ -200,6 +216,21 @@ export const ch: Locale = {
 		loadError: '无法读取设置'
 	},
 
+	/** 压缩包副本。 */
+	backups: {
+		title: '压缩包副本',
+		empty: '没有压缩包副本',
+		dated: '带日期的副本',
+		original: '1.4.0',
+		size: '大小',
+		date: '日期',
+		restore: '恢复',
+		refresh: '刷新',
+		confirm: '恢复此副本？',
+		confirmText: 'initial.pak 文件将被所选副本替换并立即重新读取。打开的文档必须已保存。',
+		done: '已恢复文件：{}'
+	},
+
 	/** 程序设置。 */
 	settings: {
 		title: '设置',
@@ -207,7 +238,9 @@ export const ch: Locale = {
 		updates: '更新程序',
 		mods: '编辑模组',
 		advanced: '高级模式',
-		portable: '便携模式'
+		portable: '便携模式',
+		backupLimit: '保留的压缩包副本数量',
+		backupLimitHint: '每个副本都是完整的 initial.pak'
 	},
 
 	/** 导入 1.4.0 数据。 */
@@ -374,7 +407,14 @@ export const ch: Locale = {
 		scoutTrailers: '侦察车拖车',
 		truckTrailers: '普通拖车',
 		add: '添加',
-		remove: '删除'
+		remove: '删除',
+		externalChange: {
+			title: '文件已在编辑器外被修改',
+			text: '已打开文档的文件在磁盘上发生了变化。是从磁盘重新读取，还是保留您未保存的修改？',
+			reload: '从磁盘重新读取',
+			keep: '保留我的修改',
+			files: '已修改的文件'
+		}
 	},
 
 	updateAlert: {
@@ -388,6 +428,11 @@ export const ch: Locale = {
 		downloaded: '下载完成。正在启动安装程序...',
 		downloadError: '下载更新失败',
 		close: '关闭'
+	},
+
+	/** 界面错误消息。 */
+	errors: {
+		dirty: '请先保存打开文档的更改'
 	},
 
 	whatsNew: {
@@ -438,7 +483,9 @@ export const ch: Locale = {
 			fuelConsumptionDesc: '变速箱的基础油耗',
 			idleFuelConsumption: '怠速时的油耗',
 			idleFuelConsumptionDesc: '车辆静止且发动机运转时的油耗倍数',
+			minBreakFreq: '最低跳挡频率',
 			minBreakFreqDesc: '耐久达到临界阈值时变速箱跳挡的最低频率',
+			maxBreakFreq: '最高跳挡频率',
 			maxBreakFreqDesc: '耐久接近零时变速箱跳挡的最高频率'
 		},
 
@@ -463,6 +510,7 @@ export const ch: Locale = {
 		},
 
 		suspension: {
+			wheelType: '车轮类型',
 			height: '悬架的高度',
 			heightDesc: '悬架高度',
 			strength: '悬架的硬度',
@@ -483,6 +531,7 @@ export const ch: Locale = {
 			damageCapacityDesc: '悬架可承受的损伤量',
 			criticalDamageThreshold: '损坏阈值',
 			criticalDamageThresholdDesc: '悬架的临界损伤阈值',
+			brokenWheelDamageMultiplier: '车轮损坏伤害倍数',
 			brokenWheelDamageMultiplierDesc: '轮胎被击穿时悬架损伤增加的系数'
 		},
 
@@ -506,11 +555,27 @@ export const ch: Locale = {
 			torqueDesc: '车轮驱动类型',
 			steeringAngle: '转弯角度',
 			steeringAngleDesc: '转向时车轮的最大转角',
+			steeringCastor: '倾斜角度',
 			steeringCastorDesc: '车轮朝转向方向的倾斜角度',
 			suspensionHeight: '悬架的高度',
 			suspensionHeightDesc: '车轮悬架高度',
 			suspensionStrength: '悬架的硬度',
 			suspensionStrengthDesc: '车轮悬架刚度'
+		},
+
+		wheels: {
+			damageCapacity: '血量',
+			radius: '半径',
+			width: '宽度',
+			radiusRear: '后轮半径',
+			widthRear: '后轮宽度'
+		},
+
+		wheel: {
+			mass: '重量',
+			radius: '半径',
+			width: '宽度',
+			damageCapacity: '血量'
 		},
 
 		truckData: {
@@ -548,6 +613,12 @@ export const ch: Locale = {
 			quantityDesc: '货物槽位数量'
 		},
 
+		addonSocket: {
+			names: '配件名称',
+			namesBlock: '被屏蔽的配件',
+			defaultAddon: '默认配件'
+		},
+
 		compatibleWheels: {
 			scale: '车轮尺寸',
 			type: '标题'
@@ -571,7 +642,8 @@ export const ch: Locale = {
 			uiDesc: '描述',
 			uiDescDesc: '物品描述',
 			uiName: '名称',
-			uiNameDesc: '物品名称'
+			uiNameDesc: '物品名称',
+			uiIcon328x458: '图标'
 		},
 
 		physicsBody: {
@@ -584,7 +656,9 @@ export const ch: Locale = {
 		},
 
 		tire: {
-			name: '标题'
+			name: '标题',
+			mass: '重量',
+			rearMassScale: '质量比例'
 		},
 
 		wheelFriction: {

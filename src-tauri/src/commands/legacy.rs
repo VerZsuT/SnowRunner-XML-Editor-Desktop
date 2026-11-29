@@ -5,6 +5,7 @@
 //! кэшированы в памяти; архив не распаковывается и не пересобирается.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use sxmle_app::legacy::{self, LegacyKind, ScanRoot};
 use tauri::{AppHandle, Manager};
@@ -13,6 +14,7 @@ use winreg::enums::{
 	HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
 };
 
+use crate::commands::operations::{OperationKind, emit_progress};
 use crate::error::{AppResult, CommandError};
 use crate::state::AppState;
 
@@ -98,6 +100,9 @@ pub struct LegacyReportDto {
 
 	/// Файл по `initial_path` существует.
 	pub initial_path_exists: bool,
+
+	/// Импорт прерван пользователем: часть данных уже скопирована.
+	pub cancelled: bool,
 }
 
 /// Пропущенный пункт или ошибка.
@@ -143,24 +148,54 @@ pub fn legacy_probe(path: String) -> Option<LegacyCandidateDto> {
 }
 
 /// Переносит данные 1.4.0; распаковка архива не выполняется.
+///
+/// Импорт — длительная операция: прогресс идёт по копируемым файлам, отмена
+/// между файлами оставляет уже скопированное и возвращает `cancelled: true`.
 #[tauri::command]
 #[specta::specta]
 pub async fn legacy_import(app: AppHandle, path: String) -> AppResult<LegacyReportDto> {
 	let source = PathBuf::from(path);
-	let task_app = app.clone();
+	let guard = {
+		let state = app.state::<AppState>();
+
+		state
+			.operation()
+			.try_start(OperationKind::LegacyImport)
+			.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?
+	};
+	let cancel = app.state::<AppState>().operation().flag();
+	let task_app = app;
 
 	// `State` нельзя унести в замыкание: состояние берётся из `AppHandle`.
-	tauri::async_runtime::spawn_blocking(move || {
+	let result = tauri::async_runtime::spawn_blocking(move || {
 		let state = task_app.state::<AppState>();
+		let mut progress = |current: usize, total: usize, file: &str| {
+			emit_progress(
+				&task_app,
+				OperationKind::LegacyImport,
+				current,
+				total,
+				Some(file),
+			);
+		};
 
-		import(&state, &source)
+		import(&state, &source, &cancel, &mut progress)
 	})
 	.await
-	.map_err(CommandError::internal)?
+	.map_err(CommandError::internal)?;
+
+	drop(guard);
+
+	result
 }
 
 /// Шаги импорта: чтение, бэкапы, настройки, списки и моды.
-fn import(state: &AppState, source: &Path) -> AppResult<LegacyReportDto> {
+fn import(
+	state: &AppState,
+	source: &Path,
+	cancel: &AtomicBool,
+	progress: &mut dyn FnMut(usize, usize, &str),
+) -> AppResult<LegacyReportDto> {
 	let paths = state.paths().clone();
 	let source = std::fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
 
@@ -177,8 +212,17 @@ fn import(state: &AppState, source: &Path) -> AppResult<LegacyReportDto> {
 	// Бэкапы: замок архива, чтобы не пересечься с `backup_archive`.
 	{
 		let _guard = crate::commands::archive_guard();
+		let total = data.backups.len();
 
-		for (name, from) in &data.backups {
+		for (index, (name, from)) in data.backups.iter().enumerate() {
+			if cancel.load(Ordering::SeqCst) {
+				report.cancelled = true;
+
+				return Ok(report);
+			}
+
+			progress(index + 1, total, name.as_str());
+
 			let target = paths.data(&format!("backups/{name}"));
 
 			match legacy::copy_backup(from, &target) {
@@ -201,7 +245,20 @@ fn import(state: &AppState, source: &Path) -> AppResult<LegacyReportDto> {
 				.skipped
 				.push(LegacySkipDto::new("previous_initial", "уже есть"));
 		} else {
-			match legacy::copy_dir(previous, &target) {
+			let _guard = crate::commands::archive_guard();
+
+			match legacy::copy_dir_with(
+				previous,
+				&target,
+				|| cancel.load(Ordering::SeqCst),
+				|current, total, path| progress(current, total, &path.to_string_lossy()),
+			) {
+				Ok((_, true)) => {
+					report.cancelled = true;
+					report.previous_initial = target.is_dir();
+
+					return Ok(report);
+				}
 				Ok(_) => report.previous_initial = true,
 				Err(error) => report
 					.errors

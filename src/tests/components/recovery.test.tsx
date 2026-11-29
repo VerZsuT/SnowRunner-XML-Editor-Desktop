@@ -3,7 +3,7 @@ import type {
 	RecoveryCandidatesDto,
 	RecoveryPlan,
 	RecoveryPlanField,
-	RecoveryProgress,
+	OperationProgress,
 	RecoveryReport
 } from '@/api/recovery'
 import type { ArchiveGuardClient } from '@/components/archive-guard'
@@ -90,12 +90,12 @@ function report(overrides: Partial<RecoveryReport> = {}): RecoveryReport {
 /** Клиент окна и канал эмуляции события прогресса. */
 interface ClientHandle {
 	client: RecoveryClient
-	emit(progress: RecoveryProgress): void
+	emit(progress: OperationProgress): void
 }
 
 /** Клиент восстановления с подставными ответами. */
 function makeClient(overrides: Partial<RecoveryClient> = {}): ClientHandle {
-	const handlers: Array<(progress: RecoveryProgress) => void> = []
+	const handlers: Array<(progress: OperationProgress) => void> = []
 
 	const client: RecoveryClient = {
 		candidates: vi.fn().mockResolvedValue(candidates()),
@@ -408,12 +408,12 @@ describe('окно восстановления', () => {
 		await user.click(screen.getByLabelText('Моё'))
 		await user.click(screen.getByRole('button', { name: 'Применить' }))
 
-		expect(await screen.findByText('Сборка архива...')).toBeInTheDocument()
+		expect(await screen.findByText('Сборка архива…')).toBeInTheDocument()
 		expect(screen.queryByRole('button', { name: 'Отмена' })).not.toBeInTheDocument()
 
-		act(() => handle.emit({ current: 1, total: 2, file: 'ank_mk38' }))
+		act(() => handle.emit({ operation: 'recovery', current: 1, total: 2, file: 'ank_mk38' }))
 
-		expect(await screen.findByText('1 / 2: ank_mk38')).toBeInTheDocument()
+		expect(await screen.findByText('1 из 2: ank_mk38')).toBeInTheDocument()
 		expect(screen.getByRole('button', { name: 'Отмена' })).toBeInTheDocument()
 
 		resolveRecover(report({
@@ -451,7 +451,7 @@ describe('окно восстановления', () => {
 
 		await user.click(screen.getByLabelText('Моё'))
 		await user.click(screen.getByRole('button', { name: 'Применить' }))
-		act(() => handle.emit({ current: 1, total: 2, file: 'ank_mk38' }))
+		act(() => handle.emit({ operation: 'recovery', current: 1, total: 2, file: 'ank_mk38' }))
 
 		await user.click(await screen.findByRole('button', { name: 'Отмена' }))
 

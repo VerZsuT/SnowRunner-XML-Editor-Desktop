@@ -1,0 +1,18 @@
+.external-change-list {
+	margin-top: 8px;
+	max-height: 220px;
+	overflow-y: auto;
+
+	.external-change-name {
+		flex-shrink: 0;
+		font-weight: 500;
+	}
+
+	.external-change-path {
+		overflow: hidden;
+		color: var(--ant-color-text-secondary);
+		font-size: 12px;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+}

@@ -1,0 +1,29 @@
+<_templates Include="trucks" />
+<TruckWheels DamageCapacity="100" Radius="1.0" RadiusRear="1.0" Width="0.78" WidthRear="0.78">
+	<TruckTires>
+		<TruckTire _template="Mudtires" Mass="120" Name="mudtires_1" RearMassScale="1.0">
+			<GameData Price="7500" UnlockByExploration="false" UnlockByRank="1">
+				<UiDesc
+					UiDesc="UI_TIRE_MUDTIRES_DESC"
+					UiName="UI_TIRE_SUPERHEAVY_MUDTIRES_1_NAME"
+				/>
+			</GameData>
+		</TruckTire>
+		<TruckTire _template="Mudtires" Mass="125" Name="mudtires_2" RearMassScale="1.0">
+			<GameData Price="8100" UnlockByExploration="false" UnlockByRank="5">
+				<UiDesc
+					UiDesc="UI_TIRE_MUDTIRES_DESC"
+					UiName="UI_TIRE_SUPERHEAVY_MUDTIRES_2_NAME"
+				/>
+			</GameData>
+		</TruckTire>
+	</TruckTires>
+	<TruckRims>
+		<TruckRim _template="Default" Name="rim_1">
+			<GameData Price="1200" UnlockByExploration="false" UnlockByRank="1" />
+		</TruckRim>
+		<TruckRim _template="Default" Name="rim_2">
+			<GameData Price="1800" UnlockByExploration="false" UnlockByRank="3" />
+		</TruckRim>
+	</TruckRims>
+</TruckWheels>

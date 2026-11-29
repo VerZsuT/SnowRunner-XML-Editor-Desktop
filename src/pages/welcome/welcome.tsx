@@ -1,6 +1,9 @@
 import { FileFilled, FolderFilled } from '@ant-design/icons'
 import type { Config } from '@/api/bindings'
+import { isConflict } from '@/api/archive'
+import { cancelOperation, describeProgress } from '@/api/operations'
 import { Header } from '@/components/header'
+import { OperationProgressModal, useOperationProgress } from '@/components/operation-progress'
 import { applyConfig, fromConfigDto, useConfig } from '@/config'
 import { Lang, LOCALES } from '@/utilities/localization'
 import { formatString } from '@/utilities/strings'
@@ -47,6 +50,8 @@ export function WelcomePage({ client = welcomeClient }: WelcomePageProps) {
 	const [archiveExists, setArchiveExists] = useState<boolean | null>(null)
 	const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 	const texts = LOCALES[lang].welcome
+	const operations = LOCALES[lang].operations
+	const unpackProgress = useOperationProgress(['unpack'])
 	const foundPath = config.initialPath
 
 	useEffect(() => () => {
@@ -151,6 +156,7 @@ export function WelcomePage({ client = welcomeClient }: WelcomePageProps) {
 
 	async function install(initialPath: string, action: 'folder' | 'file' | 'initial') {
 		setBusy(action)
+		unpackProgress.reset()
 
 		try {
 			const next = await client.saveConfig({
@@ -165,12 +171,19 @@ export function WelcomePage({ client = welcomeClient }: WelcomePageProps) {
 
 			await client.backup(initialPath)
 
-			const files = await client.unpack(initialPath)
+			const result = await client.unpack(initialPath)
 
-			message.success(formatString(texts.unpacked, String(files)))
+			if (result.cancelled) {
+				message.info(operations.cancelled)
+				setBusy(null)
+
+				return
+			}
+
+			message.success(formatString(texts.unpacked, String(result.files)))
 			reloadTimer.current = setTimeout(() => client.reload(), RELOAD_DELAY)
 		} catch (reason) {
-			message.error(toMessage(reason))
+			message.error(isConflict(reason) ? operations.busy : toMessage(reason))
 			setBusy(null)
 		}
 	}
@@ -264,6 +277,19 @@ export function WelcomePage({ client = welcomeClient }: WelcomePageProps) {
 						</>
 					)}
 			</div>
+			{busy !== null && (
+				<OperationProgressModal
+					open
+					title={operations.unpack}
+					progress={unpackProgress.progress}
+					cancellable
+					cancelText={operations.cancel}
+					onCancel={() => void cancelOperation().catch(() => false)}
+					text={unpackProgress.progress
+						? describeProgress(unpackProgress.progress, operations)
+						: operations.archive}
+				/>
+			)}
 		</div>
 	)
 }

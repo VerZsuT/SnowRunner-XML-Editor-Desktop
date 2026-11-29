@@ -4,7 +4,7 @@ import { registerConfig } from '@/config'
 import { EditorPage } from '@/pages/editor'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { App as AntApp } from 'antd'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -309,6 +309,43 @@ describe('EditorPage', () => {
 
 		await waitFor(() => expect(screen.queryByLabelText('unsaved')).not.toBeInTheDocument())
 		expect(saveAll).toHaveBeenCalledWith(true)
+	})
+
+	it('показывает сборку архива во время сохранения', async () => {
+		const setAttr = vi.fn(async () => ({
+			docId: 'doc-1',
+			revision: 1,
+			selector: '/Truck/GameData',
+			value: null,
+			dirty: true
+		}))
+		let finish: (value: unknown[]) => void = () => {}
+		const saveAll = vi.fn(() => new Promise<unknown[]>(resolve => {
+			finish = resolve
+			}))
+		const document = { ...client(), setAttr, saveAll } as unknown as DocumentClient
+
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={document} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		await userEvent.click(screen.getByRole('button', { name: 'Разблокировка' }))
+		fireEvent.contextMenu(screen.getByRole('button', { name: 'Разблокировка' }))
+		fireEvent.click(await screen.findByText('Сбросить "Разблокировка"'))
+
+		await waitFor(() => expect(setAttr).toHaveBeenCalled())
+		await userEvent.click(screen.getByRole('button', { name: 'save' }))
+
+		expect(await screen.findByText('Сборка архива…')).toBeInTheDocument()
+
+		await act(async () => {
+			finish([])
+		})
+
+		await waitFor(() => expect(screen.queryByText('Сборка архива…')).not.toBeInTheDocument())
 	})
 
 	it('экспортирует параметры в .epf', async () => {

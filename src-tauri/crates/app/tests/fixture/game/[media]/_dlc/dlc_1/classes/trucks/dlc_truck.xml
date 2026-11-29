@@ -1,0 +1,6 @@
+<_parent File="ank_mk38" />
+<_templates Include="_template_truck" />
+<Truck>
+	<TruckData _template="DlcTruckData" TruckImage="DLCTRUCKa" />
+	<GameData Price="60000" UnlockByRank="5" />
+</Truck>

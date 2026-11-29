@@ -100,6 +100,22 @@ export const de: Locale = {
 		cancel: 'Abbrechen'
 	},
 
+	/** Hintergrundvorgang mit Archiv und Dokumenten. */
+	operations: {
+		title: 'Vorgang läuft',
+		unpack: 'Archiv wird entpackt',
+		refresh: 'Archiv wird neu eingelesen',
+		update: 'Archiv wird aktualisiert',
+		save: 'Dokumente werden gespeichert',
+		sync: 'Mods werden synchronisiert',
+		recovery: 'Parameter werden wiederhergestellt',
+		archive: 'Archiv wird erstellt…',
+		files: '{} von {}',
+		cancel: 'Abbrechen',
+		cancelled: 'Vorgang abgebrochen. Bereits ausgeführte Schritte bleiben erhalten.',
+		busy: 'Ein anderer Vorgang läuft bereits: Warten Sie, bis er beendet ist.'
+	},
+
 	/** Wiederherstellung der Parameter nach einem Spiel-Update. */
 	recovery: {
 		title: 'Parameter wiederherstellen',
@@ -200,6 +216,21 @@ export const de: Locale = {
 		loadError: 'Einstellungen konnten nicht gelesen werden'
 	},
 
+	/** Archivkopien. */
+	backups: {
+		title: 'Archivkopien',
+		empty: 'Keine Archivkopien vorhanden',
+		dated: 'Datierte Kopie',
+		original: '1.4.0',
+		size: 'Größe',
+		date: 'Datum',
+		restore: 'Wiederherstellen',
+		refresh: 'Aktualisieren',
+		confirm: 'Kopie wiederherstellen?',
+		confirmText: 'Die Datei initial.pak wird durch die ausgewählte Kopie ersetzt und sofort neu eingelesen. Geöffnete Dokumente müssen gespeichert sein.',
+		done: 'Wiederhergestellte Dateien: {}'
+	},
+
 	/** Programmeinstellungen. */
 	settings: {
 		title: 'Einstellungen',
@@ -207,7 +238,9 @@ export const de: Locale = {
 		updates: 'Programm aktualisieren',
 		mods: 'Modifikationen bearbeiten',
 		advanced: 'Erweiterter Modus',
-		portable: 'Portabler Modus'
+		portable: 'Portabler Modus',
+		backupLimit: 'Anzahl aufzubewahrender Archivkopien',
+		backupLimitHint: 'Jede Kopie ist eine vollständige initial.pak'
 	},
 
 	/** Import der Daten von 1.4.0. */
@@ -374,7 +407,14 @@ export const de: Locale = {
 		scoutTrailers: 'Späher-Anhänger',
 		truckTrailers: 'Normale Anhänger',
 		add: 'Hinzufügen',
-		remove: 'Löschen'
+		remove: 'Löschen',
+		externalChange: {
+			title: 'Datei außerhalb des Editors geändert',
+			text: 'Eine Datei eines geöffneten Dokuments wurde auf dem Datenträger geändert. Soll sie erneut von der Festplatte gelesen oder sollen Ihre ungespeicherten Änderungen behalten werden?',
+			reload: 'Von der Festplatte neu lesen',
+			keep: 'Meine Änderungen behalten',
+			files: 'Geänderte Dateien'
+		}
 	},
 
 	updateAlert: {
@@ -388,6 +428,11 @@ export const de: Locale = {
 		downloaded: 'Download abgeschlossen. Installationsprogramm wird gestartet...',
 		downloadError: 'Update konnte nicht heruntergeladen werden',
 		close: 'Schließen'
+	},
+
+	/** Fehlermeldungen der Oberfläche. */
+	errors: {
+		dirty: 'Speichern Sie zuerst die Änderungen in geöffneten Dokumenten'
 	},
 
 	whatsNew: {
@@ -438,7 +483,9 @@ export const de: Locale = {
 			fuelConsumptionDesc: 'Basiskraftstoffverbrauch durch das Getriebe',
 			idleFuelConsumption: 'Leerlaufverbrauch',
 			idleFuelConsumptionDesc: 'Kraftstoffverbrauchs-Multiplikator, wenn das Fahrzeug bei laufendem Motor steht',
+			minBreakFreq: 'Min. Gangspringhäufigkeit',
 			minBreakFreqDesc: 'Minimale Häufigkeit des Gangspringens, wenn die Festigkeit die kritische Schwelle erreicht hat',
+			maxBreakFreq: 'Max. Gangspringhäufigkeit',
 			maxBreakFreqDesc: 'Maximale Häufigkeit des Gangspringens, wenn sich die Festigkeit dem Nullpunkt nähert'
 		},
 
@@ -463,6 +510,7 @@ export const de: Locale = {
 		},
 
 		suspension: {
+			wheelType: 'Radtyp',
 			height: 'Höhe',
 			heightDesc: 'Höhe der Aufhängung',
 			strength: 'Stärke',
@@ -483,6 +531,7 @@ export const de: Locale = {
 			damageCapacityDesc: 'Die Höhe des zulässigen Schadens an der Aufhängung',
 			criticalDamageThreshold: 'Kritische Schadensschwelle',
 			criticalDamageThresholdDesc: 'Schwelle für kritischen Fahrwerksschaden',
+			brokenWheelDamageMultiplier: 'Schadensmultiplikator bei Radbruch',
 			brokenWheelDamageMultiplierDesc: 'Erhöhter Fahrwerksschaden bei einem platten Reifen'
 		},
 
@@ -506,11 +555,27 @@ export const de: Locale = {
 			torqueDesc: 'Art des Radantriebs',
 			steeringAngle: 'Drehwinkel',
 			steeringAngleDesc: 'Maximaler Lenkwinkel des Rades beim Lenken',
+			steeringCastor: 'Neigungswinkel',
 			steeringCastorDesc: 'Neigungswinkel des Rades zur Drehrichtung',
 			suspensionHeight: 'Höhe der Aufhängung',
 			suspensionHeightDesc: 'Höhe der Radaufhängung',
 			suspensionStrength: 'Federungssteifigkeit',
 			suspensionStrengthDesc: 'Steifigkeit der Radaufhängung'
+		},
+
+		wheels: {
+			damageCapacity: 'Schadenskapazität',
+			radius: 'Radius',
+			width: 'Breite',
+			radiusRear: 'Radius des Hinterrads',
+			widthRear: 'Breite des Hinterrads'
+		},
+
+		wheel: {
+			mass: 'Masse',
+			radius: 'Radius',
+			width: 'Breite',
+			damageCapacity: 'Schadenskapazität'
 		},
 
 		truckData: {
@@ -548,6 +613,12 @@ export const de: Locale = {
 			quantityDesc: 'Anzahl der Ladeschlitze'
 		},
 
+		addonSocket: {
+			names: 'Addon-Namen',
+			namesBlock: 'Blockierte Addons',
+			defaultAddon: 'Standard-Addon'
+		},
+
 		compatibleWheels: {
 			scale: 'Rad-Größe',
 			type: 'Titel'
@@ -571,7 +642,8 @@ export const de: Locale = {
 			uiDesc: 'Der Name',
 			uiDescDesc: 'Beschreibung des Gegenstands',
 			uiName: 'Die Beschreibung',
-			uiNameDesc: 'Name des Gegenstands'
+			uiNameDesc: 'Name des Gegenstands',
+			uiIcon328x458: 'Symbol'
 		},
 
 		physicsBody: {
@@ -584,7 +656,9 @@ export const de: Locale = {
 		},
 
 		tire: {
-			name: 'Titel'
+			name: 'Titel',
+			mass: 'Masse',
+			rearMassScale: 'Massenskalierung'
 		},
 
 		wheelFriction: {

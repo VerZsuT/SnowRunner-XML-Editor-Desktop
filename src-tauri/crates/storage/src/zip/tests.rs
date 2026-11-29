@@ -216,7 +216,7 @@ fn updates_archive() {
 		changed: vec![(target_name.clone(), changed_data.clone())],
 		appended: vec![("edited".to_owned(), Vec::new())],
 	};
-	let report = update(&archive_path, &request).expect("архив должен обновляться");
+	let report = update(&archive_path, &request, |_, _| {}).expect("архив должен обновляться");
 	assert_eq!(report.copied, names.len() - 1);
 	assert_eq!(report.recompressed, 1);
 	assert_eq!(report.added, 1);
@@ -338,6 +338,7 @@ fn extracts_selected_entries() {
 		.extract_selected(
 			|entry| entry.name.starts_with(prefix),
 			&destination,
+			|| false,
 			|done, total| progress.push((done, total)),
 		)
 		.expect("распаковка должна проходить");
@@ -403,7 +404,7 @@ fn rebuilt_archive_passes_winrar_test() {
 		changed: vec![(target_name, data)],
 		appended: vec![("edited".to_owned(), Vec::new())],
 	};
-	let report = update(&archive_path, &request).expect("архив должен обновляться");
+	let report = update(&archive_path, &request, |_, _| {}).expect("архив должен обновляться");
 	let output = std::process::Command::new(&winrar)
 		.arg("t")
 		.arg(&archive_path)
@@ -552,7 +553,8 @@ fn round_trips_synthetic_archive() {
 		.expect("архив должен существовать")
 		.len();
 	drop(archive);
-	let report = update(&path, &request).expect("синтетический архив должен обновляться");
+	let report =
+		update(&path, &request, |_, _| {}).expect("синтетический архив должен обновляться");
 	assert_eq!(report.copied, 1);
 	assert_eq!(report.recompressed, 1);
 	assert_eq!(report.added, 1);
@@ -581,7 +583,7 @@ fn round_trips_synthetic_archive() {
 
 	let destination = dir.path().join("out");
 	let extracted = rebuilt
-		.extract_selected(|_| true, &destination, |_, _| {})
+		.extract_selected(|_| true, &destination, || false, |_, _| {})
 		.expect("распаковка должна проходить");
 	assert_eq!(extracted.files, 3);
 	assert_eq!(
@@ -589,6 +591,45 @@ fn round_trips_synthetic_archive() {
 		b"alpha".to_vec()
 	);
 	drop(rebuilt);
+}
+
+/// Отмена распаковки между записями: уже записанное остаётся, следующее — нет.
+#[test]
+fn cancel_stops_extraction_between_entries() {
+	let dir = TempDir::new("cancel");
+	let path = dir.path().join("cancel.pak");
+	build_stored_zip(
+		&path,
+		&[("[media]\\a.txt", b"alpha"), ("[media]\\b.txt", b"beta")],
+	);
+	let archive = ZipArchive::open(&path).expect("синтетический архив должен открываться");
+	let destination = dir.path().join("out");
+	let mut calls = 0usize;
+	let result = archive.extract_selected(
+		|_| true,
+		&destination,
+		|| {
+			calls += 1;
+
+			calls > 1
+		},
+		|_, _| {},
+	);
+
+	assert!(
+		matches!(result, Err(ZipError::Cancelled)),
+		"отмена должна возвращать Cancelled"
+	);
+	assert_eq!(calls, 2, "отмена проверяется перед каждой записью");
+	assert!(
+		destination.join("[media]").join("a.txt").is_file(),
+		"запись до отмены остаётся на диске"
+	);
+	assert!(
+		!destination.join("[media]").join("b.txt").exists(),
+		"запись после отмены не создаётся"
+	);
+	drop(archive);
 }
 
 /// Отказ от шифрованных записей и записей больше предела чтения.
@@ -682,7 +723,7 @@ fn rejects_zip64_and_broken_archives() {
 		.expect("архив должен существовать")
 		.len();
 	assert!(matches!(
-		update(&archive, &request),
+		update(&archive, &request, |_, _| {}),
 		Err(ZipError::EntryNotFound(_))
 	));
 	assert_eq!(

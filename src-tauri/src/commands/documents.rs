@@ -24,6 +24,7 @@ use tauri::{AppHandle, State};
 
 use crate::commands::archive::emit_state;
 use crate::commands::game::files;
+use crate::commands::operations::{OperationKind, emit_progress};
 use crate::defaults::{self, DefaultValue};
 use crate::error::{AppResult, CommandError};
 use crate::state::AppState;
@@ -315,6 +316,10 @@ pub async fn save_document(
 	doc_id: String,
 ) -> AppResult<SaveResult> {
 	let info = state.documents().get(&doc_id)?.info().clone();
+	let _guard = state
+		.operation()
+		.try_start(OperationKind::SaveDocuments)
+		.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?;
 
 	ensure_initial_unchanged(&state, std::slice::from_ref(&info))?;
 
@@ -342,6 +347,10 @@ pub async fn save_all_documents(
 	force: Option<bool>,
 ) -> AppResult<Vec<SaveResult>> {
 	let force = force.unwrap_or(false);
+	let _guard = state
+		.operation()
+		.try_start(OperationKind::SaveDocuments)
+		.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?;
 	// Без правок при force архив всё равно пересобирается: проверяем все документы.
 	let checked = if force {
 		state.documents().list()
@@ -457,14 +466,17 @@ async fn update_archives(
 	let main = state.config().initial_path.map(PathBuf::from);
 	let updated_main = targets.iter().any(|target| target.main);
 
+	// Пересборка архива не отменяется: интерфейс показывает «Сборка архива…».
+	emit_progress(app, OperationKind::SaveDocuments, 0, 0, None);
+
 	let updated = tauri::async_runtime::spawn_blocking(move || {
 		let _guard = crate::commands::archive_guard();
 
 		for target in targets {
 			if target.main {
-				archive::update_checked(&target.archive, &target.dir, &store)?;
+				archive::update_checked(&target.archive, &target.dir, &store, |_, _| {})?;
 			} else {
-				archive::update_from_dir(&target.archive, &target.dir)?;
+				archive::update_from_dir(&target.archive, &target.dir, |_, _| {})?;
 			}
 		}
 

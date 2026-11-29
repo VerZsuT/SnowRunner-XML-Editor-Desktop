@@ -3,7 +3,7 @@ import { LegacyImportModal } from '@/components/legacy-import'
 import { applyConfig, fromConfigDto, useConfig } from '@/config'
 import { LOCALES } from '@/utilities/localization'
 import { formatString } from '@/utilities/strings'
-import { App as AntApp, Button, Modal, Select, Switch, Typography } from 'antd'
+import { App as AntApp, Button, InputNumber, Modal, Select, Switch, Typography } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import type { SettingsClient } from './client'
 import { settingsClient } from './client'
@@ -177,6 +177,23 @@ export function SettingsModal({ open, onClose, client = settingsClient }: Settin
 									onChange={value => void changeLang(value)}
 								/>
 							</div>
+
+							<div className="settings-language">
+								<Typography.Text>{texts.backupLimit}</Typography.Text>
+								<InputNumber
+									min={1}
+									max={20}
+									value={config.backupLimit ?? 3}
+									onChange={value => {
+										if (typeof value === 'number') {
+											void update({ backupLimit: Math.min(20, Math.max(1, value)) })
+										}
+									}}
+								/>
+							</div>
+							<Typography.Text className="settings-hint" type="secondary">
+								{texts.backupLimitHint}
+							</Typography.Text>
 
 							<div className="settings-checkboxes">
 								<SwitchOption

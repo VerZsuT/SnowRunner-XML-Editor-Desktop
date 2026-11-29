@@ -1,6 +1,8 @@
-import type { ModCandidate, ModEntry } from './bindings'
+import type { ModCandidate, ModEntry, SyncModsResultDto } from './bindings'
 import { commands } from './bindings'
 import { call } from './invoke'
+
+export type { SyncModsResultDto }
 
 /** Установленные моды. */
 export async function listMods(): Promise<ModEntry[]> {
@@ -17,12 +19,12 @@ export async function addMod(path: string): Promise<ModEntry[]> {
 	return call(commands.addMod(path))
 }
 
-/** Убирает мод из списка. */
+/** Убирает мод из списка и удаляет его распакованные файлы. */
 export async function removeMod(name: string): Promise<ModEntry[]> {
 	return call(commands.removeMod(name))
 }
 
-/** Пересобирает распакованные файлы модов. */
-export async function syncMods(): Promise<ModEntry[]> {
+/** Пересобирает распакованные файлы модов; `cancelled` — прервано пользователем. */
+export async function syncMods(): Promise<SyncModsResultDto> {
 	return call(commands.syncMods())
 }

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use sxmle_storage::zip::EntryMeta;
 
 use super::{
-	ArchiveFingerprint, ArchiveState, Store, check, compute, entries_crc, has_marker,
+	ArchiveFingerprint, ArchiveState, Store, central_crc, check, compute, has_marker,
 	require_unchanged, same_path,
 };
 use crate::archive::{ArchiveError, EDITED_MARKER};
@@ -48,10 +48,10 @@ fn canonical_crc_detects_changes() {
 	let mut offset = first.clone();
 	offset[0].data_offset = 4096;
 
-	assert_eq!(entries_crc(&first), entries_crc(&same));
-	assert_ne!(entries_crc(&first), entries_crc(&reversed));
-	assert_ne!(entries_crc(&first), entries_crc(&changed));
-	assert_eq!(entries_crc(&first), entries_crc(&offset));
+	assert_eq!(central_crc(&first), central_crc(&same));
+	assert_ne!(central_crc(&first), central_crc(&reversed));
+	assert_ne!(central_crc(&first), central_crc(&changed));
+	assert_eq!(central_crc(&first), central_crc(&offset));
 }
 
 /// Пути сравниваются без учёта регистра только на Windows.

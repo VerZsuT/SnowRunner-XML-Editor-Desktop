@@ -43,7 +43,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 		.events(collect_events![
 			commands::update::UpdateProgress,
 			commands::archive::ArchiveStatusChanged,
-			commands::recovery::RecoveryProgress,
+			commands::operations::OperationProgress,
 			watcher::DocumentsChanged
 		])
 		.typ::<Truck>()
@@ -117,6 +117,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 		.typ::<LegacyReportDto>()
 		.typ::<LegacySkipDto>()
 		.typ::<LegacyKind>()
+		.typ::<crate::commands::operations::OperationKind>()
+		.typ::<crate::commands::archive::BackupDto>()
+		.typ::<crate::commands::archive::RestoreResultDto>()
+		.typ::<crate::commands::mods::SyncModsResultDto>()
 		.typ::<crate::defaults::DefaultValue>()
 		// DTO только читаются webview: единый вид вместо пар `*_Serialize`/`*_Deserialize`.
 		.disable_serde_phases()
@@ -132,6 +136,15 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
 	let invoke_handler = builder.invoke_handler();
 
 	tauri::Builder::default()
+		// Блокировка второго экземпляра: общая для пользователя, потому что
+		// портативная и установленная копии имеют один `identifier`.
+		.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+			if let Some(window) = app.get_webview_window("general") {
+				let _ = window.unminimize();
+				let _ = window.show();
+				let _ = window.set_focus();
+			}
+		}))
 		.plugin(tauri_plugin_dialog::init())
 		.invoke_handler(invoke_handler)
 		.setup(move |app| {

@@ -1,0 +1,22 @@
+<_templates Include="trucks" />
+<Truck Type="Trailer">
+	<TruckData RepairsCapacity="0" TruckType="SPECIAL" WheelRepairsCapacity="0">
+		<Wheels DefaultWheelType="wheels_superheavy_single">
+			<Wheel _template="TruckWheel" Pos="(2.0; 0.5; 0.9)" />
+			<Wheel _template="TruckWheel" Pos="(2.0; 0.5; -0.9)" RightSide="true" />
+			<Wheel _template="TruckWheel" Pos="(-2.0; 0.5; 0.9)" />
+			<Wheel _template="TruckWheel" Pos="(-2.0; 0.5; -0.9)" RightSide="true" />
+		</Wheels>
+	</TruckData>
+	<GameData Price="12000" UnlockByExploration="false" UnlockByRank="10">
+		<AddonSlots Quantity="4" />
+		<UiDesc
+			UiDesc="UI_TRAILER_FISHING_BOAT_DESC"
+			UiIcon328x458="trucks/semitrailer_fishing_boat"
+			UiName="UI_TRAILER_FISHING_BOAT_NAME"
+		/>
+	</GameData>
+	<PhysicsModel>
+		<Body CenterOfMassOffset="(0; 0.4; 0)" Mass="3500" />
+	</PhysicsModel>
+</Truck>

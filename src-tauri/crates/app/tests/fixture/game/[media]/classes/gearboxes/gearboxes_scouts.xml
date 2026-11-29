@@ -1,0 +1,134 @@
+<GearboxVariants>
+	<Gearbox
+		AWDConsumptionModifier="1.1"
+		CriticalDamageThreshold="0.5"
+		DamageCapacity="120"
+		DamagedConsumptionModifier="1.4"
+		FuelConsumption="1.8"
+		IdleFuelModifier="0.2"
+		MaxBreakFreq="15.0"
+		MinBreakFreq="0.0"
+		Name="g_scout_default"
+	>
+		<ReverseGear AngVel="2.0" FuelModifier="0.9" />
+		<HighGear AngVel="10.0" FuelModifier="1.5" />
+		<Gear AngVel="3.0" FuelModifier="1.7" />
+		<Gear AngVel="6.0" FuelModifier="1.5" />
+		<Gear AngVel="8.0" FuelModifier="1.3" />
+		<Gear AngVel="14.0" FuelModifier="1.0" />
+		<Gear AngVel="20.0" FuelModifier="0.9" />
+		<GameData Price="1500" UnlockByExploration="false" UnlockByRank="1">
+			<GearboxParams
+				IsHighGearExists="false"
+				IsLowerGearExists="true"
+				IsLowerMinusGearExists="false"
+				IsLowerPlusGearExists="false"
+			/>
+			<UiDesc
+				UiDesc="UI_GEARBOX_SCOUT_DEFAULT_DESC"
+				UiIcon30x30=""
+				UiIcon40x40=""
+				UiName="UI_GEARBOX_SCOUT_DEFAULT_NAME"
+			/>
+		</GameData>
+	</Gearbox>
+	<Gearbox
+		AWDConsumptionModifier="1.2"
+		CriticalDamageThreshold="0.5"
+		DamageCapacity="130"
+		DamagedConsumptionModifier="1.5"
+		FuelConsumption="1.6"
+		IdleFuelModifier="0.2"
+		MaxBreakFreq="15.0"
+		MinBreakFreq="0.0"
+		Name="g_scout_offroad"
+	>
+		<ReverseGear AngVel="2.0" FuelModifier="0.9" />
+		<HighGear AngVel="12.0" FuelModifier="1.6" />
+		<Gear AngVel="3.5" FuelModifier="1.8" />
+		<Gear AngVel="7.0" FuelModifier="1.6" />
+		<Gear AngVel="10.0" FuelModifier="1.4" />
+		<Gear AngVel="16.0" FuelModifier="1.1" />
+		<Gear AngVel="24.0" FuelModifier="1.0" />
+		<GameData Price="2600" UnlockByExploration="false" UnlockByRank="3">
+			<GearboxParams
+				IsHighGearExists="true"
+				IsLowerGearExists="true"
+				IsLowerMinusGearExists="false"
+				IsLowerPlusGearExists="false"
+			/>
+			<UiDesc
+				UiDesc="UI_GEARBOX_SCOUT_OFFROAD_DESC"
+				UiIcon30x30=""
+				UiIcon40x40=""
+				UiName="UI_GEARBOX_SCOUT_OFFROAD_NAME"
+			/>
+		</GameData>
+	</Gearbox>
+	<Gearbox
+		AWDConsumptionModifier="1.3"
+		CriticalDamageThreshold="0.6"
+		DamageCapacity="150"
+		DamagedConsumptionModifier="1.6"
+		FuelConsumption="1.5"
+		IdleFuelModifier="0.25"
+		MaxBreakFreq="18.0"
+		MinBreakFreq="0.0"
+		Name="g_scout_highway"
+	>
+		<ReverseGear AngVel="2.2" FuelModifier="0.9" />
+		<HighGear AngVel="14.0" FuelModifier="1.7" />
+		<Gear AngVel="4.0" FuelModifier="1.9" />
+		<Gear AngVel="8.0" FuelModifier="1.6" />
+		<Gear AngVel="12.0" FuelModifier="1.3" />
+		<Gear AngVel="18.0" FuelModifier="1.1" />
+		<Gear AngVel="26.0" FuelModifier="0.95" />
+		<GameData Price="4200" UnlockByExploration="false" UnlockByRank="6">
+			<GearboxParams
+				IsHighGearExists="true"
+				IsLowerGearExists="true"
+				IsLowerMinusGearExists="false"
+				IsLowerPlusGearExists="false"
+			/>
+			<UiDesc
+				UiDesc="UI_GEARBOX_SCOUT_HIGHWAY_DESC"
+				UiIcon30x30=""
+				UiIcon40x40=""
+				UiName="UI_GEARBOX_SCOUT_HIGHWAY_NAME"
+			/>
+		</GameData>
+	</Gearbox>
+	<Gearbox
+		AWDConsumptionModifier="1.4"
+		CriticalDamageThreshold="0.6"
+		DamageCapacity="160"
+		DamagedConsumptionModifier="1.7"
+		FuelConsumption="1.4"
+		IdleFuelModifier="0.2"
+		MaxBreakFreq="20.0"
+		MinBreakFreq="0.0"
+		Name="g_scout_sport"
+	>
+		<ReverseGear AngVel="2.4" FuelModifier="0.9" />
+		<HighGear AngVel="16.0" FuelModifier="1.8" />
+		<Gear AngVel="4.5" FuelModifier="2.0" />
+		<Gear AngVel="9.0" FuelModifier="1.7" />
+		<Gear AngVel="13.0" FuelModifier="1.4" />
+		<Gear AngVel="19.0" FuelModifier="1.15" />
+		<Gear AngVel="28.0" FuelModifier="1.0" />
+		<GameData Price="6000" UnlockByExploration="false" UnlockByRank="9">
+			<GearboxParams
+				IsHighGearExists="true"
+				IsLowerGearExists="true"
+				IsLowerMinusGearExists="false"
+				IsLowerPlusGearExists="false"
+			/>
+			<UiDesc
+				UiDesc="UI_GEARBOX_SCOUT_SPORT_DESC"
+				UiIcon30x30=""
+				UiIcon40x40=""
+				UiName="UI_GEARBOX_SCOUT_SPORT_NAME"
+			/>
+		</GameData>
+	</Gearbox>
+</GearboxVariants>

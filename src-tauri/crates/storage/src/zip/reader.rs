@@ -184,11 +184,14 @@ impl ZipArchive {
 	///
 	/// Имена трактуются как относительные пути с разделителями обратный слэш
 	/// или прямой слэш; имена каталогов создаются, записи-каталоги тоже.
+	/// `cancel` вызывается перед каждой записью: `true` прерывает распаковку
+	/// с [ZipError::Cancelled], уже записанные файлы остаются в `dest`.
 	/// Прогресс вызывается как (обработано, всего) после каждой записи.
 	pub fn extract_selected(
 		&self,
 		filter: impl Fn(&EntryMeta) -> bool,
 		dest: &Path,
+		mut cancel: impl FnMut() -> bool,
 		mut on_progress: impl FnMut(usize, usize),
 	) -> Result<ExtractReport, ZipError> {
 		let selected: Vec<&EntryMeta> = self.entries.iter().filter(|entry| filter(entry)).collect();
@@ -197,6 +200,9 @@ impl ZipArchive {
 		let mut files = 0usize;
 		let mut bytes = 0u64;
 		for (index, entry) in selected.iter().enumerate() {
+			if cancel() {
+				return Err(ZipError::Cancelled);
+			}
 			let path = extraction_path(dest, &entry.name)?;
 			if entry.is_directory() {
 				fs::create_dir_all(&path)?;

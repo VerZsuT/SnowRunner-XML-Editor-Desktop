@@ -1082,7 +1082,7 @@ pub fn recover(
 	if saved_any {
 		progress(total, total, None);
 
-		match archive::update_checked(archive, main, store) {
+		match archive::update_checked(archive, main, store, |_, _| {}) {
 			Ok(_) => report.rebuild = RecoveryRebuild::Done,
 			Err(ArchiveError::Changed(_) | ArchiveError::Unknown(_)) => {
 				report.rebuild = RecoveryRebuild::ArchiveChanged;

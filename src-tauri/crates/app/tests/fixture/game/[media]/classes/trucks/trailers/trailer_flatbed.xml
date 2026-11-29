@@ -1,0 +1,30 @@
+<_templates Include="trucks" />
+<Truck Type="Trailer">
+	<TruckData
+		FuelCapacity="0"
+		RepairsCapacity="0"
+		TruckType="SCOUT"
+		WaterCapacity="0"
+		WheelRepairsCapacity="0"
+	>
+		<Wheels DefaultWheelType="wheel_scout_trailer_front">
+			<Wheel _template="TrailerWheel" Pos="(1.4; 0.35; 0.85)" />
+			<Wheel _template="TrailerWheel" Pos="(1.4; 0.35; -0.85)" RightSide="true" />
+			<Wheel _template="TrailerWheel" Pos="(-1.4; 0.35; 0.85)" />
+			<Wheel _template="TrailerWheel" Pos="(-1.4; 0.35; -0.85)" RightSide="true" />
+		</Wheels>
+	</TruckData>
+	<GameData Price="4000" UnlockByExploration="false" UnlockByRank="1">
+		<AddonSlots Quantity="2" />
+		<UiDesc
+			UiDesc="UI_TRAILER_FLATBED_DESC"
+			UiIcon328x458="trucks/trailer_flatbed"
+			UiName="UI_TRAILER_FLATBED_NAME"
+		/>
+	</GameData>
+	<PhysicsModel>
+		<Body CenterOfMassOffset="(0; 0.5; 0)" Mass="900">
+			<Body Mass="400" />
+		</Body>
+	</PhysicsModel>
+</Truck>

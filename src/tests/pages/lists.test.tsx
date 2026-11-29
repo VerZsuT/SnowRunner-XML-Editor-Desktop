@@ -224,7 +224,7 @@ describe('ListsPage', () => {
 			find: vi.fn(async () => []),
 			add: vi.fn(async () => []),
 			remove: vi.fn(async () => []),
-			sync: vi.fn(async () => [])
+			sync: vi.fn(async () => ({ mods: [], cancelled: false }))
 		}
 
 		render(
@@ -260,7 +260,7 @@ describe('ListsPage', () => {
 				size: 1
 			}]),
 			remove: vi.fn(async () => []),
-			sync: vi.fn(async () => [])
+			sync: vi.fn(async () => ({ mods: [], cancelled: false }))
 		}
 
 		render(
@@ -284,6 +284,39 @@ describe('ListsPage', () => {
 		await userEvent.click(screen.getByRole('button', { name: 'Добавить выбранные' }))
 
 		await waitFor(() => expect(mods.add).toHaveBeenCalledWith(candidate.path))
+	})
+
+	it('показывает отмену синхронизации модов, а не ошибку', async () => {
+		const mods = {
+			list: vi.fn(async () => []),
+			find: vi.fn(async () => []),
+			add: vi.fn(async () => []),
+			remove: vi.fn(async () => []),
+			sync: vi.fn(async () => ({ mods: [], cancelled: true }))
+		}
+
+		render(
+			<AntApp>
+				<ListsPage
+					lists={async () => ({ favorites: [], edited: [] })}
+					load={async () => [file('mod_truck', { modName: 'my_mod' })]}
+					mods={mods}
+					onOpen={() => {}}
+				/>
+			</AntApp>
+		)
+
+		expect(await screen.findByText('MOD TRUCK')).toBeInTheDocument()
+
+		await userEvent.click(screen.getByText('Все источники'))
+		await userEvent.click(await screen.findByText('Моды'))
+		await userEvent.click(await screen.findByRole('button', { name: 'Изменить' }))
+		await screen.findByText('Моды не добавлены')
+		console.log('BUTTONS', screen.getAllByRole('button').map(node => node.textContent))
+		await userEvent.click(await screen.findByRole('button', { name: /Обновить моды/ }))
+
+		expect(await screen.findByText('Операция отменена. Уже выполненные шаги сохранены.'))
+			.toBeInTheDocument()
 	})
 
 	it('показывает заглушку до загрузки файлов', async () => {

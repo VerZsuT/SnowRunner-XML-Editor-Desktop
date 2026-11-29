@@ -1,14 +1,26 @@
-import type { ArchiveState, ArchiveStatusDto, RefreshResultDto } from './bindings'
+import type {
+	ArchiveState,
+	ArchiveStatusDto,
+	BackupDto,
+	RefreshResultDto,
+	RestoreResultDto,
+	UnpackResultDto
+} from './bindings'
 import { commands, events } from './bindings'
 import { CommandFailure, call } from './invoke'
 
-export type { ArchiveState, ArchiveStatusDto, RefreshResultDto }
+export type {
+	ArchiveState,
+	ArchiveStatusDto,
+	BackupDto,
+	RefreshResultDto,
+	RestoreResultDto,
+	UnpackResultDto
+}
 
-/** Распаковывает игровые файлы из `initial.pak`; возвращает число файлов. */
-export async function unpackInitial(archivePath: string): Promise<number> {
-	const result = await call(commands.unpackInitial(archivePath))
-
-	return result.files
+/** Распаковывает игровые файлы из `initial.pak`. */
+export async function unpackInitial(archivePath: string): Promise<UnpackResultDto> {
+	return call(commands.unpackInitial(archivePath))
 }
 
 /** Ищет `initial.pak` в выбранном каталоге игры; `null` — архив не найден. */
@@ -16,9 +28,14 @@ export async function findInitial(folder: string): Promise<string | null> {
 	return call(commands.findInitial(folder))
 }
 
-/** Делает бэкап архива; возвращает путь к копии. */
+/** Делает датированную копию архива; возвращает путь к копии. */
 export async function backupArchive(archivePath: string): Promise<string> {
-	return call(commands.backupArchive(archivePath, null))
+	return call(commands.backupArchive(archivePath))
+}
+
+/** Копии архива в каталоге данных, новые сверху. */
+export async function backupsList(): Promise<BackupDto[]> {
+	return call(commands.backupsList())
 }
 
 /** Обновляет архив файлами из каталога данных; возвращает число записей. */
@@ -28,9 +45,9 @@ export async function updateArchive(archivePath: string, modName: string | null 
 	return result.changed.length + result.added.length
 }
 
-/** Восстанавливает архив из бэкапа каталога данных. */
-export async function restoreBackup(archivePath: string): Promise<void> {
-	await call(commands.restoreBackup(archivePath))
+/** Восстанавливает выбранную копию архива и сразу перечитывает архив. */
+export async function restoreBackup(archivePath: string, name: string): Promise<RestoreResultDto> {
+	return call(commands.restoreBackup(archivePath, name))
 }
 
 /** Состояние архива относительно сохранённого отпечатка. */
@@ -53,4 +70,9 @@ export function onArchiveStatusChanged(
 /** Ошибка означает, что архив изменился и запись в него запрещена. */
 export function isArchiveChanged(reason: unknown): boolean {
 	return reason instanceof CommandFailure && reason.code === 'archiveChanged'
+}
+
+/** Ошибка означает несохранённые документы или занятую операцию. */
+export function isConflict(reason: unknown): boolean {
+	return reason instanceof CommandFailure && reason.code === 'conflict'
 }

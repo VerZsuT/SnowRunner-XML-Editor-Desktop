@@ -1,25 +1,22 @@
-//! Тест реестра документов на фикстуре `initialpak/`.
+//! Тест реестра документов на фикстуре.
 //!
-//! Каталог `initialpak/` не хранится в репозитории, поэтому при его отсутствии
-//! тест пропускается с сообщением и не выполняет проверок. Файлы фикстуры
-//! копируются во временный каталог: тест пишет документ и не портит фикстуру.
+//! Дерево игры даёт [`GameFixture`]: синтетическое из репозитория или локальное
+//! `initialpak/`. Документы пишут на диск, поэтому тест берёт копию через
+//! `GameFixture::writable`: оригинал фикстуры не меняется.
+
+mod common;
+mod fixture;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use fixture::GameFixture;
 use sxmle_app::documents::{DocumentError, DocumentKind, Documents};
 use sxmle_app::game::{GameDirs, GameFiles};
 use sxmle_domain::game::entities::TruckAddon;
 use sxmle_domain::xml::{SelectorError, resolve};
 
-/// Каталог `[media]` фикстуры.
-fn fixture_media() -> Option<PathBuf> {
-	let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../initialpak/[media]");
-
-	media.join("classes").is_dir().then_some(media)
-}
-
-/// Рабочий каталог теста.
+/// Рабочий каталог теста без фикстуры.
 fn work_dir(name: &str) -> PathBuf {
 	let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
 
@@ -27,23 +24,6 @@ fn work_dir(name: &str) -> PathBuf {
 	fs::create_dir_all(&dir).expect("рабочий каталог");
 
 	dir
-}
-
-/// Рекурсивно копирует каталог.
-fn copy_dir(source: &Path, target: &Path) {
-	fs::create_dir_all(target).expect("каталог назначения");
-
-	for entry in fs::read_dir(source).expect("исходный каталог") {
-		let entry = entry.expect("запись каталога");
-		let path = entry.path();
-		let destination = target.join(entry.file_name());
-
-		if path.is_dir() {
-			copy_dir(&path, &destination);
-		} else {
-			fs::copy(&path, &destination).expect("копия файла");
-		}
-	}
 }
 
 /// Файлы игры во временном каталоге.
@@ -62,21 +42,8 @@ fn files(root: &Path) -> GameFiles {
 
 #[test]
 fn изменяет_и_сохраняет_трак_фикстуры() {
-	let Some(media) = fixture_media() else {
-		eprintln!("фикстура отсутствует, тест пропущен");
-
-		return;
-	};
-
-	let root = work_dir("documents-fixture");
-
-	copy_dir(
-		&media.join("classes/trucks"),
-		&root.join("[media]/classes/trucks"),
-	);
-	copy_dir(&media.join("_templates"), &root.join("[media]/_templates"));
-
-	let files = files(&root);
+	let fixture = GameFixture::new("documents-save").writable("documents-save-work");
+	let files = fixture.files();
 	let mut documents = Documents::new();
 	let info = documents
 		.open(&files, DocumentKind::Truck, "ank_mk38")
@@ -138,26 +105,13 @@ fn изменяет_и_сохраняет_трак_фикстуры() {
 	assert!(!info.dirty);
 	assert!(info.archive_name.ends_with("ank_mk38.xml"));
 
-	let _ = fs::remove_dir_all(&root);
+	let _ = fs::remove_dir_all(&fixture.root);
 }
 
 #[test]
 fn сброс_возвращает_сохранённые_значения() {
-	let Some(media) = fixture_media() else {
-		eprintln!("фикстура отсутствует, тест пропущен");
-
-		return;
-	};
-
-	let root = work_dir("documents-reset");
-
-	copy_dir(
-		&media.join("classes/trucks"),
-		&root.join("[media]/classes/trucks"),
-	);
-	copy_dir(&media.join("_templates"), &root.join("[media]/_templates"));
-
-	let files = files(&root);
+	let fixture = GameFixture::new("documents-reset").writable("documents-reset-work");
+	let files = fixture.files();
 	let mut documents = Documents::new();
 	let info = documents
 		.open(&files, DocumentKind::Truck, "ank_mk38")
@@ -198,31 +152,18 @@ fn сброс_возвращает_сохранённые_значения() {
 
 	assert_eq!(element.attr_value("FuelCapacity").as_deref(), Some("200"));
 
-	let _ = fs::remove_dir_all(&root);
+	let _ = fs::remove_dir_all(&fixture.root);
 }
 
 #[test]
 fn обменивается_параметрами_epf() {
-	let Some(media) = fixture_media() else {
-		eprintln!("фикстура отсутствует, тест пропущен");
-
-		return;
-	};
-
-	let root = work_dir("documents-epf");
-
-	copy_dir(
-		&media.join("classes/trucks"),
-		&root.join("[media]/classes/trucks"),
-	);
-	copy_dir(&media.join("_templates"), &root.join("[media]/_templates"));
-
-	let files = files(&root);
+	let fixture = GameFixture::new("documents-epf").writable("documents-epf-work");
+	let files = fixture.files();
 	let mut documents = Documents::new();
 	let info = documents
 		.open(&files, DocumentKind::Truck, "ank_mk38")
 		.expect("открытие трака фикстуры");
-	let path = root.join("ank_mk38.epf");
+	let path = fixture.root.join("ank_mk38.epf");
 	let exported = documents
 		.export_epf(&info.doc_id, &path)
 		.expect("экспорт параметров");
@@ -258,7 +199,7 @@ fn обменивается_параметрами_epf() {
 
 	assert_eq!(element.attr_value("FuelCapacity").as_deref(), Some("200"));
 
-	let _ = fs::remove_dir_all(&root);
+	let _ = fs::remove_dir_all(&fixture.root);
 }
 
 /// Модель аддона из эффективного вида открытого документа.
@@ -270,23 +211,14 @@ fn addon(documents: &Documents, doc_id: &str) -> TruckAddon {
 
 #[test]
 fn наследует_и_материализует_поля_аддона() {
-	let Some(media) = fixture_media() else {
-		eprintln!("фикстура отсутствует, тест пропущен");
-
-		return;
-	};
-
-	let root = work_dir("documents-inherit");
-
-	copy_dir(
-		&media.join("classes/trucks/addons"),
-		&root.join("[media]/classes/trucks/addons"),
-	);
-	copy_dir(&media.join("_templates"), &root.join("[media]/_templates"));
-
-	let files = files(&root);
-	let path = root.join("[media]/classes/trucks/addons/dan_96320_frame_addon_kung.xml");
-	let parent_path = root.join("[media]/classes/trucks/addons/frame_addon_kung.xml");
+	let fixture = GameFixture::new("documents-inherit").writable("documents-inherit-work");
+	let files = fixture.files();
+	let path = fixture
+		.media
+		.join("classes/trucks/addons/dan_96320_frame_addon_kung.xml");
+	let parent_path = fixture
+		.media
+		.join("classes/trucks/addons/frame_addon_kung.xml");
 	let parent_before = fs::read(&parent_path).expect("родительский файл");
 	let mut documents = Documents::new();
 	let info = documents
@@ -302,7 +234,7 @@ fn наследует_и_материализует_поля_аддона() {
 	let document = documents.get(&info.doc_id).expect("документ");
 	assert!(
 		resolve(document.document(), "/TruckAddon/TruckData").is_err(),
-		"в реальном дереве ветки ещё нет"
+		"в исходном файле ветки ещё нет"
 	);
 
 	documents
@@ -360,7 +292,7 @@ fn наследует_и_материализует_поля_аддона() {
 	assert_eq!(data.fuel_capacity.value, Some(300));
 	assert_eq!(data.repairs_capacity.value, Some(800));
 
-	let _ = fs::remove_dir_all(&root);
+	let _ = fs::remove_dir_all(&fixture.root);
 }
 
 #[test]

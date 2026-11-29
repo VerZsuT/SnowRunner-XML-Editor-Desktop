@@ -62,6 +62,15 @@ pub struct Config {
 
 	/// Расширенный режим.
 	pub advanced_mode: bool,
+
+	/// Сколько датированных бэкапов хранить (1–20).
+	#[serde(default = "default_backup_limit")]
+	pub backup_limit: u8,
+}
+
+/// Сколько датированных бэкапов хранить по умолчанию.
+fn default_backup_limit() -> u8 {
+	3
 }
 
 impl Default for Config {
@@ -75,6 +84,7 @@ impl Default for Config {
 			use_mods: true,
 			open_whats_new: true,
 			advanced_mode: false,
+			backup_limit: default_backup_limit(),
 		}
 	}
 }
@@ -99,6 +109,11 @@ impl Config {
 		} else {
 			self.lang = Self::default().lang;
 		}
+	}
+
+	/// Приводит число датированных бэкапов к диапазону 1–20.
+	pub fn sanitize_backup_limit(&mut self) {
+		self.backup_limit = self.backup_limit.clamp(1, 20);
 	}
 }
 
@@ -147,6 +162,7 @@ impl ConfigStore {
 		let mut config: Config = serde_json::from_slice(&source).unwrap_or(default);
 
 		config.sanitize_lang();
+		config.sanitize_backup_limit();
 
 		config
 	}

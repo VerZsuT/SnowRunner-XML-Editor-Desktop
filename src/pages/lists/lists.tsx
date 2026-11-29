@@ -1,6 +1,6 @@
 import { AppstoreOutlined, FilterOutlined, MenuOutlined } from '@ant-design/icons'
 import { LOCALES } from '@/utilities/localization'
-import { isArchiveChanged, unpackInitial } from '@/api/archive'
+import { isArchiveChanged, isConflict, unpackInitial } from '@/api/archive'
 import type { GameTexts, VehicleFile } from '@/api/bindings'
 import type { UserLists } from '@/api/lists'
 import { loadUserLists, toggleFavorite as toggleFavoriteFile, unmarkEdited } from '@/api/lists'
@@ -212,14 +212,20 @@ export function ListsPage({
 
 			applyConfig(fromConfigDto(saved))
 
-			const count = await unpackInitial(path)
+			const result = await unpackInitial(path)
 
-			message.success(formatString(texts.unpacked, String(count)))
+			if (result.cancelled) {
+				message.info(LOCALES[ui.lang].operations.cancelled)
+
+				return
+			}
+
+			message.success(formatString(texts.unpacked, String(result.files)))
 			invalidateVehicles(load)
 			invalidateGameTexts()
 			setReload(value => value + 1)
 		} catch (reason) {
-			message.error(toMessage(reason))
+			message.error(isConflict(reason) ? LOCALES[ui.lang].operations.busy : toMessage(reason))
 		}
 
 		setBusy(false)

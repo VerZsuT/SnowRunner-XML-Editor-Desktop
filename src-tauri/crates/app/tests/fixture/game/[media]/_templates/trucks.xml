@@ -1,0 +1,41 @@
+<_templates>
+	<Wheel>
+		<TruckWheel
+			Location="front"
+			SteeringAngle="40"
+			SteeringCastor="8"
+			Torque="default"
+		/>
+		<TrailerWheel
+			ConnectedToHandbrake="true"
+			Location="rear"
+			SuspensionHeight="0.07"
+			SuspensionMin="-0.3"
+			SuspensionStrength="0.33"
+			Torque="default"
+			Type="wheel_scout_trailer_front"
+		/>
+	</Wheel>
+	<TruckData>
+		<TruckDefaults
+			BackSteerSpeed="0.025"
+			DiffLockType="Always"
+			EngineStartDelay="0.8"
+			ExhaustStartTime="0.9"
+			Responsiveness="0.3"
+			SteerSpeed="0.03"
+		/>
+	</TruckData>
+	<TruckTire>
+		<Mudtires>
+			<WheelFriction
+				BodyFriction="2.2"
+				BodyFrictionAsphalt="1.1"
+				SubstanceFriction="1.4"
+			/>
+		</Mudtires>
+	</TruckTire>
+	<TruckRim>
+		<Default />
+	</TruckRim>
+</_templates>

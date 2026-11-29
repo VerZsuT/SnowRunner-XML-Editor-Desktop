@@ -14,6 +14,7 @@ pub mod game;
 pub mod legacy;
 pub mod library;
 pub mod mods;
+pub mod operations;
 pub mod paths;
 pub mod recovery;
 pub mod system;
@@ -50,11 +51,12 @@ pub fn collect() -> Commands<Wry> {
 		archive::unpack_initial,
 		archive::update_archive,
 		archive::backup_archive,
+		archive::backups_list,
 		archive::restore_backup,
+		operations::cancel_operation,
 		recovery::recovery_candidates,
 		recovery::recovery_plan,
 		recovery::recover_previous,
-		recovery::cancel_recovery,
 		recovery::discard_previous,
 		legacy::legacy_scan,
 		legacy::legacy_probe,

@@ -1,12 +1,16 @@
 //! Команды работы с архивами игры.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::Instant;
 
+use crate::commands::operations::{OperationKind, emit_progress};
 use crate::error::{AppResult, CommandError};
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use sxmle_app::archive::{self, UnpackList};
+use sxmle_app::backups::{self, Backup};
 use sxmle_app::integrity::{self, ArchiveState};
 use tauri::{AppHandle, State};
 use tauri_specta::Event;
@@ -26,6 +30,9 @@ pub struct UnpackResultDto {
 
 	/// Каталог, который не удалось удалить после подмены.
 	pub leftover: Option<String>,
+
+	/// Операция прервана пользователем: архив и распаковка не менялись.
+	pub cancelled: bool,
 }
 
 /// Отчёт о повторной распаковке архива.
@@ -46,6 +53,9 @@ pub struct RefreshResultDto {
 
 	/// Каталог, который не удалось удалить после подмены.
 	pub leftover: Option<String>,
+
+	/// Операция прервана пользователем: архив не менялся.
+	pub cancelled: bool,
 }
 
 /// Состояние архива относительно сохранённого отпечатка.
@@ -96,6 +106,40 @@ pub struct UpdateResultDto {
 	pub duration_ms: u32,
 }
 
+/// Копия архива в каталоге `backups`.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupDto {
+	/// Имя файла копии.
+	pub name: String,
+
+	/// Размер в байтах.
+	pub size: f64,
+
+	/// Время изменения в миллисекундах UNIX.
+	pub modified_ms: f64,
+
+	/// Датированная копия; `false` — `initial.pak`.
+	pub dated: bool,
+}
+
+/// Итог восстановления копии: архив уже заменён и перечитан.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreResultDto {
+	/// Имя восстановленной копии.
+	pub name: String,
+
+	/// Сколько файлов распаковано.
+	pub files: u32,
+
+	/// Сколько байт записано.
+	pub bytes: f64,
+
+	/// Длительность операции в миллисекундах.
+	pub duration_ms: u32,
+}
+
 /// Ищет `initial.pak` в выбранном каталоге игры; `null` — архив не найден.
 #[tauri::command]
 #[specta::specta]
@@ -106,6 +150,8 @@ pub fn find_initial(folder: String) -> AppResult<Option<String>> {
 /// Распаковывает файлы игры из архива в каталог данных приложения.
 ///
 /// Прежняя распаковка удаляется: новый `mainTemp` не смешивается со старым.
+/// Отмена между файлами возвращает `Ok` с `cancelled: true`: `mainTemp`,
+/// `previous_initial` и отпечаток остаются прежними.
 #[tauri::command]
 #[specta::specta]
 pub async fn unpack_initial(
@@ -116,8 +162,12 @@ pub async fn unpack_initial(
 	let archive_path = PathBuf::from(archive_path);
 	let dest = state.paths().main_temp();
 	let store = state.paths().archive_fingerprint();
+	let guard = start(&state, OperationKind::Unpack)?;
+	let started = Instant::now();
+	let cancel = state.operation().flag();
+	let progress_app = app.clone();
 
-	let result = tauri::async_runtime::spawn_blocking(move || {
+	let outcome = tauri::async_runtime::spawn_blocking(move || {
 		let _guard = crate::commands::archive_guard();
 
 		archive::unpack_and_remember(
@@ -126,22 +176,43 @@ pub async fn unpack_initial(
 			&dest,
 			None,
 			&store,
-			|_, _| {},
+			|| cancel.load(Ordering::SeqCst),
+			|current, total| {
+				emit_progress(&progress_app, OperationKind::Unpack, current, total, None);
+			},
 		)
 	})
 	.await
-	.map_err(CommandError::internal)?
-	.map_err(CommandError::from)?;
+	.map_err(CommandError::internal)?;
 
-	clear_documents(&state);
-	emit_state(&app, ArchiveState::Ok);
+	let duration_ms = millis(started.elapsed());
 
-	Ok(UnpackResultDto {
-		files: result.report.files as u32,
-		bytes: result.report.bytes as f64,
-		duration_ms: millis(result.report.duration),
-		leftover: result.leftover.as_deref().map(lossy),
-	})
+	match outcome {
+		Ok(result) => {
+			clear_documents(&state);
+			emit_state(&app, ArchiveState::Ok);
+
+			Ok(UnpackResultDto {
+				files: result.report.files as u32,
+				bytes: result.report.bytes as f64,
+				duration_ms,
+				leftover: result.leftover.as_deref().map(lossy),
+				cancelled: false,
+			})
+		}
+		Err(archive::ArchiveError::Cancelled) => Ok(UnpackResultDto {
+			files: 0,
+			bytes: 0.0,
+			duration_ms,
+			leftover: None,
+			cancelled: true,
+		}),
+		Err(error) => {
+			drop(guard);
+
+			Err(CommandError::from(error))
+		}
+	}
 }
 
 /// Перечитывает архив игры, сохраняя прежнюю распаковку в `previous_initial`.
@@ -159,8 +230,12 @@ pub async fn refresh_archive(
 	let previous = state.paths().backup_initial_data();
 	let store = state.paths().archive_fingerprint();
 	let source = previous.clone();
+	let guard = start(&state, OperationKind::Refresh)?;
+	let started = Instant::now();
+	let cancel = state.operation().flag();
+	let progress_app = app.clone();
 
-	let result = tauri::async_runtime::spawn_blocking(move || {
+	let outcome = tauri::async_runtime::spawn_blocking(move || {
 		let _guard = crate::commands::archive_guard();
 
 		archive::unpack_and_remember(
@@ -169,23 +244,45 @@ pub async fn refresh_archive(
 			&dest,
 			Some(&previous),
 			&store,
-			|_, _| {},
+			|| cancel.load(Ordering::SeqCst),
+			|current, total| {
+				emit_progress(&progress_app, OperationKind::Refresh, current, total, None);
+			},
 		)
 	})
 	.await
-	.map_err(CommandError::internal)?
-	.map_err(CommandError::from)?;
+	.map_err(CommandError::internal)?;
 
-	clear_documents(&state);
-	emit_state(&app, ArchiveState::Ok);
+	let duration_ms = millis(started.elapsed());
 
-	Ok(RefreshResultDto {
-		files: result.report.files as u32,
-		bytes: result.report.bytes as f64,
-		duration_ms: millis(result.report.duration),
-		previous_initial: source.is_dir(),
-		leftover: result.leftover.as_deref().map(lossy),
-	})
+	match outcome {
+		Ok(result) => {
+			clear_documents(&state);
+			emit_state(&app, ArchiveState::Ok);
+
+			Ok(RefreshResultDto {
+				files: result.report.files as u32,
+				bytes: result.report.bytes as f64,
+				duration_ms,
+				previous_initial: source.is_dir(),
+				leftover: result.leftover.as_deref().map(lossy),
+				cancelled: false,
+			})
+		}
+		Err(archive::ArchiveError::Cancelled) => Ok(RefreshResultDto {
+			files: 0,
+			bytes: 0.0,
+			duration_ms,
+			previous_initial: source.is_dir(),
+			leftover: None,
+			cancelled: true,
+		}),
+		Err(error) => {
+			drop(guard);
+
+			Err(CommandError::from(error))
+		}
+	}
 }
 
 /// Состояние архива относительно отпечатка.
@@ -220,6 +317,7 @@ pub async fn archive_status(state: State<'_, AppState>) -> AppResult<ArchiveStat
 ///
 /// `mod_name` задаёт мод: его файлы берутся из `modsTemp/<мод>`.
 /// Основной архив пересобирается только при совпадении отпечатка.
+/// Пересборка не прерывается: отмена возможна только до её начала.
 #[tauri::command]
 #[specta::specta]
 pub async fn update_archive(
@@ -248,16 +346,27 @@ pub async fn update_archive(
 		}
 		None => state.paths().main_temp(),
 	};
+	let guard = start(&state, OperationKind::UpdateArchive)?;
+	let progress_app = app.clone();
 
 	let (result, updated) = tauri::async_runtime::spawn_blocking(move || {
 		let _guard = crate::commands::archive_guard();
+		let progress = |current, total| {
+			emit_progress(
+				&progress_app,
+				OperationKind::UpdateArchive,
+				current,
+				total,
+				None,
+			);
+		};
 
 		if checked {
-			let result = archive::update_checked(&archive_path, &dir, &store)?;
+			let result = archive::update_checked(&archive_path, &dir, &store, progress)?;
 
 			Ok::<_, archive::ArchiveError>((result, ArchiveState::Ok))
 		} else {
-			let result = archive::update_from_dir(&archive_path, &dir)?;
+			let result = archive::update_from_dir(&archive_path, &dir, progress)?;
 			// Пересборка мода не трогает основной архив: сообщаем его настоящее состояние.
 			let state = integrity::check(main.as_deref(), &store).state;
 
@@ -268,6 +377,7 @@ pub async fn update_archive(
 	.map_err(CommandError::internal)?
 	.map_err(CommandError::from)?;
 
+	drop(guard);
 	emit_state(&app, updated);
 
 	Ok(UpdateResultDto {
@@ -279,69 +389,159 @@ pub async fn update_archive(
 	})
 }
 
-/// Делает бэкап архива в каталог данных приложения.
+/// Делает датированную копию архива в каталоге данных приложения.
+///
+/// Имя — `initial_<локальное время>.pak`; `backups/initial.pak` не трогается.
+/// После успешного создания удаляются старейшие копии сверх `backupLimit`.
 #[tauri::command]
 #[specta::specta]
-pub async fn backup_archive(
-	state: State<'_, AppState>,
-	archive_path: String,
-	suffix: Option<String>,
-) -> AppResult<String> {
-	let archive_path = PathBuf::from(archive_path);
-	let target = match suffix {
-		Some(suffix) if validate_suffix(&suffix)? => {
-			state.paths().backup_initial_with_suffix(&suffix)
-		}
-		_ => state.paths().backup_initial(),
-	};
-
-	let copy_target = target.clone();
+pub async fn backup_archive(state: State<'_, AppState>, archive_path: String) -> AppResult<String> {
+	let source = PathBuf::from(archive_path);
+	let folder = state.paths().backup_folder();
+	let keep = usize::from(state.config().backup_limit);
 
 	tauri::async_runtime::spawn_blocking(move || {
 		let _guard = crate::commands::archive_guard();
+		let backup = backups::create_now(&source, &folder)?;
+		let (removed, failed) = backups::prune(&folder, keep);
 
-		archive::backup_file(&archive_path, &copy_target).map(|_| ())
+		if !failed.is_empty() {
+			eprintln!(
+				"копия {} создана, старые копии удалить не удалось: {failed:?}",
+				backup.name
+			);
+		} else if !removed.is_empty() {
+			eprintln!("удалены старые копии архива: {removed:?}");
+		}
+
+		Ok::<_, backups::BackupError>(backup.path.to_string_lossy().into_owned())
 	})
 	.await
 	.map_err(CommandError::internal)?
-	.map_err(CommandError::from)?;
-
-	Ok(target.to_string_lossy().into_owned())
+	.map_err(CommandError::from)
 }
-/// Восстанавливает `initial.pak` из бэкапа каталога данных.
+
+/// Копии архива в каталоге `backups`.
 ///
-/// Отпечаток не перезаписывается: событие несёт фактическое состояние, и обычно
-/// это `changed`, потому что содержимое архива уже не совпадает с распаковкой.
+/// Всегда `Ok`: отсутствующий каталог — пустой список.
+#[tauri::command]
+#[specta::specta]
+pub async fn backups_list(state: State<'_, AppState>) -> AppResult<Vec<BackupDto>> {
+	let folder = state.paths().backup_folder();
+
+	let copies = tauri::async_runtime::spawn_blocking(move || backups::list(&folder))
+		.await
+		.map_err(CommandError::internal)?;
+
+	Ok(copies.iter().map(backup_dto).collect())
+}
+
+/// Восстанавливает выбранную копию архива и сразу перечитывает архив.
+///
+/// Порядок фиксирован: проверить копию → заменить архив → распаковать →
+/// запомнить отпечаток. `previous_initial` не создаётся и не удаляется:
+/// источник восстановления параметров (02) остаётся прежним.
 #[tauri::command]
 #[specta::specta]
 pub async fn restore_backup(
 	app: AppHandle,
 	state: State<'_, AppState>,
 	archive_path: String,
-) -> AppResult<f64> {
-	let backup = state.paths().backup_initial();
-	let store = state.paths().archive_fingerprint();
+	name: String,
+) -> AppResult<RestoreResultDto> {
+	if !state.documents().dirty().is_empty() {
+		return Err(CommandError::conflict(
+			"есть несохранённые документы: сохраните или закройте их",
+		));
+	}
+
+	let folder = state.paths().backup_folder();
 	let target = PathBuf::from(archive_path);
+	let dest = state.paths().main_temp();
+	let store = state.paths().archive_fingerprint();
+	let guard = start(&state, OperationKind::Restore)?;
+	let started = Instant::now();
+	let cancel = state.operation().flag();
+	let progress_app = app.clone();
+	let progress_name = name.clone();
+	let restore_name = name.clone();
 
-	let result = tauri::async_runtime::spawn_blocking(move || {
+	let outcome = tauri::async_runtime::spawn_blocking(move || {
 		let _guard = crate::commands::archive_guard();
-		let bytes = archive::restore_backup(&backup, &target)?;
-		let state = integrity::check(Some(&target), &store).state;
+		let backup = backups::find(&folder, &name)?;
 
-		Ok::<(u64, ArchiveState), archive::ArchiveError>((bytes, state))
+		// Битая копия отвергается до замены архива.
+		backups::validate(&backup)?;
+		emit_progress(
+			&progress_app,
+			OperationKind::Restore,
+			0,
+			0,
+			Some(&progress_name),
+		);
+		archive::backup_file(&backup.path, &target).map_err(backups::BackupError::Archive)?;
+
+		archive::unpack_and_remember(
+			&target,
+			&UnpackList::main(),
+			&dest,
+			None,
+			&store,
+			|| cancel.load(Ordering::SeqCst),
+			|current, total| {
+				emit_progress(&progress_app, OperationKind::Restore, current, total, None);
+			},
+		)
+		.map_err(backups::BackupError::Archive)
 	})
 	.await
-	.map_err(CommandError::internal)?
-	.map_err(CommandError::from)?;
+	.map_err(CommandError::internal)?;
 
-	emit_state(&app, result.1);
+	let duration_ms = millis(started.elapsed());
 
-	Ok(result.0 as f64)
+	match outcome {
+		Ok(result) => {
+			drop(guard);
+			clear_documents(&state);
+			emit_state(&app, ArchiveState::Ok);
+
+			Ok(RestoreResultDto {
+				name: restore_name,
+				files: result.report.files as u32,
+				bytes: result.report.bytes as f64,
+				duration_ms,
+			})
+		}
+		Err(error) => {
+			drop(guard);
+			// Аварийный путь: копия уже могла заменить архив, поэтому сообщаем
+			// фактическое состояние — обычно `changed`.
+			emit_state(&app, actual_state(&state));
+
+			Err(CommandError::from(error))
+		}
+	}
+}
+
+/// Занимает управление операцией; занято — `conflict`.
+fn start(state: &AppState, kind: OperationKind) -> AppResult<crate::state::OperationGuard> {
+	state
+		.operation()
+		.try_start(kind)
+		.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))
 }
 
 /// Отправляет webview фактическое состояние архива.
 pub(crate) fn emit_state(app: &AppHandle, state: ArchiveState) {
 	let _ = ArchiveStatusChanged { state }.emit(app);
+}
+
+/// Фактическое состояние архива относительно отпечатка.
+pub(crate) fn actual_state(state: &AppState) -> ArchiveState {
+	let archive = state.config().initial_path.map(PathBuf::from);
+	let store = state.paths().archive_fingerprint();
+
+	integrity::check(archive.as_deref(), &store).state
 }
 
 /// Очищает реестр документов после перечитывания архива.
@@ -351,55 +551,22 @@ fn clear_documents(state: &State<'_, AppState>) {
 	documents.clear();
 }
 
+/// DTO копии архива.
+fn backup_dto(backup: &Backup) -> BackupDto {
+	BackupDto {
+		name: backup.name.clone(),
+		size: backup.size as f64,
+		modified_ms: backup.modified_ms as f64,
+		dated: backup.dated,
+	}
+}
+
 /// Путь в виде строки для webview.
 fn lossy(path: &Path) -> String {
 	path.to_string_lossy().into_owned()
 }
 
-/// Проверяет суффикс бэкапа: он становится частью имени файла.
-fn validate_suffix(suffix: &str) -> AppResult<bool> {
-	if suffix.is_empty() {
-		return Ok(false);
-	}
-
-	if suffix.len() > 64
-		|| !suffix
-			.bytes()
-			.all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
-		|| suffix.bytes().all(|byte| byte == b'.')
-	{
-		return Err(CommandError::invalid_argument(format!(
-			"некорректный суффикс бэкапа: {suffix}"
-		)));
-	}
-
-	Ok(true)
-}
-
 /// Миллисекунды длительности, ограниченные разрядностью `u32`.
 fn millis(duration: std::time::Duration) -> u32 {
 	duration.as_millis().min(u128::from(u32::MAX)) as u32
-}
-
-#[cfg(test)]
-mod tests {
-	use super::validate_suffix;
-	use crate::error::ErrorCode;
-
-	#[test]
-	fn принимает_суффикс_бэкапа() {
-		assert!(validate_suffix("2026-01-01_00-00-00").unwrap());
-		assert!(validate_suffix("manual.v2").unwrap());
-		assert!(!validate_suffix("").unwrap());
-	}
-
-	#[test]
-	fn отклоняет_путь_в_суффиксе() {
-		for suffix in ["..", ".", "...", "../escape", "a/b", "a\\b", "C:name"] {
-			let error = validate_suffix(suffix).expect_err("суффикс должен отвергаться");
-
-			assert!(error.message.contains(suffix));
-			assert_eq!(error.code, ErrorCode::InvalidArgument);
-		}
-	}
 }

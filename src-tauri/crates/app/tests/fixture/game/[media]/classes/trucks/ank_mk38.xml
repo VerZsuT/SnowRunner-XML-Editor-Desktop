@@ -1,0 +1,106 @@
+<_templates Include="trucks" />
+<Truck>
+	<TruckData
+		_template="TruckDefaults"
+		FuelCapacity="200"
+		RepairsCapacity="0"
+		TruckImage="ANKMK38mchr"
+		TruckType="OFFROAD"
+		WaterCapacity="0"
+		WheelRepairsCapacity="2"
+	>
+		<Winch Length="14" StrengthMult="1.0" />
+		<Wheels DefaultWheelType="wheels_superheavy_single">
+			<Wheel _template="TruckWheel" Pos="(2.502; 0.597; 0.957)" />
+			<Wheel _template="TruckWheel" Pos="(2.502; 0.597; -0.957)" RightSide="true" />
+			<Wheel _template="TruckWheel" Pos="(1.002; 0.597; 0.957)" />
+			<Wheel _template="TruckWheel" Pos="(1.002; 0.597; -0.957)" RightSide="true" />
+			<Wheel _template="TruckWheel" Pos="(-2.03; 0.597; 0.957)" />
+			<Wheel _template="TruckWheel" Pos="(-2.03; 0.597; -0.957)" RightSide="true" />
+			<Wheel _template="TruckWheel" Pos="(-3.418; 0.597; 0.957)" />
+			<Wheel _template="TruckWheel" Pos="(-3.418; 0.597; -0.957)" RightSide="true" />
+			<Wheel _template="TruckWheel" Pos="(2.452; 1.057; 0.957)" />
+			<Wheel _template="TruckWheel" Pos="(2.452; 1.057; -0.957)" RightSide="true" />
+			<Wheel _template="TruckWheel" Pos="(1.052; 1.057; 0.957)" />
+			<Wheel _template="TruckWheel" Pos="(1.052; 1.057; -0.957)" RightSide="true" />
+			<Wheel _template="TruckWheel" Pos="(-2.08; 1.057; 0.957)" />
+			<Wheel _template="TruckWheel" Pos="(-2.08; 1.057; -0.957)" RightSide="true" />
+			<Wheel _template="TruckWheel" Pos="(-3.368; 1.057; 0.957)" />
+			<Wheel _template="TruckWheel" Pos="(-3.368; 1.057; -0.957)" RightSide="true" />
+		</Wheels>
+		<ExtraWheels DefaultWheelType="wheel_single">
+			<Wheel Pos="(3.102; 1.257; 0.957)" Type="wheel_scout_trailer_front" />
+			<Wheel Pos="(3.102; 1.257; -0.957)" RightSide="true" Type="wheel_scout_trailer_front" />
+			<Wheel Pos="(2.202; 1.257; 0.957)" Type="wheel_scout_trailer_front" />
+			<Wheel Pos="(2.202; 1.257; -0.957)" RightSide="true" Type="wheel_scout_trailer_front" />
+			<Wheel Pos="(-1.902; 1.257; 0.957)" Type="wheel_scout_trailer_front" />
+			<Wheel Pos="(-1.902; 1.257; -0.957)" RightSide="true" Type="wheel_scout_trailer_front" />
+			<Wheel Pos="(-2.802; 1.257; 0.957)" Type="wheel_scout_trailer_front" />
+			<Wheel Pos="(-2.802; 1.257; -0.957)" RightSide="true" Type="wheel_scout_trailer_front" />
+			<Wheel Pos="(-3.702; 1.257; 0.957)" Type="wheel_scout_trailer_front" />
+			<Wheel Pos="(-3.702; 1.257; -0.957)" RightSide="true" Type="wheel_scout_trailer_front" />
+		</ExtraWheels>
+		<SuspensionSocket Default="ank_mk38_suspension_default" Type="s_ank_mk38" />
+		<GearboxSocket Default="g_scout_default" Type="gearboxes_scouts" />
+		<WinchUpgradeSocket Default="w_scout_default" Type="winches_scouts" />
+		<EngineSocket Default="ru_truck_modern_engine_0" Type="e_ru_truck_modern" />
+		<FuelTank DamageCapacity="200" />
+		<CompatibleWheels Scale="1.0" Type="wheels_superheavy_single" />
+		<CompatibleWheels Scale="1.05" Type="wheels_superheavy" />
+		<CompatibleWheels Scale="0.95" Type="wheels_medium_ank_mk38" />
+		<CompatibleWheels Scale="1.1" Type="wheels_superheavy_single" />
+		<CompatibleWheels Scale="0.9" Type="wheel_single" />
+		<CompatibleWheels Scale="1.0" Type="wheel_scout_trailer_front" />
+	</TruckData>
+	<GameData
+		Country="RU"
+		Price="45000"
+		UnlockByExploration="false"
+		UnlockByRank="1"
+	>
+		<WinchSocket Pos="(3.1; 1.9; 0)" />
+		<WinchSocket Pos="(-3.1; 1.9; 0)" />
+		<CraneSocket Pos="(0; 1.2; 0)" />
+		<CraneSocket Pos="(-1.5; 1.2; 0)" />
+		<AddonSlots Quantity="2" />
+		<AddonSockets DefaultAddon="ank_mk38_bumper_default">
+			<Socket Names="AnkMk38Bumper" Offset="(0; 0; 0)" />
+			<Socket Names="AnkMk38Snorkel" Offset="(0; 0; 0)">
+				<AddonsShift Offset="(0; 0.1; 0)" Types="AnkMk38Bumper" />
+			</Socket>
+			<Socket Names="AnkMk38Exhaust" NamesBlock="AnkMk38Bumper" Offset="(0; 0; 0)" />
+			<Socket Names="AnkMk38Spotlight, AnkMk38Beacon" Offset="(0; 0; 0)" />
+			<Socket Names="AnkMk38Horn" Offset="(0; 0; 0)" />
+		</AddonSockets>
+		<AddonSockets DefaultAddon="ank_mk38_snorkel_default">
+			<Socket Names="AnkMk38Bumper" Offset="(0; 0; 0)" />
+			<Socket Names="AnkMk38Snorkel" Offset="(0; 0; 0)" />
+			<Socket Names="AnkMk38Horn" Offset="(0; 0; 0)" />
+		</AddonSockets>
+		<AddonSockets DefaultAddon="ank_mk38_wheel_addon">
+			<Socket Names="AnkMk38WheelAddon" Offset="(0; 0; 0)" />
+		</AddonSockets>
+		<UiDesc
+			UiDesc="UI_TRUCK_ANK_MK38_DESC"
+			UiIcon328x458="trucks/ank_mk38"
+			UiName="UI_TRUCK_ANK_MK38_NAME"
+		/>
+	</GameData>
+	<PhysicsModel>
+		<Body CenterOfMassOffset="(0; 1.1; 0)" Mass="6000">
+			<Body CenterOfMassOffset="(0; 0.2; 0)" Mass="4000">
+				<Body CenterOfMassOffset="(0; -0.4; 0)" Mass="1200">
+					<Body Mass="300" />
+				</Body>
+			</Body>
+		</Body>
+	</PhysicsModel>
+	<FuelMass>
+		<Body CenterOfMassOffset="(0; 0.4; 0)" Mass="200">
+			<Body Mass="50" />
+		</Body>
+	</FuelMass>
+	<WaterMass>
+		<Body Mass="40" />
+	</WaterMass>
+</Truck>

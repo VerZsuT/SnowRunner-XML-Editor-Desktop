@@ -170,7 +170,7 @@ fn scan(archive: &Path) -> Result<(ArchiveFingerprint, Vec<EntryMeta>), ArchiveE
 		path: canonical.to_string_lossy().into_owned(),
 		size: metadata.len(),
 		modified_ms: modified_ms(&metadata),
-		central_crc: entries_crc(&entries),
+		central_crc: central_crc(&entries),
 	};
 
 	Ok((fingerprint, entries))
@@ -179,8 +179,9 @@ fn scan(archive: &Path) -> Result<(ArchiveFingerprint, Vec<EntryMeta>), ArchiveE
 /// CRC32 канонического представления записей central directory.
 ///
 /// Порядок записей учитывается; `data_offset` не входит, потому что выводится
-/// из локального заголовка и без него не читается.
-fn entries_crc(entries: &[EntryMeta]) -> u32 {
+/// из локального заголовка и без него не читается. Публичная функция нужна
+/// синхронизации модов: CRC архива мода сравнивается так же, как отпечаток.
+pub fn central_crc(entries: &[EntryMeta]) -> u32 {
 	let mut hasher = crc32fast::Hasher::new();
 
 	for entry in entries {

@@ -11,6 +11,7 @@ const page = T.editor
 
 const {
 	addonSlots: ADDON_SLOTS_LOCALIZATION,
+	addonSocket: ADDON_SOCKET_LOCALIZATION,
 	addonTruckData: ADDON_TRUCK_DATA_LOCALIZATION,
 	compatibleWheels: COMPATIBLE_WHEELS_LOCALIZATION,
 	engine: ENGINE_LOCALIZATION,
@@ -26,10 +27,12 @@ const {
 	tire: TIRE_LOCALIZATION,
 	truckData: TRUCK_DATA_LOCALIZATION,
 	truckGameData: ADDON_SOCKETS_LOCALIZATION,
-	truckWheel: WHEEL_LOCALIZATION,
+	truckWheel: TRUCK_WHEEL_LOCALIZATION,
 	truckWinch: TRUCK_WINCH_LOCALIZATION,
 	uiDesc: UI_DESC_LOCALIZATION,
+	wheel: WHEEL_LOCALIZATION,
 	wheelFriction: WHEEL_FRICTION_LOCALIZATION,
+	wheels: WHEELS_LOCALIZATION,
 	winch: WINCH_VARIANTS_LOCALIZATION
 } = T.dictionaries
 
@@ -72,33 +75,33 @@ const FIELD_TEXTS: Record<string, () => string> = {
 	'truckWinch.strengthMult': () => TRUCK_WINCH_LOCALIZATION.strengthMult,
 
 	// Колёса трака.
-	'truckWheel.torque': () => WHEEL_LOCALIZATION.torque,
-	'truckWheel.torqueDesc': () => WHEEL_LOCALIZATION.torqueDesc,
-	'truckWheel.steeringAngle': () => WHEEL_LOCALIZATION.steeringAngle,
-	'truckWheel.steeringAngleDesc': () => WHEEL_LOCALIZATION.steeringAngleDesc,
-	'truckWheel.steeringCastor': () => 'Угол наклона',
-	'truckWheel.steeringCastorDesc': () => WHEEL_LOCALIZATION.steeringCastorDesc,
-	'truckWheel.suspensionHeight': () => WHEEL_LOCALIZATION.suspensionHeight,
-	'truckWheel.suspensionHeightDesc': () => WHEEL_LOCALIZATION.suspensionHeightDesc,
-	'truckWheel.suspensionStrength': () => WHEEL_LOCALIZATION.suspensionStrength,
-	'truckWheel.suspensionStrengthDesc': () => WHEEL_LOCALIZATION.suspensionStrengthDesc,
+	'truckWheel.torque': () => TRUCK_WHEEL_LOCALIZATION.torque,
+	'truckWheel.torqueDesc': () => TRUCK_WHEEL_LOCALIZATION.torqueDesc,
+	'truckWheel.steeringAngle': () => TRUCK_WHEEL_LOCALIZATION.steeringAngle,
+	'truckWheel.steeringAngleDesc': () => TRUCK_WHEEL_LOCALIZATION.steeringAngleDesc,
+	'truckWheel.steeringCastor': () => TRUCK_WHEEL_LOCALIZATION.steeringCastor,
+	'truckWheel.steeringCastorDesc': () => TRUCK_WHEEL_LOCALIZATION.steeringCastorDesc,
+	'truckWheel.suspensionHeight': () => TRUCK_WHEEL_LOCALIZATION.suspensionHeight,
+	'truckWheel.suspensionHeightDesc': () => TRUCK_WHEEL_LOCALIZATION.suspensionHeightDesc,
+	'truckWheel.suspensionStrength': () => TRUCK_WHEEL_LOCALIZATION.suspensionStrength,
+	'truckWheel.suspensionStrengthDesc': () => TRUCK_WHEEL_LOCALIZATION.suspensionStrengthDesc,
 
 	// Совместимые колёса.
 	'compatibleWheels.type': () => COMPATIBLE_WHEELS_LOCALIZATION.type,
 	'compatibleWheels.scale': () => COMPATIBLE_WHEELS_LOCALIZATION.scale,
 
 	// Набор колёс.
-	'wheels.damageCapacity': () => 'Прочность',
-	'wheels.radius': () => 'Радиус',
-	'wheels.width': () => 'Ширина',
-	'wheels.radiusRear': () => 'Радиус заднего колеса',
-	'wheels.widthRear': () => 'Ширина заднего колеса',
+	'wheels.damageCapacity': () => WHEELS_LOCALIZATION.damageCapacity,
+	'wheels.radius': () => WHEELS_LOCALIZATION.radius,
+	'wheels.width': () => WHEELS_LOCALIZATION.width,
+	'wheels.radiusRear': () => WHEELS_LOCALIZATION.radiusRear,
+	'wheels.widthRear': () => WHEELS_LOCALIZATION.widthRear,
 
 	// Отдельное колесо.
-	'wheel.mass': () => 'Масса',
-	'wheel.radius': () => 'Радиус',
-	'wheel.width': () => 'Ширина',
-	'wheel.damageCapacity': () => 'Прочность',
+	'wheel.mass': () => WHEEL_LOCALIZATION.mass,
+	'wheel.radius': () => WHEEL_LOCALIZATION.radius,
+	'wheel.width': () => WHEEL_LOCALIZATION.width,
+	'wheel.damageCapacity': () => WHEEL_LOCALIZATION.damageCapacity,
 
 	// Бензобак.
 	'fuelTank.damageCapacity': () => FUEL_TANK_LOCALIZATION.damageCapacity,
@@ -117,7 +120,7 @@ const FIELD_TEXTS: Record<string, () => string> = {
 	'uiDesc.uiNameDesc': () => UI_DESC_LOCALIZATION.uiNameDesc,
 	'uiDesc.uiDesc': () => UI_DESC_LOCALIZATION.uiDesc,
 	'uiDesc.uiDescDesc': () => UI_DESC_LOCALIZATION.uiDescDesc,
-	'uiDesc.uiIcon328x458': () => 'Иконка',
+	'uiDesc.uiIcon328x458': () => UI_DESC_LOCALIZATION.uiIcon328x458,
 
 	// Страна.
 	'truckGameData.country': () => ADDON_SOCKETS_LOCALIZATION.country,
@@ -126,9 +129,9 @@ const FIELD_TEXTS: Record<string, () => string> = {
 	// Аддоны.
 	'addonSlots.quantity': () => ADDON_SLOTS_LOCALIZATION.quantity,
 	'addonSlots.quantityDesc': () => ADDON_SLOTS_LOCALIZATION.quantityDesc,
-	'addonSocket.names': () => 'Имена аддонов',
-	'addonSocket.namesBlock': () => 'Блокируемые аддоны',
-	'addonSockets.defaultAddon': () => 'Аддон по умолчанию',
+	'addonSocket.names': () => ADDON_SOCKET_LOCALIZATION.names,
+	'addonSocket.namesBlock': () => ADDON_SOCKET_LOCALIZATION.namesBlock,
+	'addonSockets.defaultAddon': () => ADDON_SOCKET_LOCALIZATION.defaultAddon,
 
 	// Двигатель.
 	'engine.name': () => ENGINE_LOCALIZATION.name,
@@ -167,9 +170,9 @@ const FIELD_TEXTS: Record<string, () => string> = {
 	'gearbox.fuelConsumptionDesc': () => GEARBOX_LOCALIZATION.fuelConsumptionDesc,
 	'gearbox.idleFuelConsumption': () => GEARBOX_LOCALIZATION.idleFuelConsumption,
 	'gearbox.idleFuelConsumptionDesc': () => GEARBOX_LOCALIZATION.idleFuelConsumptionDesc,
-	'gearbox.minBreakFreq': () => 'Мин. частота вылета',
+	'gearbox.minBreakFreq': () => GEARBOX_LOCALIZATION.minBreakFreq,
 	'gearbox.minBreakFreqDesc': () => GEARBOX_LOCALIZATION.minBreakFreqDesc,
-	'gearbox.maxBreakFreq': () => 'Макс. частота вылета',
+	'gearbox.maxBreakFreq': () => GEARBOX_LOCALIZATION.maxBreakFreq,
 	'gearbox.maxBreakFreqDesc': () => GEARBOX_LOCALIZATION.maxBreakFreqDesc,
 
 	// Параметры коробки.
@@ -191,7 +194,7 @@ const FIELD_TEXTS: Record<string, () => string> = {
 	'gear.fuelModifierDesc': () => GEAR_LOCALIZATION.fuelModifierDesc,
 
 	// Подвеска.
-	'suspension.wheelType': () => 'Тип колеса',
+	'suspension.wheelType': () => SUSPENSION_LOCALIZATION.wheelType,
 	'suspension.height': () => SUSPENSION_LOCALIZATION.height,
 	'suspension.heightDesc': () => SUSPENSION_LOCALIZATION.heightDesc,
 	'suspension.strength': () => SUSPENSION_LOCALIZATION.strength,
@@ -211,7 +214,7 @@ const FIELD_TEXTS: Record<string, () => string> = {
 	'suspensionSet.damageCapacityDesc': () => SUSPENSION_SET_LOCALIZATION.damageCapacityDesc,
 	'suspensionSet.criticalDamageThreshold': () => SUSPENSION_SET_LOCALIZATION.criticalDamageThreshold,
 	'suspensionSet.criticalDamageThresholdDesc': () => SUSPENSION_SET_LOCALIZATION.criticalDamageThresholdDesc,
-	'suspensionSet.brokenWheelDamageMultiplier': () => 'Множитель урона при поломке',
+	'suspensionSet.brokenWheelDamageMultiplier': () => SUSPENSION_SET_LOCALIZATION.brokenWheelDamageMultiplier,
 	'suspensionSet.brokenWheelDamageMultiplierDesc': () => SUSPENSION_SET_LOCALIZATION.brokenWheelDamageMultiplierDesc,
 
 	// Лебёдка.
@@ -224,8 +227,8 @@ const FIELD_TEXTS: Record<string, () => string> = {
 
 	// Покрышка и диск.
 	'tire.name': () => TIRE_LOCALIZATION.name,
-	'tire.mass': () => 'Масса',
-	'tire.rearMassScale': () => 'Скейл массы',
+	'tire.mass': () => TIRE_LOCALIZATION.mass,
+	'tire.rearMassScale': () => TIRE_LOCALIZATION.rearMassScale,
 	'rim.name': () => RIM_LOCALIZATION.name,
 
 	// Сцепление колеса.

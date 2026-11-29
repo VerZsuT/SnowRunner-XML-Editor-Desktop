@@ -2,13 +2,17 @@ import type { PathsDto } from '@/api/bindings'
 import {
 	backupArchive,
 	isArchiveChanged,
+	isConflict,
 	refreshArchive,
-	restoreBackup,
 	updateArchive
 } from '@/api/archive'
+import { cancelOperation, describeProgress } from '@/api/operations'
 import { loadPaths } from '@/api/settings'
 import { openPath, openUrl, quitApp, resetToDefaults, uninstallApp } from '@/api/system'
 import { useArchiveGuard } from '@/components/archive-guard'
+import type { BackupsClient } from '@/components/backups'
+import { BackupsModal } from '@/components/backups'
+import { OperationProgressModal, useOperationProgress } from '@/components/operation-progress'
 import { useRecovery } from '@/components/recovery'
 import { useConfig } from '@/config'
 import { formatString } from '@/utilities/strings'
@@ -48,9 +52,6 @@ export interface MenuBarClient {
 	/** Обновляет архив; возвращает число записей. */
 	update(archivePath: string): Promise<number>
 
-	/** Восстанавливает архив из бэкапа. */
-	restore(archivePath: string): Promise<void>
-
 	/** Открывает каталог программой по умолчанию. */
 	openPath(path: string): Promise<void>
 
@@ -76,7 +77,6 @@ export const menuBarClient: MenuBarClient = {
 	backup: backupArchive,
 	refresh: () => refreshArchive().then(result => result.files),
 	update: path => updateArchive(path, null),
-	restore: restoreBackup,
 	openPath,
 	openUrl,
 	reset: resetToDefaults,
@@ -238,10 +238,18 @@ export interface MenuBarProps {
 
 	/** Клиент команд: подменяется в тестах. */
 	client?: MenuBarClient
+
+	/** Клиент окна копий архива: подменяется в тестах. */
+	backupsClient?: BackupsClient
 }
 
 /** Верхнее меню программы: файлы, бэкап, настройки и помощь. */
-export function MenuBar({ onSettings, onWhatsNew, client = menuBarClient }: MenuBarProps) {
+export function MenuBar({
+	onSettings,
+	onWhatsNew,
+	client = menuBarClient,
+	backupsClient
+}: MenuBarProps) {
 	const { message, modal } = AntApp.useApp()
 	const config = useConfig()
 	const { readOnly, reportChanged } = useArchiveGuard()
@@ -249,7 +257,11 @@ export function MenuBar({ onSettings, onWhatsNew, client = menuBarClient }: Menu
 	// Меню читает тексты из состояния: смена языка в настройках видна сразу.
 	const texts = LOCALES[config.lang].menu
 	const setupTexts = LOCALES[config.lang].setup
+	const operations = LOCALES[config.lang].operations
+	const progress = useOperationProgress(['updateArchive', 'unpack', 'refresh'])
 	const [busy, setBusy] = useState(false)
+	const [running, setRunning] = useState<{ title: string, cancellable: boolean } | null>(null)
+	const [backupsOpen, setBackupsOpen] = useState(false)
 	const [openKeys, setOpenKeys] = useState<string[]>([])
 	const initialPath = config.initialPath
 
@@ -264,20 +276,33 @@ export function MenuBar({ onSettings, onWhatsNew, client = menuBarClient }: Menu
 	}
 
 	async function run(action: 'backup' | 'update' | 'unpack' | 'restore') {
-		if (!initialPath || busy) {
+		if (!initialPath) {
+			return
+		}
+
+		// «Восстановить» показывает список копий: архив заменится только после выбора.
+		if (action === 'restore') {
+			setBackupsOpen(true)
+
+			return
+		}
+
+		if (busy) {
 			return
 		}
 
 		setBusy(true)
+		progress.reset()
+		setRunning({
+			title: action === 'update' ? operations.update : operations.unpack,
+			cancellable: action !== 'update'
+		})
 
 		try {
 			if (action === 'backup') {
 				message.success(formatString(setupTexts.backedUp, await client.backup(initialPath)))
 			} else if (action === 'update') {
 				message.success(formatString(setupTexts.updated, String(await client.update(initialPath))))
-			} else if (action === 'restore') {
-				await client.restore(initialPath)
-				message.success(setupTexts.restored)
 			} else {
 				await client.backup(initialPath)
 				message.success(formatString(setupTexts.unpacked, String(await client.refresh(initialPath))))
@@ -286,12 +311,15 @@ export function MenuBar({ onSettings, onWhatsNew, client = menuBarClient }: Menu
 		} catch (reason) {
 			if (isArchiveChanged(reason)) {
 				reportChanged()
+			} else if (isConflict(reason)) {
+				message.warning(operations.busy)
 			} else {
 				message.error(toMessage(reason))
 			}
+		} finally {
+			setRunning(null)
+			setBusy(false)
 		}
-
-		setBusy(false)
 	}
 
 	function openLink(url: string) {
@@ -337,15 +365,38 @@ export function MenuBar({ onSettings, onWhatsNew, client = menuBarClient }: Menu
 	}, texts)
 
 	return (
-		<Menu
-			className="menu-bar"
-			mode="horizontal"
-			selectable={false}
-			triggerSubMenuAction="click"
-			openKeys={openKeys}
-			onOpenChange={keys => setOpenKeys(keys)}
-			items={items}
-		/>
+		<>
+			<Menu
+				className="menu-bar"
+				mode="horizontal"
+				selectable={false}
+				triggerSubMenuAction="click"
+				openKeys={openKeys}
+				onOpenChange={keys => setOpenKeys(keys)}
+				items={items}
+			/>
+			{running !== null && (
+				<OperationProgressModal
+					open
+					title={running.title}
+					progress={progress.progress}
+					cancellable={running.cancellable}
+					cancelText={operations.cancel}
+					onCancel={() => void cancelOperation().catch(() => false)}
+					text={progress.progress
+						? describeProgress(progress.progress, operations)
+						: operations.archive}
+				/>
+			)}
+			{backupsOpen && (
+				<BackupsModal
+					open
+					archivePath={initialPath}
+					onClose={() => setBackupsOpen(false)}
+					client={backupsClient}
+				/>
+			)}
+		</>
 	)
 }
 

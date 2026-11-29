@@ -218,6 +218,7 @@ impl From<sxmle_app::archive::ArchiveError> for CommandError {
 
 		match error {
 			ArchiveError::Zip(error) => Self::zip(error),
+			ArchiveError::Cancelled => Self::internal("операция отменена"),
 			ArchiveError::Io(error) => Self::io(error),
 			ArchiveError::DirNotFound(path) => {
 				Self::not_found(format!("каталог не найден: {}", path.display()))
@@ -236,6 +237,22 @@ impl From<sxmle_app::archive::ArchiveError> for CommandError {
 			}
 			ArchiveError::Fingerprint { path, source } => {
 				Self::io(source).with_path(path.display().to_string())
+			}
+		}
+	}
+}
+
+impl From<sxmle_app::backups::BackupError> for CommandError {
+	fn from(error: sxmle_app::backups::BackupError) -> Self {
+		use sxmle_app::backups::BackupError;
+
+		match error {
+			BackupError::Archive(error) => error.into(),
+			BackupError::Missing { name } => {
+				Self::not_found(format!("копия архива не найдена: {name}"))
+			}
+			BackupError::InvalidName { name } => {
+				Self::invalid_argument(format!("некорректное имя копии: {name}"))
 			}
 		}
 	}

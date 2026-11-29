@@ -30,6 +30,13 @@ pub struct ModEntry {
 	/// Размер `.pak` при последней распаковке.
 	#[serde(default)]
 	pub size: f64,
+
+	/// CRC32 central directory `.pak` при последней распаковке.
+	///
+	/// `None` у старых `mods.json`: первая синхронизация пересоберёт мод один раз
+	/// и запишет CRC, дальше сравнение идёт без распаковки.
+	#[serde(default)]
+	pub crc32: Option<u32>,
 }
 
 /// Найденный `.pak` модификации, ещё не добавленный в программу.
@@ -218,7 +225,7 @@ pub fn unpack(pak: &Path, target: &Path, name: &str) -> Result<f64, ModsError> {
 	remove_dir(&staging)?;
 	remove_dir(&previous)?;
 
-	let extracted = archive::unpack(pak, &UnpackList::mods(), &staging, |_, _| {});
+	let extracted = archive::unpack(pak, &UnpackList::mods(), &staging, || false, |_, _| {});
 
 	if let Err(error) = extracted {
 		let _ = fs::remove_dir_all(&staging);
@@ -253,6 +260,73 @@ pub fn unpack(pak: &Path, target: &Path, name: &str) -> Result<f64, ModsError> {
 	})?;
 
 	Ok(size)
+}
+
+/// Синхронизирует распакованные моды; false из cancel прерывает цикл.
+///
+/// Мод пересобирается, если каталога нет, CRC или размер `.pak` изменились,
+/// либо CRC ещё не записан. Ошибка чтения `.pak` оставляет запись как есть:
+/// повреждённый мод не должен ломать запуск. Отмена обрабатывается между
+/// модами: уже синхронизированные остаются, остальные не трогаются.
+pub fn sync(
+	entries: &[ModEntry],
+	target: &Path,
+	mut cancel: impl FnMut() -> bool,
+	mut progress: impl FnMut(usize, usize, &str),
+) -> (Vec<ModEntry>, bool) {
+	let total = entries.len();
+	let mut result = Vec::with_capacity(total);
+
+	for (index, entry) in entries.iter().enumerate() {
+		if cancel() {
+			result.extend(entries[index..].iter().cloned());
+
+			return (result, true);
+		}
+
+		result.push(sync_entry(entry, target));
+		progress(index + 1, total, &entry.name);
+	}
+
+	(result, false)
+}
+
+/// Приводит одну запись в соответствие с `.pak` на диске.
+fn sync_entry(entry: &ModEntry, target: &Path) -> ModEntry {
+	let pak = Path::new(&entry.path);
+	let unpacked = target.join(&entry.name);
+	let Ok(metadata) = fs::metadata(pak) else {
+		return entry.clone();
+	};
+
+	if !metadata.is_file() {
+		return entry.clone();
+	}
+
+	let size = metadata.len() as f64;
+	let Some(crc32) = archive_crc(pak) else {
+		return entry.clone();
+	};
+
+	if unpacked.is_dir() && entry.size == size && entry.crc32 == Some(crc32) {
+		return entry.clone();
+	}
+
+	match unpack(pak, target, &entry.name) {
+		Ok(size) => ModEntry {
+			size,
+			crc32: Some(crc32),
+			..entry.clone()
+		},
+		Err(_) => entry.clone(),
+	}
+}
+
+/// CRC32 central directory `.pak`; ошибка чтения — `None`.
+pub fn archive_crc(pak: &Path) -> Option<u32> {
+	let entries = sxmle_storage::zip::read_entries(pak).ok()?;
+
+	Some(crate::integrity::central_crc(&entries))
 }
 
 /// Удаляет каталог, если он существует.

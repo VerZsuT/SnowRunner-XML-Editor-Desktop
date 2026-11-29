@@ -1,0 +1,9 @@
+<_templates Include="trucks" />
+<TruckWheel Mass="30" Mesh="wheels/wheel_scout_trailer_front" Radius="0.165" Width="0.068">
+	<WheelFriction
+		BodyFriction="2.0"
+		BodyFrictionAsphalt="1.0"
+		SubstanceFriction="1.2"
+		UiName="UI_TIRE_TYPE_OFFROAD_NAME"
+	/>
+</TruckWheel>

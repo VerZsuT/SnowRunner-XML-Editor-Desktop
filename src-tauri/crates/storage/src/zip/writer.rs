@@ -75,14 +75,22 @@ struct Rebuilt {
 /// изменённые пересжимаются тем же методом, новые дописываются в конец в
 /// заданном порядке. Затем пишется central directory в том же порядке и EOCD.
 ///
+/// `on_progress` вызывается как (обработано, всего) после каждой записи:
+/// всего — число записей архива плюс добавленные. Пересборку прервать нельзя,
+/// поэтому параметра отмены нет.
+///
 /// Замена атомарная: сначала пишется файл с суффиксом .tmp рядом с исходным,
 /// он синхронизируется на диск и затем заменяет исходный с повторами на
 /// Windows. Перед вызовом закройте другие дескрипторы этого архива: Windows не
 /// позволяет заменить открытый файл.
-pub fn update(path: &Path, update: &ArchiveUpdate) -> Result<UpdateReport, ZipError> {
+pub fn update(
+	path: &Path,
+	update: &ArchiveUpdate,
+	on_progress: impl FnMut(usize, usize),
+) -> Result<UpdateReport, ZipError> {
 	let started = Instant::now();
 	let temporary = temporary_path(path);
-	let rebuilt = match rebuild(path, update, &temporary) {
+	let rebuilt = match rebuild(path, update, &temporary, on_progress) {
 		Ok(rebuilt) => rebuilt,
 		Err(error) => {
 			let _ = fs::remove_file(&temporary);
@@ -104,9 +112,15 @@ pub fn update(path: &Path, update: &ArchiveUpdate) -> Result<UpdateReport, ZipEr
 }
 
 /// Пересобрать архив во временный файл.
-fn rebuild(path: &Path, update: &ArchiveUpdate, temporary: &Path) -> Result<Rebuilt, ZipError> {
+fn rebuild(
+	path: &Path,
+	update: &ArchiveUpdate,
+	temporary: &Path,
+	mut on_progress: impl FnMut(usize, usize),
+) -> Result<Rebuilt, ZipError> {
 	let archive = ZipArchive::open(path)?;
 	let size_before = archive.file_size();
+	let total = archive.entries().len() + update.appended.len();
 	if archive
 		.entries()
 		.iter()
@@ -131,6 +145,7 @@ fn rebuild(path: &Path, update: &ArchiveUpdate, temporary: &Path) -> Result<Rebu
 	let mut copied = 0usize;
 	let mut recompressed = 0usize;
 	let mut added = 0usize;
+	let mut processed = 0usize;
 	for source in archive.entries() {
 		let mut record = source.clone();
 		record.local_header_offset = local_offset;
@@ -153,6 +168,8 @@ fn rebuild(path: &Path, update: &ArchiveUpdate, temporary: &Path) -> Result<Rebu
 				copied += 1;
 			}
 		}
+		processed += 1;
+		on_progress(processed, total);
 		records.push(record);
 	}
 	for (name, data) in &update.appended {
@@ -188,6 +205,8 @@ fn rebuild(path: &Path, update: &ArchiveUpdate, temporary: &Path) -> Result<Rebu
 		writer.write_all(&payload)?;
 		local_offset = record.data_offset + record.compressed_size;
 		added += 1;
+		processed += 1;
+		on_progress(processed, total);
 		records.push(record);
 	}
 	let cd_offset = local_offset;

@@ -1,8 +1,9 @@
 //! Команды восстановления параметров после обновления игры.
 //!
 //! Восстановление — блокирующая операция: пока идёт применение, другие команды
-//! архива ждут замок, а `RecoveryControl` не даёт запустить второе восстановление.
-//! Решения и план приходят из `sxmle-app`: здесь только DTO, прогресс и событие.
+//! архива ждут замок, а `OperationControl` не даёт запустить вторую длительную
+//! операцию. Решения и план приходят из `sxmle-app`: здесь только DTO, прогресс
+//! и событие.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -11,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use sxmle_app::documents::DocumentKind;
 use sxmle_app::game::{GameDirs, GameFiles};
-use sxmle_app::integrity;
 use sxmle_app::lists::{EditedDocument, EditedFile};
 use sxmle_app::recovery::{
 	self, RecoveryCandidateOrigin, RecoveryCandidateState, RecoveryDecisions, RecoveryPlan,
@@ -20,10 +20,11 @@ use sxmle_app::recovery::{
 use tauri::{AppHandle, Manager, State};
 use tauri_specta::Event;
 
-use crate::commands::archive::ArchiveStatusChanged;
+use crate::commands::archive::{actual_state, emit_state};
+use crate::commands::operations::{OperationKind, emit_progress};
 use crate::error::{AppResult, CommandError};
 use crate::state::AppState;
-use crate::watcher::WatcherState;
+use crate::watcher::{DocumentsChanged, WatcherState};
 
 /// Кандидат на восстановление для интерфейса: без путей файлов.
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -57,20 +58,6 @@ pub struct RecoveryCandidatesDto {
 
 	/// Сколько модовых записей пропущено.
 	pub mods: u32,
-}
-
-/// Прогресс восстановления.
-#[derive(Debug, Clone, Serialize, Deserialize, Type, tauri_specta::Event)]
-#[serde(rename_all = "camelCase")]
-pub struct RecoveryProgress {
-	/// Сколько файлов обработано.
-	pub current: u32,
-
-	/// Всего файлов.
-	pub total: u32,
-
-	/// Обрабатываемый файл; `null` — пересборка архива.
-	pub file: Option<String>,
 }
 
 /// Кандидаты на восстановление.
@@ -176,9 +163,10 @@ pub async fn recover_previous(
 		));
 	}
 
-	if !state.recovery().try_start() {
-		return Err(CommandError::conflict("восстановление уже выполняется"));
-	}
+	let guard = state
+		.operation()
+		.try_start(OperationKind::Recovery)
+		.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?;
 
 	// На время применения файлы документов пишет сценарий: watcher выключен,
 	// иначе интерфейс получил бы события о собственных записях.
@@ -186,7 +174,7 @@ pub async fn recover_previous(
 
 	let paths = state.paths().clone();
 	let (edited, documents) = changes(&state);
-	let cancel = state.recovery().flag();
+	let cancel = state.operation().flag();
 	let progress_app = app.clone();
 	let task_app = app.clone();
 
@@ -212,18 +200,13 @@ pub async fn recover_previous(
 			&paths.archive_fingerprint(),
 			move || cancel.load(Ordering::SeqCst),
 			|current, total, file| {
-				let _ = RecoveryProgress {
-					current: current as u32,
-					total: total as u32,
-					file: file.map(str::to_owned),
-				}
-				.emit(&progress_app);
+				emit_progress(&progress_app, OperationKind::Recovery, current, total, file);
 			},
 		)
 	})
 	.await;
 
-	state.finish_recovery();
+	drop(guard);
 
 	let result = match outcome {
 		Ok(result) => result,
@@ -252,19 +235,12 @@ pub async fn recover_previous(
 	}
 }
 
-/// Отменяет идущее восстановление; false — восстановление не идёт.
-#[tauri::command]
-#[specta::specta]
-pub fn cancel_recovery(state: State<'_, AppState>) -> AppResult<bool> {
-	Ok(state.recovery().cancel())
-}
-
 /// Удаляет копию `previous_initial`.
 #[tauri::command]
 #[specta::specta]
 pub async fn discard_previous(state: State<'_, AppState>) -> AppResult<bool> {
-	if state.recovery().is_running() {
-		return Err(CommandError::conflict("восстановление уже выполняется"));
+	if state.operation().kind().is_some() {
+		return Err(CommandError::conflict("другая операция уже выполняется"));
 	}
 
 	let previous = state.paths().backup_initial_data();
@@ -294,7 +270,7 @@ fn changes(state: &AppState) -> (Vec<EditedFile>, Vec<EditedDocument>) {
 /// Выключает наблюдение за файлами документов.
 fn stop_watcher(app: &AppHandle) {
 	if let Some(watcher) = app.try_state::<WatcherState>() {
-		let _ = watcher.watch(app, Vec::new());
+		let _ = watcher.watch(Vec::new(), |_| {});
 	}
 }
 
@@ -306,20 +282,16 @@ fn start_watcher(app: &AppHandle, state: &AppState) {
 		.into_iter()
 		.map(|document| PathBuf::from(document.path))
 		.collect();
+	let handle = app.clone();
 
 	if let Some(watcher) = app.try_state::<WatcherState>() {
-		let _ = watcher.watch(app, paths);
+		let _ = watcher.watch(paths, move |paths| {
+			let _ = DocumentsChanged { paths }.emit(&handle);
+		});
 	}
 }
 
 /// Отправляет webview фактическое состояние архива.
 fn emit_actual_state(app: &AppHandle, state: &AppState) {
-	let archive = state.config().initial_path.map(PathBuf::from);
-	let store = state.paths().archive_fingerprint();
-	let status = integrity::check(archive.as_deref(), &store);
-
-	let _ = ArchiveStatusChanged {
-		state: status.state,
-	}
-	.emit(app);
+	emit_state(app, actual_state(state));
 }
