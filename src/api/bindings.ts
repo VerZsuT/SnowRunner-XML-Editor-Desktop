@@ -35,7 +35,7 @@ export const commands = {
 	 * 
 	 *  Прежняя распаковка удаляется: новый `mainTemp` не смешивается со старым.
 	 */
-	unpackInitial: (archivePath: string, list: UnpackListKind, options?: InvokeOptions) => typedError<UnpackResultDto, CommandError>(__TAURI_INVOKE("unpack_initial", { archivePath, list }, options)),
+	unpackInitial: (archivePath: string, options?: InvokeOptions) => typedError<UnpackResultDto, CommandError>(__TAURI_INVOKE("unpack_initial", { archivePath }, options)),
 	/**
 	 *  Обновляет архив файлами из каталога данных.
 	 * 
@@ -1410,15 +1410,6 @@ export type TruckWinchSocket = {
 	/**  Положение места крепления. */
 	pos: Field<Position>,
 };
-
-/**  Списки файлов для распаковки. */
-export type UnpackListKind = 
-/**  Основные файлы игры. */
-"main" | 
-/**  Основные файлы игры (оптимизированный список). */
-"optimized" | 
-/**  Файлы модификаций. */
-"mods";
 
 /**  Отчёт о распаковке. */
 export type UnpackResultDto = {

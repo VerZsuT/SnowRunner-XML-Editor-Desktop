@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use thiserror::Error;
 
-use crate::archive::{self, ArchiveError, UnpackListKind};
+use crate::archive::{self, ArchiveError, UnpackList};
 
 /// Модификация.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -218,7 +218,7 @@ pub fn unpack(pak: &Path, target: &Path, name: &str) -> Result<f64, ModsError> {
 	remove_dir(&staging)?;
 	remove_dir(&previous)?;
 
-	let extracted = archive::unpack(pak, &UnpackListKind::Mods.list(), &staging, |_, _| {});
+	let extracted = archive::unpack(pak, &UnpackList::mods(), &staging, |_, _| {});
 
 	if let Err(error) = extracted {
 		let _ = fs::remove_dir_all(&staging);

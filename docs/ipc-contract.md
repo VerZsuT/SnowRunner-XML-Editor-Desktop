@@ -88,12 +88,15 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 | `find_initial` | `folder` | путь к `initial.pak` или `null` |
 | `archive_status` | — | `ArchiveStatusDto` |
 | `refresh_archive` | — | `RefreshResultDto` |
-| `unpack_initial` | `archivePath`, `list` | `UnpackResultDto` |
+| `unpack_initial` | `archivePath` | `UnpackResultDto` |
 | `update_archive` | `archivePath`, `modName` | `UpdateResultDto` |
 | `backup_archive` | `archivePath`, `suffix` | путь бэкапа |
 | `restore_backup` | `archivePath` | число байт |
 
-`list` — `main`, `optimized`, `mods`. `modName` направляет обновление в `modsTemp/<mod>`.
+Списки распаковки встроены в бинарник: `unpack-list.lst` для основного архива
+(каталог `[media]\_dlc` взят целиком, поэтому новая DLC не требует правки списка) и
+`unpack-mod-list.lst` для модов. Аргумента выбора списка у команды нет.
+`modName` направляет обновление в `modsTemp/<mod>`.
 `find_initial` перебирает типовой хвост пути `steamapps/common/SnowRunner/en_us/preload/paks/client`,
 поэтому подходит корень установки, папка игры или `client`.
 
@@ -101,7 +104,7 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 `backups/previous_initial`, число записей `edited.json` и `markerPresent` — наличие
 старого маркера `edited` в архиве. Маркер 2.0.0 не пишет; `markerPresent` оставлен
 только диагностикой старых архивов, ни одно решение от него не зависит.
-`refresh_archive` перечитывает выбранный архив списком `optimized`, уносит прежний
+`refresh_archive` перечитывает выбранный архив основным списком, уносит прежний
 `mainTemp` в `previous_initial`, очищает реестр документов и пишет отпечаток.
 `unpack_initial` делает то же без сохранения прежнего каталога; оба возвращают
 `leftover` — каталог, который не удалось удалить.

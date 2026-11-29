@@ -6,7 +6,7 @@ export type { ArchiveState, ArchiveStatusDto, RefreshResultDto }
 
 /** Распаковывает игровые файлы из `initial.pak`; возвращает число файлов. */
 export async function unpackInitial(archivePath: string): Promise<number> {
-	const result = await call(commands.unpackInitial(archivePath, 'optimized'))
+	const result = await call(commands.unpackInitial(archivePath))
 
 	return result.files
 }

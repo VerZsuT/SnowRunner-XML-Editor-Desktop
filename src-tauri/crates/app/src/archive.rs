@@ -6,8 +6,6 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
-use specta::Type;
 use sxmle_storage::zip::{self, ArchiveUpdate, EntryMeta, UpdateReport, ZipArchive, ZipError};
 use thiserror::Error;
 
@@ -19,36 +17,6 @@ use crate::integrity;
 /// Константа остаётся для чтения старых архивов в диагностике `integrity`.
 pub const EDITED_MARKER: &str = "edited";
 
-/// Списки файлов для распаковки.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum UnpackListKind {
-	/// Основные файлы игры.
-	Main,
-
-	/// Основные файлы игры (оптимизированный список).
-	Optimized,
-
-	/// Файлы модификаций.
-	Mods,
-}
-
-impl UnpackListKind {
-	/// Текст списка, встроенный в бинарник.
-	pub fn text(self) -> &'static str {
-		match self {
-			Self::Main => include_str!("../lists/unpack-list.lst"),
-			Self::Optimized => include_str!("../lists/unpack-list-optimized.lst"),
-			Self::Mods => include_str!("../lists/unpack-mod-list.lst"),
-		}
-	}
-
-	/// Разобранный список.
-	pub fn list(self) -> UnpackList {
-		UnpackList::parse(self.text())
-	}
-}
-
 /// Список файлов и каталогов для распаковки.
 #[derive(Debug, Clone, Default)]
 pub struct UnpackList {
@@ -56,6 +24,19 @@ pub struct UnpackList {
 }
 
 impl UnpackList {
+	/// Встроенный список основных файлов игры.
+	///
+	/// Каталог `_dlc` указан целиком, поэтому файлы новой DLC попадают
+	/// в распаковку без правки списка.
+	pub fn main() -> Self {
+		Self::parse(include_str!("../lists/unpack-list.lst"))
+	}
+
+	/// Встроенный список файлов модификаций.
+	pub fn mods() -> Self {
+		Self::parse(include_str!("../lists/unpack-mod-list.lst"))
+	}
+
 	/// Разбирает список: по строке на путь, пустые строки и комментарии пропускаются.
 	pub fn parse(text: &str) -> Self {
 		let items = text

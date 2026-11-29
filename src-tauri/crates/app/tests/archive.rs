@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use common::build_stored_zip;
 use sxmle_app::archive::{
-	EDITED_MARKER, UnpackList, UnpackListKind, backup_file, find_initial, restore_backup, unpack,
+	EDITED_MARKER, UnpackList, backup_file, find_initial, restore_backup, unpack,
 	unpack_and_remember, update_checked, update_from_dir,
 };
 use sxmle_app::integrity::{self, ArchiveState};
@@ -29,12 +29,16 @@ fn work_dir(name: &str) -> PathBuf {
 
 #[test]
 fn unpack_list_matches_prefixes_ignoring_case() {
-	let list = UnpackListKind::Main.list();
+	let list = UnpackList::main();
 
 	assert_eq!(list.items().len(), 12);
 	assert!(list.matches("[media]\\classes\\trucks\\truck.xml"));
 	assert!(list.matches("[MEDIA]\\Classes\\Trucks\\truck.xml"));
 	assert!(list.matches("[media]\\_dlc\\dlc_1\\classes\\trucks\\a.xml"));
+	assert!(
+		list.matches("[media]\\_dlc\\dlc_99\\classes\\trucks\\a.xml"),
+		"каталог _dlc в списке целиком: файлы новой DLC попадают в распаковку"
+	);
 	assert!(
 		!list.matches("edited"),
 		"маркер 1.x не входит в список распаковки 2.0.0"
@@ -42,8 +46,7 @@ fn unpack_list_matches_prefixes_ignoring_case() {
 	assert!(!list.matches("[media]\\classes\\trucks2\\truck.xml"));
 	assert!(!list.matches("[media]\\classes\\trailers\\a.xml"));
 	assert!(!list.matches("pak.load_list"));
-	assert_eq!(UnpackListKind::Optimized.list().items().len(), 43);
-	assert_eq!(UnpackListKind::Mods.list().items().len(), 3);
+	assert_eq!(UnpackList::mods().items().len(), 3);
 }
 
 #[test]
@@ -71,13 +74,7 @@ fn unpack_and_update_fixture() {
 
 	fs::copy(&source, &archive_path).expect("копия архива");
 
-	let report = unpack(
-		&archive_path,
-		&UnpackListKind::Main.list(),
-		&dest,
-		|_, _| {},
-	)
-	.expect("распаковка");
+	let report = unpack(&archive_path, &UnpackList::main(), &dest, |_, _| {}).expect("распаковка");
 
 	assert!(report.files > 100, "извлечено файлов: {}", report.files);
 	assert!(dest.join("[media]/classes/trucks").is_dir());
@@ -243,7 +240,7 @@ fn unpack_and_remember_replaces_expanded_files() {
 	let archive = root.join("initial.pak");
 	let dest = root.join("mainTemp");
 	let store = root.join("jsons/archive.json");
-	let list = UnpackListKind::Main.list();
+	let list = UnpackList::main();
 
 	build_stored_zip(
 		&archive,
@@ -295,7 +292,7 @@ fn unpack_fresh_keeps_previous_copy() {
 	let dest = root.join("mainTemp");
 	let previous = root.join("backups/previous_initial");
 	let store = root.join("jsons/archive.json");
-	let list = UnpackListKind::Main.list();
+	let list = UnpackList::main();
 
 	build_stored_zip(&archive, &[("[media]\\classes\\trucks\\a.xml", b"old")]);
 	unpack_and_remember(&archive, &list, &dest, None, &store, |_, _| {})
@@ -327,7 +324,7 @@ fn broken_archive_keeps_expanded_files() {
 	let archive = root.join("initial.pak");
 	let dest = root.join("mainTemp");
 	let store = root.join("jsons/archive.json");
-	let list = UnpackListKind::Main.list();
+	let list = UnpackList::main();
 
 	build_stored_zip(&archive, &[("[media]\\classes\\trucks\\a.xml", b"first")]);
 	unpack_and_remember(&archive, &list, &dest, None, &store, |_, _| {}).expect("распаковка");
@@ -354,7 +351,7 @@ fn replacement_blocks_update_and_keeps_archive() {
 	let archive = root.join("initial.pak");
 	let dest = root.join("mainTemp");
 	let store = root.join("jsons/archive.json");
-	let list = UnpackListKind::Main.list();
+	let list = UnpackList::main();
 
 	build_stored_zip(&archive, &[("[media]\\classes\\trucks\\a.xml", b"first")]);
 	unpack_and_remember(&archive, &list, &dest, None, &store, |_, _| {}).expect("распаковка");
@@ -381,7 +378,7 @@ fn update_checked_refreshes_fingerprint() {
 	let archive = root.join("initial.pak");
 	let dest = root.join("mainTemp");
 	let store = root.join("jsons/archive.json");
-	let list = UnpackListKind::Main.list();
+	let list = UnpackList::main();
 
 	build_stored_zip(
 		&archive,
@@ -429,7 +426,7 @@ fn restore_backup_changes_or_keeps_state() {
 	let backup = root.join("backups/initial.pak");
 	let dest = root.join("mainTemp");
 	let store = root.join("jsons/archive.json");
-	let list = UnpackListKind::Main.list();
+	let list = UnpackList::main();
 
 	build_stored_zip(&archive, &[("[media]\\classes\\trucks\\a.xml", b"first")]);
 	unpack_and_remember(&archive, &list, &dest, None, &store, |_, _| {}).expect("распаковка");

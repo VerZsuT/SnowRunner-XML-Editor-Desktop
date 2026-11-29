@@ -6,7 +6,7 @@ use crate::error::{AppResult, CommandError};
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use sxmle_app::archive::{self, UnpackListKind};
+use sxmle_app::archive::{self, UnpackList};
 use sxmle_app::integrity::{self, ArchiveState};
 use tauri::{AppHandle, State};
 use tauri_specta::Event;
@@ -112,7 +112,6 @@ pub async fn unpack_initial(
 	app: AppHandle,
 	state: State<'_, AppState>,
 	archive_path: String,
-	list: UnpackListKind,
 ) -> AppResult<UnpackResultDto> {
 	let archive_path = PathBuf::from(archive_path);
 	let dest = state.paths().main_temp();
@@ -121,7 +120,14 @@ pub async fn unpack_initial(
 	let result = tauri::async_runtime::spawn_blocking(move || {
 		let _guard = crate::commands::archive_guard();
 
-		archive::unpack_and_remember(&archive_path, &list.list(), &dest, None, &store, |_, _| {})
+		archive::unpack_and_remember(
+			&archive_path,
+			&UnpackList::main(),
+			&dest,
+			None,
+			&store,
+			|_, _| {},
+		)
 	})
 	.await
 	.map_err(CommandError::internal)?
@@ -159,7 +165,7 @@ pub async fn refresh_archive(
 
 		archive::unpack_and_remember(
 			&archive_path,
-			&UnpackListKind::Optimized.list(),
+			&UnpackList::main(),
 			&dest,
 			Some(&previous),
 			&store,
