@@ -7,11 +7,15 @@ import { useOperationProgress } from '@/components/operation-progress'
 import { useConfig } from '@/config'
 import type { Locale } from '@/utilities/localization'
 import { LOCALES } from '@/utilities/localization'
+import { waitMinimum } from '@/utilities/timing'
 import { DeleteOutlined, PlusOutlined, SyncOutlined } from '@ant-design/icons'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
 import { App as AntApp, Button, Checkbox, Empty, Modal, Progress, Spin, Typography } from 'antd'
 import { useEffect, useState } from 'react'
 import './mods-modal.scss'
+
+/** Минимальное время показа прогресса: короткая синхронизация не должна мигать. */
+const SYNC_MODAL_MIN_MS = 300
 
 /** Клиент управления модами: подменяется в тестах. */
 export interface ModsClient {
@@ -215,6 +219,8 @@ export function ModsModal({
 	}
 
 	async function syncItems() {
+		const started = Date.now()
+
 		setBusy(true)
 		setSyncing(true)
 		syncProgress.reset()
@@ -233,6 +239,9 @@ export function ModsModal({
 		} catch (reason) {
 			message.error(isConflict(reason) ? operations.busy : toMessage(reason))
 		} finally {
+			// Прогресс живёт не меньше 300 мс, затем окно возвращается в исходный вид.
+			await waitMinimum(started, SYNC_MODAL_MIN_MS)
+			syncProgress.reset()
 			setSyncing(false)
 			setBusy(false)
 		}
@@ -312,29 +321,31 @@ export function ModsModal({
 								</Button>
 							)}
 						</div>
-						<div className="mods-modal-progress">
-							<Progress
-								percent={syncProgress.progress && syncProgress.progress.total > 0
-									? Math.round((syncProgress.progress.current / syncProgress.progress.total) * 100)
-									: 0}
-								status="active"
-								showInfo={!!syncProgress.progress && syncProgress.progress.total > 0}
-							/>
-							<Typography.Text type="secondary">
-								{syncProgress.progress
-									? describeProgress(syncProgress.progress, operations)
-									: operations.archive}
-							</Typography.Text>
-							{syncProgress.progress !== null && syncProgress.progress.total > 0 && (
-								<Button
-									danger
-									size="small"
-									onClick={() => void cancelOperation().catch(() => false)}
-								>
-									{operations.cancel}
-								</Button>
-							)}
-						</div>
+						{syncing && (
+							<div className="mods-modal-progress">
+								<Progress
+									percent={syncProgress.progress && syncProgress.progress.total > 0
+										? Math.round((syncProgress.progress.current / syncProgress.progress.total) * 100)
+										: 0}
+									status="active"
+									showInfo={!!syncProgress.progress && syncProgress.progress.total > 0}
+								/>
+								<Typography.Text type="secondary">
+									{syncProgress.progress
+										? describeProgress(syncProgress.progress, operations)
+										: operations.sync}
+								</Typography.Text>
+								{syncProgress.progress !== null && syncProgress.progress.total > 0 && (
+									<Button
+										danger
+										size="small"
+										onClick={() => void cancelOperation().catch(() => false)}
+									>
+										{operations.cancel}
+									</Button>
+								)}
+							</div>
+						)}
 						<div className="mods-modal-actions">
 							<Button loading={busy} icon={<PlusOutlined />} onClick={() => void addFiles()}>
 								{texts.addMod}

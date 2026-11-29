@@ -148,6 +148,11 @@ impl Paths {
 		self.json("edited-documents")
 	}
 
+	/// Снимки действий траков до первой правки.
+	pub fn action_baselines(&self) -> PathBuf {
+		self.json("action-baselines")
+	}
+
 	/// Путь внутри каталога данных.
 	pub fn data(&self, relative: &str) -> PathBuf {
 		self.data_root.join(relative)

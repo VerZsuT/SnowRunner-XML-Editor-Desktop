@@ -14,7 +14,7 @@ import { Header } from '@/components/header'
 import { open } from '@tauri-apps/plugin-dialog'
 import { formatString, prettyString } from '@/utilities/strings'
 import { App as AntApp, Button, Empty, Input, Select, Tooltip } from 'antd'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { VehicleActions, VehicleTarget } from './actions'
 import { vehicleActions } from './actions'
 import { cachedVehicles, invalidateVehicles, loadVehiclesCached } from './catalog'
@@ -23,6 +23,7 @@ import { ModsModal } from './components/mods-modal'
 import { ListsSkeleton } from './components/skeleton'
 import type { ListMode } from './components/vehicle-item'
 import { VehicleItem } from './components/vehicle-item'
+import { invalidateModPreviews } from './mod-preview'
 import type { VehicleSource } from './utilities'
 import { filterVehicles, sortVehicles } from './utilities'
 import './lists.scss'
@@ -53,6 +54,9 @@ export interface ListsPageProps {
 	/** Экран показан: при возврате из редактора обновляются только пользовательские списки. */
 	active?: boolean
 
+	/** Номер изменения файлов: после сохранения в редакторе сбрасывает кэш списка. */
+	filesRevision?: number
+
 	/** Клиент управления модами: подменяется в тестах. */
 	mods?: ModsClient
 }
@@ -67,6 +71,7 @@ export function ListsPage({
 	actions = vehicleActions,
 	texts: loadTexts = loadGameTexts,
 	active = true,
+	filesRevision = 0,
 	mods
 }: ListsPageProps) {
 	const { message, modal } = AntApp.useApp()
@@ -92,6 +97,9 @@ export function ListsPage({
 	const [busy, setBusy] = useState(false)
 	const [userLists, setUserLists] = useState<UserLists>({ favorites: [], edited: [] })
 	const [gameTexts, setGameTexts] = useState<GameTexts | null>(null)
+	// Номер файлов, уже увиденный списком: при сохранении в скрытом редакторе
+	// кэш не сбрасывается, а после возврата на экран список перечитывается.
+	const seenRevision = useRef(filesRevision)
 
 	useEffect(() => {
 		let cancelled = false
@@ -112,6 +120,16 @@ export function ListsPage({
 			cancelled = true
 		}
 	}, [loadTexts])
+
+	useEffect(() => {
+		if (!active || seenRevision.current === filesRevision) {
+			return
+		}
+
+		seenRevision.current = filesRevision
+		invalidateVehicles(load)
+		setReload(value => value + 1)
+	}, [active, filesRevision, load])
 
 	useEffect(() => {
 		if (!active) {
@@ -223,6 +241,7 @@ export function ListsPage({
 			message.success(formatString(texts.unpacked, String(result.files)))
 			invalidateVehicles(load)
 			invalidateGameTexts()
+			invalidateModPreviews()
 			setReload(value => value + 1)
 		} catch (reason) {
 			message.error(isConflict(reason) ? LOCALES[ui.lang].operations.busy : toMessage(reason))
@@ -246,10 +265,21 @@ export function ListsPage({
 		}
 	}
 
-	/** После изменения модов список должен увидеть новые файлы. */
+	/** После изменения модов список должен увидеть новые файлы, имена и картинки. */
 	function modsChanged() {
 		invalidateVehicles(load)
 		invalidateGameTexts()
+		invalidateModPreviews()
+
+		// Новые строки мода появляются в переводах только после перечитывания:
+		// без этого карточка осталась бы с ключом до перезапуска окна.
+		void loadTexts().then(
+			value => setGameTexts(value),
+			() => {
+				// Без переводов остаются ключи и имена файлов.
+			}
+		)
+
 		setReload(value => value + 1)
 	}
 
@@ -452,6 +482,7 @@ export function ListsPage({
 										category={category}
 										mode={mode}
 										name={translate(gameTexts, file.uiName, file.modName)
+											?? file.uiName?.trim()
 											?? prettyString(file.name).toUpperCase()}
 										typeLabel={typeLabel(file.truckType)}
 										favorite={favorites.has(file.name)}

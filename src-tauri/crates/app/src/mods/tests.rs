@@ -347,3 +347,117 @@ fn sync_cancels_between_mods() {
 
 	let _ = fs::remove_dir_all(&dir);
 }
+
+/// Каталог `ui/textures` распакованного мода.
+fn preview_textures(root: &Path, name: &str) -> PathBuf {
+	root.join(name).join("ui").join("textures")
+}
+
+#[test]
+fn читает_png_превью_мода() {
+	let dir = work_dir();
+	let root = dir.join("modsTemp");
+	let textures = preview_textures(&root, "my_mod");
+	let bytes = b"\x89PNG\r\n\x1a\nimage".to_vec();
+
+	fs::create_dir_all(&textures).unwrap();
+	fs::write(textures.join("ShopImgModScout.png"), &bytes).unwrap();
+
+	assert_eq!(
+		preview(&root, "my_mod", "ShopImgModScout").unwrap(),
+		Some(bytes.clone())
+	);
+	assert_eq!(
+		preview(&root, "my_mod", "shopimgmodscout").unwrap(),
+		Some(bytes.clone()),
+		"регистр имени не важен"
+	);
+	assert_eq!(
+		preview(&root, "my_mod", "ShopImgModScout.png").unwrap(),
+		Some(bytes.clone()),
+		"расширение в значении XML отбрасывается"
+	);
+	assert_eq!(
+		preview(&root, "my_mod", "ShopImgModScout.PNG").unwrap(),
+		Some(bytes),
+		"расширение в другом регистре"
+	);
+	assert_eq!(preview(&root, "other", "ShopImgModScout").unwrap(), None);
+	assert_eq!(preview(&root, "my_mod", "missing").unwrap(), None);
+
+	let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn отклоняет_опасные_имена_превью() {
+	let dir = work_dir();
+	let root = dir.join("modsTemp");
+	let textures = preview_textures(&root, "my_mod");
+
+	fs::create_dir_all(&textures).unwrap();
+	fs::write(textures.join("image.png"), b"png").unwrap();
+
+	for texture in [
+		"",
+		".",
+		"..",
+		"../secret",
+		"C:secret",
+		"a/b",
+		"a\\b",
+		"foo\0bar",
+	] {
+		assert_eq!(
+			preview(&root, "my_mod", texture).unwrap(),
+			None,
+			"имя {texture:?} не должно читаться"
+		);
+	}
+
+	assert_eq!(
+		preview(&root, "../escape", "image").unwrap(),
+		None,
+		"имя мода с путём не читается"
+	);
+	assert_eq!(
+		preview(&root, "", "image").unwrap(),
+		None,
+		"пустое имя мода не читается"
+	);
+
+	let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn превью_только_png() {
+	let dir = work_dir();
+	let root = dir.join("modsTemp");
+	let textures = preview_textures(&root, "my_mod");
+
+	fs::create_dir_all(&textures).unwrap();
+	fs::write(textures.join("image.dds"), b"dds").unwrap();
+	fs::write(textures.join("image.tga"), b"tga").unwrap();
+
+	assert_eq!(preview(&root, "my_mod", "image").unwrap(), None);
+	assert_eq!(preview(&root, "my_mod", "image.dds").unwrap(), None);
+
+	let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn слишком_большое_превью_не_читается() {
+	let dir = work_dir();
+	let root = dir.join("modsTemp");
+	let textures = preview_textures(&root, "my_mod");
+
+	fs::create_dir_all(&textures).unwrap();
+	fs::write(
+		textures.join("big.png"),
+		vec![0_u8; MAX_PREVIEW_BYTES as usize + 1],
+	)
+	.unwrap();
+
+	assert_eq!(preview(&root, "my_mod", "big").unwrap(), None);
+
+	let _ = fs::remove_dir_all(&dir);
+}

@@ -21,7 +21,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_specta::Event;
 
 use crate::commands::archive::{actual_state, emit_state};
-use crate::commands::operations::{OperationKind, emit_progress};
+use crate::commands::operations::{OperationKind, ProgressThrottle, emit_progress};
 use crate::error::{AppResult, CommandError};
 use crate::state::AppState;
 use crate::watcher::{DocumentsChanged, WatcherState};
@@ -188,6 +188,12 @@ pub async fn recover_previous(
 			edited: &edited,
 			documents: &documents,
 		};
+		let mut throttle = ProgressThrottle::new();
+		let mut progress = |current: usize, total: usize, file: Option<&str>| {
+			if throttle.should_emit(current, total) {
+				emit_progress(&progress_app, OperationKind::Recovery, current, total, file);
+			}
+		};
 
 		recovery::recover(
 			&mut open,
@@ -199,9 +205,7 @@ pub async fn recover_previous(
 			Path::new(&archive),
 			&paths.archive_fingerprint(),
 			move || cancel.load(Ordering::SeqCst),
-			|current, total, file| {
-				emit_progress(&progress_app, OperationKind::Recovery, current, total, file);
-			},
+			&mut progress,
 		)
 	})
 	.await;

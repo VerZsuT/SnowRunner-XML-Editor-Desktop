@@ -2,20 +2,38 @@ import type { DefaultsReport, VehicleFile } from '@/api/bindings'
 import type { DocumentClient } from '@/api/documents'
 import { ArchiveGuardProvider } from '@/components/archive-guard'
 import { CommandFailure } from '@/api/invoke'
+import * as ModsApi from '@/api/mods'
 import { registerConfig } from '@/config'
 import { ListsPage } from '@/pages/lists'
 import type { VehicleActions } from '@/pages/lists/actions'
 import { createVehicleActions } from '@/pages/lists/actions'
+import type { ModsClient } from '@/pages/lists/components/mods-modal'
+import type { ListMode } from '@/pages/lists/components/vehicle-item'
+import { VehicleItem } from '@/pages/lists/components/vehicle-item'
+import { invalidateModPreviews } from '@/pages/lists/mod-preview'
 import { filterVehicles, sortVehicles, vehicleSource } from '@/pages/lists/utilities'
+import { Lang, LOCALES } from '@/utilities/localization'
 import { App as AntApp } from 'antd'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+vi.mock('@/api/mods', async importOriginal => {
+	const actual = await importOriginal<typeof ModsApi>()
+
+	return { ...actual, modPreview: vi.fn() }
+})
+
 /** Файл автомобиля. */
 function file(
 	name: string,
-	options: { dlc?: string; modName?: string; truckType?: string; uiName?: string } = {}
+	options: {
+		dlc?: string
+		modName?: string
+		truckType?: string
+		uiName?: string
+		uiIcon?: string
+	} = {}
 ): VehicleFile {
 	return {
 		name,
@@ -24,7 +42,8 @@ function file(
 		truckType: options.truckType ?? null,
 		dlc: options.dlc ?? null,
 		modName: options.modName ?? null,
-		uiName: options.uiName ?? null
+		uiName: options.uiName ?? null,
+		uiIcon: options.uiIcon ?? null
 	}
 }
 
@@ -75,6 +94,7 @@ function client(overrides: Partial<DocumentClient> = {}): DocumentClient {
 describe('ListsPage', () => {
 	beforeEach(() => {
 		registerConfig()
+		invalidateModPreviews()
 	})
 
 	it('показывает файлы и открывает трак', async () => {
@@ -128,6 +148,22 @@ describe('ListsPage', () => {
 
 		expect(await screen.findByText('Разведчик')).toBeInTheDocument()
 		expect(screen.queryByText('ANK MK38')).not.toBeInTheDocument()
+	})
+
+	it('показывает литеральный UiName, если перевода нет', async () => {
+		render(
+			<AntApp>
+				<ListsPage
+					lists={async () => ({ favorites: [], edited: [] })}
+					texts={async () => ({ main: {}, mods: {} })}
+					load={async () => [file('mod_truck', { modName: 'my_mod', uiName: 'Keny C-500' })]}
+					onOpen={() => {}}
+				/>
+			</AntApp>
+		)
+
+		expect(await screen.findByText('Keny C-500')).toBeInTheDocument()
+		expect(screen.queryByText('MOD TRUCK')).not.toBeInTheDocument()
 	})
 
 	it('показывает только избранное без повторной загрузки', async () => {
@@ -319,6 +355,82 @@ describe('ListsPage', () => {
 			.toBeInTheDocument()
 	})
 
+	it('перечитывает файлы и тексты после изменения модов', async () => {
+		const load = vi.fn(async () => [file('mod_truck', { modName: 'my_mod', uiName: 'MOD_TRUCK' })])
+		const texts = vi.fn()
+			.mockResolvedValueOnce({ main: {}, mods: {} })
+			.mockResolvedValueOnce({ main: {}, mods: { my_mod: { MOD_TRUCK: 'Трак из мода' } } })
+		const mods: ModsClient = {
+			list: vi.fn(async () => []),
+			find: vi.fn(async () => []),
+			add: vi.fn(async () => []),
+			remove: vi.fn(async () => []),
+			sync: vi.fn(async () => ({ mods: [], cancelled: false }))
+		}
+
+		render(
+			<AntApp>
+				<ListsPage
+					lists={async () => ({ favorites: [], edited: [] })}
+					load={load}
+					texts={texts}
+					mods={mods}
+					onOpen={() => {}}
+				/>
+			</AntApp>
+		)
+
+		expect(await screen.findByText('MOD_TRUCK')).toBeInTheDocument()
+
+		await userEvent.click(screen.getByText('Все источники'))
+		await userEvent.click(await screen.findByText('Моды'))
+		await userEvent.click(await screen.findByRole('button', { name: 'Изменить' }))
+		await screen.findByText('Моды не добавлены')
+		await userEvent.click(await screen.findByRole('button', { name: /Обновить моды/ }))
+
+		expect(await screen.findByText('Трак из мода')).toBeInTheDocument()
+		expect(texts).toHaveBeenCalledTimes(2)
+		expect(load).toHaveBeenCalledTimes(2)
+	})
+
+	it('сбрасывает кэш превью модов после синхронизации', async () => {
+		vi.mocked(ModsApi.modPreview).mockResolvedValue('data:image/png;base64,AAAA')
+		const load = vi.fn(async () => [file('mod_truck', {
+			modName: 'my_mod',
+			uiIcon: 'shopImgModScout'
+		})])
+		const mods: ModsClient = {
+			list: vi.fn(async () => []),
+			find: vi.fn(async () => []),
+			add: vi.fn(async () => []),
+			remove: vi.fn(async () => []),
+			sync: vi.fn(async () => ({ mods: [], cancelled: false }))
+		}
+
+		render(
+			<AntApp>
+				<ListsPage
+					lists={async () => ({ favorites: [], edited: [] })}
+					load={load}
+					mods={mods}
+					onOpen={() => {}}
+				/>
+			</AntApp>
+		)
+
+		expect(await screen.findByText('MOD TRUCK')).toBeInTheDocument()
+		await waitFor(() => expect(ModsApi.modPreview).toHaveBeenCalledTimes(1))
+
+		await userEvent.click(screen.getByText('Все источники'))
+		await userEvent.click(await screen.findByText('Моды'))
+		await userEvent.click(await screen.findByRole('button', { name: 'Изменить' }))
+		await screen.findByText('Моды не добавлены')
+		await userEvent.click(await screen.findByRole('button', { name: /Обновить моды/ }))
+
+		// Обновлённый мод должен показать новую картинку: кэш сброшен, файлы перечитаны.
+		await waitFor(() => expect(ModsApi.modPreview).toHaveBeenCalledTimes(2))
+	})
+
 	it('показывает заглушку до загрузки файлов', async () => {
 		let resolve: (files: VehicleFile[]) => void = () => {}
 		const load = () => new Promise<VehicleFile[]>(resolveFiles => {
@@ -361,6 +473,29 @@ describe('ListsPage', () => {
 
 		expect(await screen.findByText('ANK MK38')).toBeInTheDocument()
 		expect(load).toHaveBeenCalledTimes(1)
+	})
+
+	it('сбрасывает кэш файлов при новом filesRevision только на активном экране', async () => {
+		const load = vi.fn(async () => [file('ank_mk38')])
+		const page = (active: boolean, revision: number) => (
+			<AntApp>
+				<ListsPage active={active} filesRevision={revision} load={load} onOpen={() => {}} />
+			</AntApp>
+		)
+		const view = render(page(true, 0))
+
+		expect(await screen.findByText('ANK MK38')).toBeInTheDocument()
+		expect(load).toHaveBeenCalledTimes(1)
+
+		// Сохранение в скрытом редакторе: список не перечитывается.
+		view.rerender(page(false, 1))
+
+		expect(load).toHaveBeenCalledTimes(1)
+
+		// Возврат на экран: кэш сброшен и файлы запрошены заново.
+		view.rerender(page(true, 1))
+
+		await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
 	})
 
 	it('подсвечивает совпадение поиска', async () => {
@@ -628,5 +763,87 @@ describe('фильтры списка', () => {
 	it('сортирует по источнику и имени', () => {
 		expect(sortVehicles([files[2], files[1], files[0]]).map(item => item.name))
 			.toEqual(['ank_mk38', 'kenworth_963', 'mod_truck'])
+	})
+})
+
+describe('VehicleItem', () => {
+	const texts = LOCALES[Lang.ru].lists
+
+	beforeEach(() => {
+		invalidateModPreviews()
+		vi.mocked(ModsApi.modPreview).mockReset()
+	})
+
+	/** Рисует элемент списка в нужном виде. */
+	function item(fileValue: VehicleFile, mode: ListMode = 'cards') {
+		return (
+			<AntApp>
+				<VehicleItem
+					file={fileValue}
+					category="trucks"
+					mode={mode}
+					name="Название"
+					typeLabel={null}
+					favorite={false}
+					edited={false}
+					search=""
+					texts={texts}
+					onOpen={() => {}}
+					onToggleFavorite={() => {}}
+					onExport={() => {}}
+					onImport={() => {}}
+					onReset={() => {}}
+				/>
+			</AntApp>
+		)
+	}
+
+	it('рисует PNG мода из ответа команды и метку «Мод»', async () => {
+		vi.mocked(ModsApi.modPreview).mockResolvedValue('data:image/png;base64,AAAA')
+
+		const { container } = render(item(file('mod_truck', {
+			modName: 'my_mod',
+			uiIcon: 'shopImgModScout'
+		})))
+
+		await waitFor(() => expect(container.querySelector('.lists-card-image'))
+			.toHaveAttribute('src', 'data:image/png;base64,AAAA'))
+		expect(ModsApi.modPreview).toHaveBeenCalledWith('my_mod', 'shopImgModScout')
+		expect(screen.getByText('Мод')).toBeInTheDocument()
+	})
+
+	it('показывает заглушку категории, если картинки мода нет', async () => {
+		vi.mocked(ModsApi.modPreview).mockResolvedValue(null)
+
+		const { container } = render(item(file('mod_truck', {
+			modName: 'my_mod',
+			uiIcon: 'missing'
+		})))
+
+		await waitFor(() => expect(ModsApi.modPreview).toHaveBeenCalledTimes(1))
+		expect(container.querySelector('.lists-card-image')?.getAttribute('src'))
+			.toContain('default.webp')
+	})
+
+	it('берёт картинку из сборки для файла без мода', () => {
+		const { container } = render(item(file('ank_mk38')))
+
+		expect(container.querySelector('.lists-card-image')?.getAttribute('src'))
+			.toContain('ank_mk38.webp')
+		expect(ModsApi.modPreview).not.toHaveBeenCalled()
+		expect(screen.queryByText('Мод')).not.toBeInTheDocument()
+	})
+
+	it('рисует превью мода в строке списка', async () => {
+		vi.mocked(ModsApi.modPreview).mockResolvedValue('data:image/png;base64,BBBB')
+
+		const { container } = render(item(file('mod_truck', {
+			modName: 'my_mod',
+			uiIcon: 'shopImgModScout'
+		}), 'list'))
+
+		await waitFor(() => expect(container.querySelector('.lists-row-image'))
+			.toHaveAttribute('src', 'data:image/png;base64,BBBB'))
+		expect(container.querySelector('.lists-row-tags .lists-mark-mod')).not.toBeNull()
 	})
 })

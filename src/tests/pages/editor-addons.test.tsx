@@ -1,10 +1,20 @@
+import type * as AddonsApi from '@/api/addons'
+import type { AddonFile, AttrDescriptor, Field, GameTexts, Truck, TruckAddon } from '@/api/bindings'
 import type { DocumentClient } from '@/api/documents'
-import type { AddonFile, Field, GameTexts, Truck } from '@/api/bindings'
 import { registerConfig } from '@/config'
 import { EditorPage } from '@/pages/editor'
 import { App as AntApp } from 'antd'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const mocks = vi.hoisted(() => ({ loadAddons: vi.fn() }))
+
+vi.mock('@/api/addons', async importOriginal => {
+	const actual = await importOriginal<typeof AddonsApi>()
+
+	return { ...actual, loadAddons: mocks.loadAddons }
+})
 
 /** Поле документа. */
 function field(
@@ -118,12 +128,117 @@ function createClient(truckValue: Truck) {
 	return { client, setCrane, setTrailer, addElement }
 }
 
+/** Файл аддона. */
+function addonFile(name: string): AddonFile {
+	return {
+		name,
+		path: `D:\\data\\${name}.xml`,
+		archiveName: `[media]\\classes\\trucks\\addons\\${name}.xml`,
+		uiName: null,
+		installType: 'FrameAddon',
+		tuning: false,
+		installed: true,
+		dlc: null,
+		modName: null
+	}
+}
+
+/** Сведения об открытом аддоне. */
+function addonInfo(name: string) {
+	return {
+		docId: `doc-${name}`,
+		kind: 'addon' as const,
+		name,
+		path: `D:\\data\\${name}.xml`,
+		archiveName: `[media]\\classes\\trucks\\addons\\${name}.xml`,
+		dlc: null,
+		modName: null,
+		revision: 0,
+		dirty: false
+	}
+}
+
+/** Модель аддона без TruckData. */
+function addonWithoutTruckData(): TruckAddon {
+	return { truckData: null, gameData: null }
+}
+
+/** Модель аддона с запасами. */
+function addonModel(fuelCapacity: number): TruckAddon {
+	const selector = '/TruckAddon/TruckData'
+
+	return {
+		truckData: {
+			fuelCapacity: field('FuelCapacity', selector, fuelCapacity, 'integer'),
+			waterCapacity: field('WaterCapacity', selector, 0, 'integer'),
+			repairsCapacity: field('RepairsCapacity', selector, 0, 'integer'),
+			wheelRepairsCapacity: field('WheelRepairsCapacity', selector, 0, 'integer')
+		} as TruckAddon['truckData'],
+		gameData: null
+	}
+}
+
+/** Клиент двух аддонов с изменяемыми запасами. */
+function addonValuesClient(initial: Record<string, number>) {
+	const base = createClient(truck([]))
+	const values = new Map(Object.entries(initial))
+	const setAttr = vi.fn(async (
+		docId: string,
+		revision: number,
+		descriptor: AttrDescriptor,
+		value: string | null
+	) => {
+		if (descriptor.name === 'FuelCapacity') {
+			values.set(docId.slice('doc-'.length), Number(value))
+		}
+
+		return { docId, revision: revision + 1, selector: descriptor.selector, value, dirty: true }
+	})
+	const readAddon = vi.fn(async (docId: string) => addonModel(values.get(docId.slice('doc-'.length)) ?? 0))
+	const client = {
+		...base.client,
+		openAt: vi.fn(async (path: string) => addonInfo(path.includes('a.xml') ? 'a' : 'b')),
+		readAddon,
+		setAttr
+	} as unknown as DocumentClient
+
+	return { client, setAttr }
+}
+
+/** Клиент аддона без TruckData: блок создаётся при первой записи. */
+function addonDraftClient() {
+	const base = createClient(truck([]))
+	let created = false
+	const addElement = vi.fn(async () => {
+		created = true
+
+		return mutation(1)
+	})
+	const readAddon = vi.fn(async () => (created ? addonModel(0) : addonWithoutTruckData()))
+	const setAttr = vi.fn(async (
+		docId: string,
+		revision: number,
+		descriptor: AttrDescriptor,
+		value: string | null
+	) => ({ docId, revision: revision + 1, selector: descriptor.selector, value, dirty: true }))
+	const client = {
+		...base.client,
+		openAt: vi.fn(async () => addonInfo('draft')),
+		readAddon,
+		addElement,
+		setAttr
+	} as unknown as DocumentClient
+
+	return { client, addElement, setAttr }
+}
+
 /** Пустые переводы. */
 const texts = async (): Promise<GameTexts> => ({ main: {}, mods: {} })
 
 describe('действия с аддонами трака', () => {
 	beforeEach(() => {
 		registerConfig()
+		mocks.loadAddons.mockReset()
 	})
 
 	it('добавляет кран US через команду', async () => {
@@ -161,5 +276,110 @@ describe('действия с аддонами трака', () => {
 
 		await waitFor(() => expect(setTrailer).toHaveBeenCalledWith('doc-1', 0, 'scout', true))
 	})
+})
 
+describe('содержимое аддонов', () => {
+	beforeEach(() => {
+		registerConfig()
+		mocks.loadAddons.mockReset()
+	})
+
+	it('показывает значение аддона A после переключения A → B → A', async () => {
+		const { client, setAttr } = addonValuesClient({ a: 10, b: 30 })
+
+		mocks.loadAddons.mockResolvedValue([addonFile('a'), addonFile('b')])
+
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={client} texts={texts} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		fireEvent.click(screen.getByRole('button', { name: 'Дополнительно' }))
+		fireEvent.click(screen.getByRole('button', { name: 'Содержимое аддонов' }))
+		fireEvent.click(await screen.findByRole('button', { name: 'Загрузить аддоны' }))
+
+		const fuelA = await screen.findByDisplayValue('10')
+
+		fireEvent.change(fuelA, { target: { value: '20' } })
+		fireEvent.blur(fuelA)
+
+		await waitFor(() => expect(setAttr).toHaveBeenCalledWith(
+			'doc-a',
+			expect.any(Number),
+			expect.objectContaining({ name: 'FuelCapacity' }),
+			'20'
+		))
+
+		expect(await screen.findByDisplayValue('20')).toBeInTheDocument()
+
+		await userEvent.click(screen.getByRole('combobox'))
+		await userEvent.click(await screen.findByTitle('b'))
+
+		expect(await screen.findByDisplayValue('30')).toBeInTheDocument()
+
+		await userEvent.click(screen.getByRole('combobox'))
+		await userEvent.click(await screen.findByTitle('a'))
+
+		expect(await screen.findByDisplayValue('20')).toBeInTheDocument()
+	})
+
+	it('не создаёт TruckData от клика и потери фокуса без ввода', async () => {
+		const { client, addElement } = addonDraftClient()
+
+		mocks.loadAddons.mockResolvedValue([addonFile('draft')])
+
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={client} texts={texts} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		fireEvent.click(screen.getByRole('button', { name: 'Дополнительно' }))
+		fireEvent.click(screen.getByRole('button', { name: 'Содержимое аддонов' }))
+		fireEvent.click(await screen.findByRole('button', { name: 'Загрузить аддоны' }))
+
+		const input = (await screen.findAllByPlaceholderText('0'))[0]
+
+		fireEvent.click(input)
+		fireEvent.blur(input)
+
+		expect(addElement).not.toHaveBeenCalled()
+		expect(screen.queryByLabelText('unsaved')).not.toBeInTheDocument()
+	})
+
+	it('создаёт TruckData один раз и пишет только введённое поле', async () => {
+		const { client, addElement, setAttr } = addonDraftClient()
+
+		mocks.loadAddons.mockResolvedValue([addonFile('draft')])
+
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={client} texts={texts} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		fireEvent.click(screen.getByRole('button', { name: 'Дополнительно' }))
+		fireEvent.click(screen.getByRole('button', { name: 'Содержимое аддонов' }))
+		fireEvent.click(await screen.findByRole('button', { name: 'Загрузить аддоны' }))
+
+		const input = (await screen.findAllByPlaceholderText('0'))[0]
+
+		fireEvent.change(input, { target: { value: '5' } })
+		fireEvent.blur(input)
+
+		await waitFor(() => expect(addElement).toHaveBeenCalledTimes(1))
+		await waitFor(() => expect(setAttr).toHaveBeenCalledTimes(1))
+
+		expect(addElement).toHaveBeenCalledWith('doc-draft', 0, '/TruckAddon', 'TruckData', null)
+		expect(setAttr).toHaveBeenCalledWith(
+			'doc-draft',
+			1,
+			expect.objectContaining({ name: 'FuelCapacity' }),
+			'5'
+		)
+	})
 })

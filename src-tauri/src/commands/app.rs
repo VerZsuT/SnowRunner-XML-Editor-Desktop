@@ -1,8 +1,10 @@
 //! Команды жизненного цикла приложения.
 
+use std::path::{Path, PathBuf};
+
 use crate::error::{AppResult, CommandError};
-use crate::state::AppState;
-use tauri::{AppHandle, State};
+use crate::state::{AppState, OperationControl};
+use tauri::{AppHandle, Manager, State};
 
 /// Перезапускает программу: нужно после смены режима хранения данных.
 #[tauri::command]
@@ -31,11 +33,23 @@ pub fn reset_to_defaults(app: AppHandle, state: State<'_, AppState>) -> AppResul
 	app.restart();
 }
 
-/// Запускает деинсталлятор программы и закрывает её.
-#[tauri::command]
-#[specta::specta]
-pub fn uninstall_app(app: AppHandle) -> AppResult<()> {
-	let exe = std::env::current_exe().map_err(CommandError::io)?;
+/// Проверяет, что длительная операция не идёт.
+///
+/// Деинсталлятор удаляет файлы программы: если под ним работает пересборка
+/// архива, удаление провалится или повредит данные.
+fn ensure_operation_idle(operation: &OperationControl) -> AppResult<()> {
+	if operation.kind().is_some() {
+		return Err(CommandError::conflict("дождитесь окончания операции"));
+	}
+
+	Ok(())
+}
+
+/// Путь деинсталлятора рядом с программой.
+///
+/// Портативная сборка `uninstall.exe` не содержит: для неё команда возвращает
+/// `notFound`.
+fn uninstaller_path(exe: &Path) -> AppResult<PathBuf> {
 	let folder = exe
 		.parent()
 		.ok_or_else(|| CommandError::internal("не найден каталог программы"))?;
@@ -48,8 +62,60 @@ pub fn uninstall_app(app: AppHandle) -> AppResult<()> {
 		)));
 	}
 
-	sxmle_app::system::run_file(&uninstaller)?;
-	app.exit(0);
+	Ok(uninstaller)
+}
 
-	Ok(())
+/// Запускает деинсталлятор программы и закрывает её.
+///
+/// Деинсталлятор стартует отложенно, отдельным процессом: окно скрывается,
+/// редактор выходит, и только после этого начинается удаление. Иначе NSIS
+/// видит работающий процесс и не может удалить занятые файлы.
+#[tauri::command]
+#[specta::specta]
+pub fn uninstall_app(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+	ensure_operation_idle(state.operation())?;
+
+	let exe = std::env::current_exe().map_err(CommandError::io)?;
+	let uninstaller = uninstaller_path(&exe)?;
+
+	if let Some(window) = app.get_webview_window("general") {
+		let _ = window.hide();
+	}
+
+	sxmle_app::system::run_after_exit(&uninstaller)?;
+
+	// Выход гарантирован, даже если цикл событий Tauri занят.
+	std::process::exit(0)
+}
+
+#[cfg(test)]
+mod tests {
+	use crate::commands::operations::OperationKind;
+	use crate::error::ErrorCode;
+
+	use super::*;
+
+	#[test]
+	fn без_деинсталлятора_ошибка_not_found() {
+		let exe = std::env::temp_dir()
+			.join("sxmle-uninstall-missing")
+			.join("SnowRunnerXMLEditor.exe");
+		let error = uninstaller_path(&exe).unwrap_err();
+
+		assert_eq!(error.code, ErrorCode::NotFound);
+	}
+
+	#[test]
+	fn идущая_операция_запрещает_удаление() {
+		let operation = OperationControl::default();
+
+		assert!(ensure_operation_idle(&operation).is_ok());
+
+		let _guard = operation
+			.try_start(OperationKind::Unpack)
+			.expect("операция занята");
+		let error = ensure_operation_idle(&operation).unwrap_err();
+
+		assert_eq!(error.code, ErrorCode::Conflict);
+	}
 }

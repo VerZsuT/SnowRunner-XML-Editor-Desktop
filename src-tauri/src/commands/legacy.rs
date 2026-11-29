@@ -14,7 +14,7 @@ use winreg::enums::{
 	HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_32KEY, KEY_WOW64_64KEY,
 };
 
-use crate::commands::operations::{OperationKind, emit_progress};
+use crate::commands::operations::{OperationKind, ProgressThrottle, emit_progress};
 use crate::error::{AppResult, CommandError};
 use crate::state::AppState;
 
@@ -164,19 +164,22 @@ pub async fn legacy_import(app: AppHandle, path: String) -> AppResult<LegacyRepo
 			.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?
 	};
 	let cancel = app.state::<AppState>().operation().flag();
-	let task_app = app;
+	let task_app = app.clone();
 
 	// `State` нельзя унести в замыкание: состояние берётся из `AppHandle`.
 	let result = tauri::async_runtime::spawn_blocking(move || {
 		let state = task_app.state::<AppState>();
+		let mut throttle = ProgressThrottle::new();
 		let mut progress = |current: usize, total: usize, file: &str| {
-			emit_progress(
-				&task_app,
-				OperationKind::LegacyImport,
-				current,
-				total,
-				Some(file),
-			);
+			if throttle.should_emit(current, total) {
+				emit_progress(
+					&task_app,
+					OperationKind::LegacyImport,
+					current,
+					total,
+					Some(file),
+				);
+			}
 		};
 
 		import(&state, &source, &cancel, &mut progress)
@@ -186,7 +189,16 @@ pub async fn legacy_import(app: AppHandle, path: String) -> AppResult<LegacyRepo
 
 	drop(guard);
 
-	result
+	let report = result?;
+	let state = app.state::<AppState>();
+
+	// Снимки действий относятся к прежним файлам игры. При отмене файлы
+	// не менялись, поэтому снимки остаются.
+	if !report.cancelled {
+		state.clear_baselines()?;
+	}
+
+	Ok(report)
 }
 
 /// Шаги импорта: чтение, бэкапы, настройки, списки и моды.

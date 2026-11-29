@@ -67,10 +67,15 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 | `restart_app` | — | перезапуск |
 | `quit_app` | — | закрытие программы (меню «Файл → Выход») |
 | `reset_to_defaults` | — | сброс к первоначальному состоянию и перезапуск (меню «Настройки → Сбросить») |
-| `uninstall_app` | — | запуск `uninstall.exe` рядом с программой и закрытие (меню «Настройки → Удалить программу») |
+| `uninstall_app` | — | проверка операции, отложенный запуск `uninstall.exe` и выход (меню «Настройки → Удалить программу») |
 | `paths` | — | `PathsDto` |
 | `game_data_ready` | — | `bool`: распакованы ли файлы игры |
 | `switch_data_mode` | `portable` | `SwitchModeDto`, нужен перезапуск |
+
+`uninstall_app` запускает `uninstall.exe` рядом с программой: отклоняет удаление, пока
+идёт длительная операция (`conflict`), скрывает окно, запускает деинсталлятор отложенно
+отдельным процессом (короткая задержка даёт редактору выйти) и завершает процесс.
+Портативная сборка без `uninstall.exe` получает `notFound`, редактор остаётся открыт.
 
 ### Конфигурация
 
@@ -168,6 +173,7 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 | `add_mod` | `path` | `ModEntry[]` |
 | `remove_mod` | `name` | `ModEntry[]` |
 | `sync_mods` | — | `SyncModsResultDto` |
+| `mod_preview` | `modName`, `texture` | data URL PNG или `null` |
 
 `add_mod` распаковывает `.pak` в `modsTemp/<имя>` и сохраняет запись. `remove_mod`
 убирает запись и удаляет `modsTemp/<имя>`; `.pak` пользователя остаётся, ошибка удаления
@@ -175,6 +181,13 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 с пропавшими `.pak` и пересобирает мод, если каталога нет, CRC32 central directory или
 размер `.pak` изменились. `SyncModsResultDto { mods, cancelled }`; отмена между модами
 возвращает `Ok` с `cancelled: true`.
+
+`mod_preview(modName, texture)` читает PNG-иконку мода из
+`modsTemp/<modName>/ui/textures` по значению `UiDesc/UiIcon328x458` (в `texture`
+допускается имя без пути и расширение `.png`; регистр имени файла не важен) и возвращает
+`data:image/png;base64,…` для `img-src`. `null` — картинки нет, имя некорректно или файл
+больше 4 МиБ: карточка показывает заглушку. DDS/TGA не декодируются. Отдельного DTO нет;
+CSP уже разрешает `data:` в `img-src`, поэтому webview не читает файлы сам.
 
 ### Игра
 
@@ -186,6 +199,12 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 
 `truck` — имя файла без `.xml`; `modName` задаёт мод, из которого открыт трак.
 Для чтения и редактирования используйте `open_document`/`document_*`.
+
+`VehicleFile { name, path, archiveName, truckType, dlc, modName, uiName, uiIcon }`: `uiName` —
+ключ перевода названия, `uiIcon` — имя PNG-иконки 328×458. Оба читаются из
+`GameData/UiDesc`, а при наличии — из `UiDesc/region:default`, то есть из того же блока,
+что и редактор. `uiIcon` используется карточками модов через `mod_preview`; для остальных
+файлов поле не применяется.
 
 ### Документы
 
@@ -213,6 +232,7 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 | `set_crane` | `docId`, `revision`, `crane`, `enabled` | `MutationResult` |
 | `set_trailer` | `docId`, `revision`, `trailer`, `enabled` | `MutationResult` |
 | `set_bandit_crane` | `docId`, `revision`, `enabled` | `MutationResult` |
+| `reset_actions` | `docId` | `ActionResetReport` |
 | `save_document` | `docId` | `SaveResult` |
 | `save_all_documents` | `force?` | `SaveResult[]` |
 | `reset_document` | `docId` | `DocumentInfo` (перечитать с диска) |
@@ -250,6 +270,25 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 
 Отсутствующие в документе пути пропускаются. `reset_document` по-прежнему отбрасывает
 правки, перечитывая файл с диска.
+
+`reset_actions` возвращает краны, прицепы и «Банан бандита» к снимку, который команды
+`set_crane`/`set_trailer`/`set_bandit_crane` создают перед первой правкой действия
+(снимок — `jsons/action-baselines.json`, ключ — имя записи архива). Отчёт
+`ActionResetReport`:
+
+| Поле | Значение |
+|---|---|
+| `docId` | документ, к которому применён сброс |
+| `revision` | версия после сброса; растёт только при `changed > 0` |
+| `dirty` | есть несохранённые правки после сброса |
+| `changed` | сколько переключателей изменено; повторный сброс даёт `0` |
+| `skipped` | что не удалось вернуть (нет сокета, несовместимая версия файла); ошибка не прерывает остальные переключатели |
+| `hasBaseline` | снимок существует; `false` — сбрасывать действия не к чему, `changed = 0`, это не ошибка |
+
+Если `skipped` пуст, снимок удаляется; иначе остаётся для повтора. Снимки очищаются
+после распаковки, перечитывания и восстановления архива, а также импорта 1.4.0: они
+относятся к прежней версии файлов игры. Для действий, изменённых до 2.0.0 или в 1.4.0,
+снимка нет — `hasBaseline = false`.
 
 ### Восстановление после обновления игры
 
@@ -365,8 +404,11 @@ DTO:
 
 `operation-progress` заменяет прежний `recovery-progress`: `operation` называет вид
 операции (`unpack`, `refresh`, `updateArchive`, `saveDocuments`, `restore`, `syncMods`,
-`recovery`, `legacyImport`), `file` — обрабатываемый файл или мод. Одно событие на файл;
-счётчик `current / total`, `total = 0` — «Сборка архива…» без процентов. Подписка —
+`recovery`, `legacyImport`), `file` — обрабатываемый файл или мод. События ограничены
+частотой: первое проходит, промежуточные — не чаще одного раза в 100 мс, последнее
+(`current >= total`) отправляется всегда. Счётчик `current / total`, `total = 0` —
+«Сборка архива…» без процентов. Для сохранения документов `saveDocuments` приходит
+с реальным `total > 0` — числом записей пересборки. Подписка —
 `onOperationProgress` в [operations.ts](../src/api/operations.ts). Отмена — командой
 `cancel_operation` (для восстановления параметров обёртка `cancelRecovery` в
 [recovery.ts](../src/api/recovery.ts) вызывает её же).

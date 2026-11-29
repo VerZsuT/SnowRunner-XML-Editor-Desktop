@@ -12,7 +12,13 @@ export const commands = {
 	quitApp: (options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("quit_app", undefined, options)),
 	/**  Сбрасывает программу к первоначальному состоянию и перезапускает её. */
 	resetToDefaults: (options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("reset_to_defaults", undefined, options)),
-	/**  Запускает деинсталлятор программы и закрывает её. */
+	/**
+	 *  Запускает деинсталлятор программы и закрывает её.
+	 * 
+	 *  Деинсталлятор стартует отложенно, отдельным процессом: окно скрывается,
+	 *  редактор выходит, и только после этого начинается удаление. Иначе NSIS
+	 *  видит работающий процесс и не может удалить занятые файлы.
+	 */
 	uninstallApp: (options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("uninstall_app", undefined, options)),
 	/**  Пути программы: каталоги данных, json-файлы, URL. */
 	paths: (options?: InvokeOptions) => typedError<PathsDto, CommandError>(__TAURI_INVOKE("paths", undefined, options)),
@@ -122,6 +128,13 @@ export const commands = {
 	 *  моды остаются, список сохраняется целиком.
 	 */
 	syncMods: (options?: InvokeOptions) => typedError<SyncModsResultDto, CommandError>(__TAURI_INVOKE("sync_mods", undefined, options)),
+	/**
+	 *  Превью мода как data URL; null — картинки нет.
+	 * 
+	 *  Читает PNG из `modsTemp/<мод>/ui/textures` по значению `UiIcon328x458`.
+	 *  Готовый data URL разрешён CSP для `img-src`: webview не читает файлы сам.
+	 */
+	modPreview: (modName: string, texture: string, options?: InvokeOptions) => typedError<string | null, CommandError>(__TAURI_INVOKE("mod_preview", { modName, texture }, options)),
 	/**  Траки из основной игры, DLC и модов. */
 	listTrucks: (options?: InvokeOptions) => typedError<VehicleFile[], CommandError>(__TAURI_INVOKE("list_trucks", undefined, options)),
 	/**  Прицепы из основной игры, DLC и модов. */
@@ -174,6 +187,8 @@ export const commands = {
 	setTrailer: (docId: string, revision: number, trailer: Trailer, enabled: boolean, options?: InvokeOptions) => typedError<MutationResult, CommandError>(__TAURI_INVOKE("set_trailer", { docId, revision, trailer, enabled }, options)),
 	/**  Добавляет или убирает кран «Банан бандита». */
 	setBanditCrane: (docId: string, revision: number, enabled: boolean, options?: InvokeOptions) => typedError<MutationResult, CommandError>(__TAURI_INVOKE("set_bandit_crane", { docId, revision, enabled }, options)),
+	/**  Возвращает краны, прицепы и «Банан бандита» к состоянию до первой правки. */
+	resetActions: (docId: string, options?: InvokeOptions) => typedError<ActionResetReport, CommandError>(__TAURI_INVOKE("reset_actions", { docId }, options)),
 	/**  Сохраняет документ на диск и сразу обновляет его архив. */
 	saveDocument: (docId: string, options?: InvokeOptions) => typedError<SaveResult, CommandError>(__TAURI_INVOKE("save_document", { docId }, options)),
 	/**
@@ -224,6 +239,22 @@ export const events = {
 };
 
 /* Types */
+/**  Итог сброса действий к снимку. */
+export type ActionResetReport = {
+	/**  Документ, к которому применён сброс. */
+	docId: string,
+	/**  Версия документа после сброса: растёт только при изменениях. */
+	revision: number,
+	/**  Есть несохранённые правки после сброса. */
+	dirty: boolean,
+	/**  Сколько переключателей изменено. */
+	changed: number,
+	/**  Что не удалось вернуть (нет сокета, несовместимая версия файла). */
+	skipped: string[],
+	/**  Снимок существует: иначе сбрасывать действия не к чему. */
+	hasBaseline: boolean,
+};
+
 /**  Файл аддона для списка содержимого аддонов. */
 export type AddonFile = {
 	/**  Имя файла без расширения. */
@@ -1562,6 +1593,8 @@ export type VehicleFile = {
 	modName: string | null,
 	/**  Ключ перевода названия из блока UiDesc. */
 	uiName: string | null,
+	/**  Имя PNG-иконки 328x458 из `UiDesc`; у модов лежит в `ui/textures`. */
+	uiIcon: string | null,
 };
 
 /**  Колесо (TruckWheel) из файлов classes/wheels. */

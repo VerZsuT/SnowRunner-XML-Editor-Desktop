@@ -9,6 +9,8 @@ use specta::Type;
 use sxmle_domain::xml::{Element, Node, XmlDocument};
 use thiserror::Error;
 
+use crate::action_baselines::ActionBaseline;
+
 /// Кран, который устанавливается в сокет трака.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -280,6 +282,20 @@ pub fn has_trailer(document: &XmlDocument, trailer: Trailer) -> bool {
 /// Установлен ли кран «Банан бандита».
 pub fn has_bandit_crane(document: &XmlDocument) -> bool {
 	has_socket_name(document, BANDIT_CRANE)
+}
+
+/// Снимок переключателей документа.
+///
+/// Читается реальное дерево, как и сами действия: сокеты, унаследованные
+/// из `_parent`, этим механизмом не меняются.
+pub fn baseline(document: &XmlDocument) -> ActionBaseline {
+	ActionBaseline {
+		crane_ru: has_crane(document, Crane::Ru),
+		crane_us: has_crane(document, Crane::Us),
+		trailer_scout: has_trailer(document, Trailer::Scout),
+		trailer_truck: has_trailer(document, Trailer::Truck),
+		bandit: has_bandit_crane(document),
+	}
 }
 
 /// Имя типа аддона в сокетах трака.

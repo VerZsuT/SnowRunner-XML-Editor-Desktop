@@ -1,0 +1,31 @@
+.editor-reset-options {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin: 4px 0 12px;
+}
+
+.editor-reset-option {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.editor-reset-hint,
+.editor-reset-note,
+.editor-reset-busy {
+	display: block;
+	font-size: 12px;
+}
+
+.editor-reset-hint {
+	padding-left: 24px;
+}
+
+.editor-reset-note {
+	margin-bottom: 8px;
+}
+
+.editor-reset-busy {
+	margin-top: 8px;
+}

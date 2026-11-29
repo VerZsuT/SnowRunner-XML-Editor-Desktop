@@ -46,6 +46,7 @@ fn удаляет_данные_и_пишет_стандартную_конфиг
 		paths.json("favorites"),
 		paths.json("edited"),
 		paths.edited_documents(),
+		paths.action_baselines(),
 		paths.json("mods"),
 	] {
 		fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -68,6 +69,10 @@ fn удаляет_данные_и_пишет_стандартную_конфиг
 	);
 	assert!(!paths.json("favorites").exists());
 	assert!(!paths.edited_documents().exists(), "журнал полей остался");
+	assert!(
+		!paths.action_baselines().exists(),
+		"снимки действий остались"
+	);
 
 	let saved = ConfigStore::new(paths.json("config")).load(Config::default());
 

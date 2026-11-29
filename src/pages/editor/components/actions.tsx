@@ -40,6 +40,18 @@ export function trailerState(truck: Truck) {
 	}
 }
 
+/** Есть ли у трака хотя бы одно из пяти действий: краны, прицепы или «Банан бандита». */
+export function hasModelActions(truck: Truck): boolean {
+	const cranes = craneState(truck)
+	const trailers = trailerState(truck)
+
+	return cranes.ru
+		|| cranes.us
+		|| trailers.scout
+		|| trailers.truck
+		|| hasAddon(truck, BANDIT_CRANE)
+}
+
 /** Параметры группы действий с аддонами. */
 interface ActionProps {
 	/** Документ трака. */

@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::commands::operations::OperationKind;
-use crate::error::AppResult;
+use crate::error::{AppResult, CommandError};
+use sxmle_app::action_baselines::Baselines;
 use sxmle_app::config::{Config, ConfigError, ConfigStore};
 use sxmle_app::documents::Documents;
 use sxmle_app::lists::Library;
@@ -120,6 +121,7 @@ pub struct AppState {
 	documents: Mutex<Documents>,
 	library: Mutex<Library>,
 	mods: Mutex<Mods>,
+	baselines: Mutex<Baselines>,
 	operation: OperationControl,
 }
 
@@ -133,6 +135,7 @@ impl AppState {
 			paths.edited_documents(),
 		);
 		let mods = Mods::load(paths.json("mods"));
+		let baselines = Baselines::load(paths.action_baselines());
 
 		Self {
 			paths,
@@ -140,6 +143,7 @@ impl AppState {
 			documents: Mutex::new(Documents::new()),
 			library: Mutex::new(library),
 			mods: Mutex::new(mods),
+			baselines: Mutex::new(baselines),
 			operation: OperationControl::default(),
 		}
 	}
@@ -190,6 +194,30 @@ impl AppState {
 			.unwrap_or_else(PoisonError::into_inner)
 	}
 
+	/// Снимки действий траков.
+	pub fn baselines(&self) -> MutexGuard<'_, Baselines> {
+		self.baselines
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+	}
+
+	/// Снимки действий для замены набора (сброс программы).
+	pub fn baselines_mut(&self) -> MutexGuard<'_, Baselines> {
+		self.baselines
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+	}
+
+	/// Очищает снимки действий: и память, и файл.
+	///
+	/// Нужно после распаковки, перечитывания и восстановления архива, а также
+	/// после импорта 1.4.0: снимки относятся к прежней версии файлов игры.
+	pub fn clear_baselines(&self) -> AppResult<()> {
+		self.baselines_mut().clear().map_err(CommandError::io)?;
+
+		Ok(())
+	}
+
 	/// Управление длительными операциями.
 	pub fn operation(&self) -> &OperationControl {
 		&self.operation
@@ -212,6 +240,7 @@ impl AppState {
 			self.paths.edited_documents(),
 		);
 		*self.mods() = Mods::load(self.paths.json("mods"));
+		*self.baselines_mut() = Baselines::load(self.paths.action_baselines());
 
 		Ok(())
 	}

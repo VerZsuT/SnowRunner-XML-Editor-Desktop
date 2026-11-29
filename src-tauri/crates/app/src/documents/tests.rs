@@ -649,3 +649,98 @@ fn импорт_отклоняется_для_чужого_файла() {
 
 	let _ = fs::remove_dir_all(&dir);
 }
+
+/// Трак с краном RU, обычным прицепом и прицепом скаута.
+const ACTIONS: &str = "<Truck><GameData><AddonSockets>\
+<Socket Names=\"MinicraneRU\" NamesBlock=\"FrameAddon\"/>\
+<Socket Names=\"FrameAddon\" NamesBlock=\"MinicraneRU\"/>\
+<Socket Names=\"Trailer\" NamesBlock=\"FrameAddon\"/>\
+<Socket Names=\"ScautTrailer\" NamesBlock=\"Trailer\"/>\
+</AddonSockets></GameData></Truck>";
+
+#[test]
+fn сброс_действий_возвращает_снимок_и_считает_изменения() {
+	let dir = work_dir();
+	write_truck(&dir, "truck", ACTIONS);
+
+	let files = files(&dir);
+	let mut documents = Documents::new();
+	let info = documents
+		.open(&files, DocumentKind::Truck, "truck")
+		.unwrap();
+	let baseline = documents.action_baseline(&info.doc_id).unwrap();
+
+	assert_eq!(
+		baseline,
+		ActionBaseline {
+			crane_ru: true,
+			crane_us: false,
+			trailer_scout: true,
+			trailer_truck: true,
+			bandit: false,
+		}
+	);
+
+	// Правки после снимка: второй кран и снятый прицеп скаута.
+	documents
+		.set_crane(&info.doc_id, 0, Crane::Us, true)
+		.unwrap();
+	documents
+		.set_trailer(&info.doc_id, 1, Trailer::Scout, false)
+		.unwrap();
+
+	let report = documents.reset_actions(&info.doc_id, &baseline).unwrap();
+
+	assert!(report.has_baseline);
+	assert!(report.skipped.is_empty());
+	assert_eq!(report.changed, 2, "снят второй кран и возвращён прицеп");
+	assert_eq!(report.revision, 3);
+	assert!(report.dirty);
+
+	let document = documents.get(&info.doc_id).unwrap().document();
+
+	assert!(actions::has_crane(document, Crane::Ru));
+	assert!(!actions::has_crane(document, Crane::Us), "второй кран снят");
+	assert!(actions::has_trailer(document, Trailer::Scout));
+
+	let again = documents.reset_actions(&info.doc_id, &baseline).unwrap();
+
+	assert_eq!(again.doc_id, info.doc_id);
+	assert_eq!(again.changed, 0, "повторный сброс идемпотентен");
+	assert_eq!(again.revision, 3, "версия без изменений не растёт");
+
+	let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn сброс_действий_пропускает_отсутствующий_сокет() {
+	let dir = work_dir();
+	write_truck(
+		&dir,
+		"truck",
+		"<Truck><GameData><AddonSockets><Socket Names=\"MinicraneUS\"/></AddonSockets></GameData></Truck>",
+	);
+
+	let files = files(&dir);
+	let mut documents = Documents::new();
+	let info = documents
+		.open(&files, DocumentKind::Truck, "truck")
+		.unwrap();
+	let baseline = documents.action_baseline(&info.doc_id).unwrap();
+
+	assert!(baseline.crane_us);
+
+	documents
+		.set_crane(&info.doc_id, 0, Crane::Us, false)
+		.unwrap();
+
+	let report = documents.reset_actions(&info.doc_id, &baseline).unwrap();
+
+	assert!(report.has_baseline);
+	assert_eq!(report.changed, 0);
+	assert_eq!(report.skipped, ["MinicraneRU"], "имя отсутствующего сокета");
+	assert_eq!(report.revision, 1, "без изменений версия не растёт");
+	assert!(report.dirty, "правка до сброса осталась");
+
+	let _ = fs::remove_dir_all(&dir);
+}

@@ -7,6 +7,7 @@
 mod common;
 mod fixture;
 
+use std::fs;
 use std::path::Path;
 
 use fixture::GameFixture;
@@ -205,4 +206,44 @@ fn аддон_наследует_сокет_из_родителя() {
 		.expect("аддон фикстуры");
 
 	assert!(!sideboard.installed);
+}
+
+#[test]
+fn читает_название_и_иконку_из_региона_по_умолчанию() {
+	let fixture = GameFixture::new("game-region").writable("game-region-writable");
+	let trucks = fixture.media.join("classes/trucks");
+
+	fs::write(
+		trucks.join("plain_ui.xml"),
+		r#"<Truck Type="Truck"><GameData><UiDesc UiName="UI_PLAIN" UiIcon328x458="plainIcon" /></GameData></Truck>"#,
+	)
+	.expect("файл без региона");
+	fs::write(
+		trucks.join("region_ui.xml"),
+		r#"<Truck Type="Truck"><GameData><UiDesc UiName="UI_OLD" UiIcon328x458="oldIcon"><region:default UiName="UI_REGION" UiIcon328x458="regionIcon" /></UiDesc></GameData></Truck>"#,
+	)
+	.expect("файл с регионом");
+
+	let files = fixture.files();
+	let listed = files.vehicle_files(false).unwrap();
+
+	let plain = listed
+		.iter()
+		.find(|file| file.name == "plain_ui")
+		.expect("трак без региона в списке");
+
+	assert_eq!(plain.ui_name.as_deref(), Some("UI_PLAIN"));
+	assert_eq!(plain.ui_icon.as_deref(), Some("plainIcon"));
+
+	let regional = listed
+		.iter()
+		.find(|file| file.name == "region_ui")
+		.expect("трак с регионом в списке");
+
+	assert_eq!(
+		regional.ui_name.as_deref(),
+		Some("UI_REGION"),
+		"название читается из region:default, как в редакторе"
+	);
+	assert_eq!(regional.ui_icon.as_deref(), Some("regionIcon"));
 }

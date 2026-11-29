@@ -22,6 +22,9 @@ for (const [path, url] of Object.entries(FILES)) {
 	}
 }
 
+/** Заглушка на случай, если картинки категории нет в сборке: `src` не должен быть пустым. */
+const FALLBACK = LINKS.get('trucks/default') ?? LINKS.get('trailers/default') ?? ''
+
 /**
  * Ссылка на картинку автомобиля; без своей картинки — общая заглушка категории.
  * @param category Категория файла.
@@ -29,5 +32,5 @@ for (const [path, url] of Object.entries(FILES)) {
  * @returns Ссылка на картинку.
  */
 export function vehicleImage(category: VehicleCategory, name: string): string {
-	return LINKS.get(`${category}/${name}`) ?? LINKS.get(`${category}/default`) ?? ''
+	return LINKS.get(`${category}/${name}`) ?? LINKS.get(`${category}/default`) ?? FALLBACK
 }

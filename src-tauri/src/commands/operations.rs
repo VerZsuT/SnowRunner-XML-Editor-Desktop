@@ -6,12 +6,75 @@
 //! Управление живёт в [AppState](crate::state::AppState): одновременно идёт
 //! не более одной операции, а отмена проверяется между файлами.
 
+use std::time::{Duration, Instant};
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, State};
 use tauri_specta::Event;
 
 use crate::state::AppState;
+
+/// Интервал событий прогресса: не чаще десяти раз в секунду.
+pub const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Ограничитель частоты событий прогресса.
+///
+/// Долгие сценарии вызывают колбэк на каждый файл (распаковка — более десяти
+/// тысяч раз), а webview перерисовывает окно прогресса на каждое событие.
+/// Ограничитель пропускает первое событие, затем не чаще интервала, а последнее
+/// событие (`current >= total`) отправляет всегда: интерфейс должен увидеть
+/// завершение, даже если оно пришло раньше интервала.
+#[derive(Debug)]
+pub struct ProgressThrottle {
+	/// Минимальный промежуток между событиями.
+	interval: Duration,
+	/// Время последнего отправленного события.
+	last: Option<Instant>,
+}
+
+impl ProgressThrottle {
+	/// Новый ограничитель с интервалом [PROGRESS_INTERVAL].
+	pub fn new() -> Self {
+		Self::with_interval(PROGRESS_INTERVAL)
+	}
+
+	/// Новый ограничитель с явным интервалом.
+	pub fn with_interval(interval: Duration) -> Self {
+		Self {
+			interval,
+			last: None,
+		}
+	}
+
+	/// Можно ли отправлять событие сейчас.
+	pub fn should_emit(&mut self, current: usize, total: usize) -> bool {
+		self.should_emit_at(current, total, Instant::now())
+	}
+
+	/// То же с явным временем: нужно тестам без сна.
+	pub fn should_emit_at(&mut self, current: usize, total: usize, now: Instant) -> bool {
+		// `total == 0` — объём неизвестен: такие события не считаются завершением.
+		let finished = total > 0 && current >= total;
+		let elapsed = self
+			.last
+			.is_none_or(|last| now.saturating_duration_since(last) >= self.interval);
+
+		if !finished && !elapsed {
+			return false;
+		}
+
+		self.last = Some(now);
+
+		true
+	}
+}
+
+impl Default for ProgressThrottle {
+	fn default() -> Self {
+		Self::new()
+	}
+}
 
 /// Вид длительной операции.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -97,4 +160,73 @@ pub fn emit_progress(
 #[specta::specta]
 pub fn cancel_operation(state: State<'_, AppState>) -> bool {
 	state.operation().cancel().is_some()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// Интервал тестов: любой, тесты двигают время вручную.
+	fn throttle() -> ProgressThrottle {
+		ProgressThrottle::with_interval(Duration::from_millis(100))
+	}
+
+	#[test]
+	fn первое_событие_проходит() {
+		let mut throttle = throttle();
+
+		assert!(throttle.should_emit_at(1, 100, Instant::now()));
+	}
+
+	#[test]
+	fn второе_событие_сразу_не_проходит() {
+		let mut throttle = throttle();
+		let start = Instant::now();
+
+		assert!(throttle.should_emit_at(1, 100, start));
+		assert!(!throttle.should_emit_at(2, 100, start + Duration::from_millis(50)));
+	}
+
+	#[test]
+	fn после_интервала_проходит() {
+		let mut throttle = throttle();
+		let start = Instant::now();
+
+		assert!(throttle.should_emit_at(1, 100, start));
+		assert!(throttle.should_emit_at(2, 100, start + Duration::from_millis(100)));
+	}
+
+	#[test]
+	fn последнее_событие_проходит_всегда() {
+		let mut throttle = throttle();
+		let start = Instant::now();
+
+		assert!(throttle.should_emit_at(1, 100, start));
+		assert!(throttle.should_emit_at(100, 100, start + Duration::from_millis(1)));
+	}
+
+	#[test]
+	fn неизвестный_объём_не_считается_завершением() {
+		let mut throttle = throttle();
+		let start = Instant::now();
+
+		assert!(throttle.should_emit_at(0, 0, start));
+		assert!(!throttle.should_emit_at(0, 0, start + Duration::from_millis(1)));
+	}
+
+	#[test]
+	fn события_не_зависят_от_реальных_часов() {
+		let mut throttle = throttle();
+		let start = Instant::now();
+
+		for step in 0..10 {
+			let now = start + Duration::from_millis(step * 10);
+
+			assert_eq!(
+				throttle.should_emit_at(step as usize, 100, now),
+				step == 0,
+				"шаг {step}"
+			);
+		}
+	}
 }

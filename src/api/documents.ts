@@ -8,6 +8,7 @@
 
 import { commands, events } from './bindings'
 import type {
+	ActionResetReport,
 	AttrDescriptor,
 	Crane,
 	DefaultValue,
@@ -98,6 +99,9 @@ export interface DocumentClient {
 	/** Добавляет или убирает кран «Банан бандита». */
 	setBanditCrane(docId: string, revision: number, enabled: boolean): Promise<MutationResult>
 
+	/** Возвращает краны, прицепы и «Банан бандита» к состоянию до первой правки. */
+	resetActions(docId: string): Promise<ActionResetReport>
+
 	/** Сохраняет документ на диск. */
 	save(docId: string): Promise<SaveResult>
 
@@ -147,6 +151,7 @@ export const documentClient: DocumentClient = {
 	setCrane: (docId, revision, crane, enabled) => call(commands.setCrane(docId, revision, crane, enabled)),
 	setTrailer: (docId, revision, trailer, enabled) => call(commands.setTrailer(docId, revision, trailer, enabled)),
 	setBanditCrane: (docId, revision, enabled) => call(commands.setBanditCrane(docId, revision, enabled)),
+	resetActions: docId => call(commands.resetActions(docId)),
 	save: docId => call(commands.saveDocument(docId)),
 	saveAll: (force = false) => call(commands.saveAllDocuments(force)),
 	readDefaults: docId => call(commands.documentDefaults(docId)),
@@ -386,6 +391,17 @@ export class DocumentSession {
 	/** Добавляет или убирает кран «Банан бандита». */
 	setBanditCrane(enabled: boolean): Promise<MutationResult> {
 		return this.mutate(revision => this.client.setBanditCrane(this.docId, revision, enabled))
+	}
+
+	/** Возвращает краны, прицепы и «Банан бандита» к состоянию до первой правки. */
+	resetActions(): Promise<ActionResetReport> {
+		return this.enqueue(async () => {
+			const report = await this.client.resetActions(this.docId)
+
+			this.update({ revision: report.revision, dirty: report.dirty })
+
+			return report
+		})
 	}
 
 	/** Сохраняет документ на диск. */

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
-use crate::commands::operations::{OperationKind, emit_progress};
+use crate::commands::operations::{OperationKind, ProgressThrottle, emit_progress};
 use crate::error::{AppResult, CommandError};
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
@@ -169,6 +169,12 @@ pub async fn unpack_initial(
 
 	let outcome = tauri::async_runtime::spawn_blocking(move || {
 		let _guard = crate::commands::archive_guard();
+		let mut throttle = ProgressThrottle::new();
+		let mut progress = |current: usize, total: usize| {
+			if throttle.should_emit(current, total) {
+				emit_progress(&progress_app, OperationKind::Unpack, current, total, None);
+			}
+		};
 
 		archive::unpack_and_remember(
 			&archive_path,
@@ -177,9 +183,7 @@ pub async fn unpack_initial(
 			None,
 			&store,
 			|| cancel.load(Ordering::SeqCst),
-			|current, total| {
-				emit_progress(&progress_app, OperationKind::Unpack, current, total, None);
-			},
+			&mut progress,
 		)
 	})
 	.await
@@ -191,6 +195,8 @@ pub async fn unpack_initial(
 		Ok(result) => {
 			clear_documents(&state);
 			emit_state(&app, ArchiveState::Ok);
+			// Снимки действий относятся к прежней версии файлов игры.
+			state.clear_baselines()?;
 
 			Ok(UnpackResultDto {
 				files: result.report.files as u32,
@@ -237,6 +243,12 @@ pub async fn refresh_archive(
 
 	let outcome = tauri::async_runtime::spawn_blocking(move || {
 		let _guard = crate::commands::archive_guard();
+		let mut throttle = ProgressThrottle::new();
+		let mut progress = |current: usize, total: usize| {
+			if throttle.should_emit(current, total) {
+				emit_progress(&progress_app, OperationKind::Refresh, current, total, None);
+			}
+		};
 
 		archive::unpack_and_remember(
 			&archive_path,
@@ -245,9 +257,7 @@ pub async fn refresh_archive(
 			Some(&previous),
 			&store,
 			|| cancel.load(Ordering::SeqCst),
-			|current, total| {
-				emit_progress(&progress_app, OperationKind::Refresh, current, total, None);
-			},
+			&mut progress,
 		)
 	})
 	.await
@@ -259,6 +269,8 @@ pub async fn refresh_archive(
 		Ok(result) => {
 			clear_documents(&state);
 			emit_state(&app, ArchiveState::Ok);
+			// Снимки действий относятся к прежней версии файлов игры.
+			state.clear_baselines()?;
 
 			Ok(RefreshResultDto {
 				files: result.report.files as u32,
@@ -351,22 +363,25 @@ pub async fn update_archive(
 
 	let (result, updated) = tauri::async_runtime::spawn_blocking(move || {
 		let _guard = crate::commands::archive_guard();
-		let progress = |current, total| {
-			emit_progress(
-				&progress_app,
-				OperationKind::UpdateArchive,
-				current,
-				total,
-				None,
-			);
+		let mut throttle = ProgressThrottle::new();
+		let mut progress = |current: usize, total: usize| {
+			if throttle.should_emit(current, total) {
+				emit_progress(
+					&progress_app,
+					OperationKind::UpdateArchive,
+					current,
+					total,
+					None,
+				);
+			}
 		};
 
 		if checked {
-			let result = archive::update_checked(&archive_path, &dir, &store, progress)?;
+			let result = archive::update_checked(&archive_path, &dir, &store, &mut progress)?;
 
 			Ok::<_, archive::ArchiveError>((result, ArchiveState::Ok))
 		} else {
-			let result = archive::update_from_dir(&archive_path, &dir, progress)?;
+			let result = archive::update_from_dir(&archive_path, &dir, &mut progress)?;
 			// Пересборка мода не трогает основной архив: сообщаем его настоящее состояние.
 			let state = integrity::check(main.as_deref(), &store).state;
 
@@ -469,6 +484,12 @@ pub async fn restore_backup(
 	let outcome = tauri::async_runtime::spawn_blocking(move || {
 		let _guard = crate::commands::archive_guard();
 		let backup = backups::find(&folder, &name)?;
+		let mut throttle = ProgressThrottle::new();
+		let mut progress = |current: usize, total: usize| {
+			if throttle.should_emit(current, total) {
+				emit_progress(&progress_app, OperationKind::Restore, current, total, None);
+			}
+		};
 
 		// Битая копия отвергается до замены архива.
 		backups::validate(&backup)?;
@@ -488,9 +509,7 @@ pub async fn restore_backup(
 			None,
 			&store,
 			|| cancel.load(Ordering::SeqCst),
-			|current, total| {
-				emit_progress(&progress_app, OperationKind::Restore, current, total, None);
-			},
+			&mut progress,
 		)
 		.map_err(backups::BackupError::Archive)
 	})
@@ -504,6 +523,8 @@ pub async fn restore_backup(
 			drop(guard);
 			clear_documents(&state);
 			emit_state(&app, ArchiveState::Ok);
+			// Снимки действий относятся к прежней версии файлов игры.
+			state.clear_baselines()?;
 
 			Ok(RestoreResultDto {
 				name: restore_name,

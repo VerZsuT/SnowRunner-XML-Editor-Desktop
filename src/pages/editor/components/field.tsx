@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 import { fieldText, optionText, texts } from '../texts'
 import { useFieldDefault } from './defaults'
 import { useGroupReset } from './group'
+import { useDocumentRefresh } from './refresh'
 import './field.scss'
 
 /** Параметры поля документа. */
@@ -29,6 +30,7 @@ export interface FieldProps {
 /** Состояние поля: значение, запись и сброс. */
 function useField({ session, field }: FieldProps) {
 	const { message } = App.useApp()
+	const refresh = useDocumentRefresh()
 	const defaultValue = useFieldDefault(session, field)
 	const [value, setValue] = useState<unknown>(() => fieldValue(field))
 	const [previousField, setPreviousField] = useState(field)
@@ -40,7 +42,7 @@ function useField({ session, field }: FieldProps) {
 		setValue(fieldValue(field))
 	}
 
-	function change(next: unknown) {
+	async function change(next: unknown) {
 		if (next === value) {
 			return
 		}
@@ -49,10 +51,13 @@ function useField({ session, field }: FieldProps) {
 
 		setValue(next)
 
-		void writeField(session, field, next).catch((reason: unknown) => {
+		try {
+			await writeField(session, field, next)
+			await refresh?.(session.docId)
+		} catch (reason) {
 			message.error(reason instanceof Error ? reason.message : String(reason))
 			setValue(previous)
-		})
+		}
 	}
 
 	return { value, change, defaultValue, reset: () => change(defaultValue) }

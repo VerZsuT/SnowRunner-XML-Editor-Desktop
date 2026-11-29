@@ -40,6 +40,7 @@ export function App() {
 	const [whatsNew, setWhatsNew] = useState(false)
 	const [legacyCandidates, setLegacyCandidates] = useState<LegacyCandidateDto[]>([])
 	const [legacyOpen, setLegacyOpen] = useState(false)
+	const [filesRevision, setFilesRevision] = useState(0)
 	const legacyScanned = useRef(false)
 
 	useEffect(() => {
@@ -127,6 +128,7 @@ export function App() {
 				kind={selected.kind}
 				modName={selected.modName}
 				onBack={() => setSelected(null)}
+				onSaved={() => setFilesRevision(value => value + 1)}
 			/>
 		)
 	} else if (gameReady === false) {
@@ -150,6 +152,7 @@ export function App() {
 							<div className={listsHidden ? 'app-screen app-screen-hidden' : 'app-screen'}>
 								<ListsPage
 									active={!listsHidden}
+									filesRevision={filesRevision}
 									onOpen={(name, kind, modName) => setSelected({ name, kind, modName })}
 								/>
 							</div>

@@ -5,8 +5,9 @@ import { ContextMenu } from '@/components/context-menu'
 import type { Locale } from '@/utilities/localization'
 import type { MenuProps } from 'antd'
 import { Tag, Tooltip } from 'antd'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { vehicleImage } from '../images'
+import { loadModPreview } from '../mod-preview'
 
 /** Вид списка: карточки с обложкой или строки с миниатюрой. */
 export type ListMode = 'cards' | 'list'
@@ -78,7 +79,42 @@ export function VehicleItem({
 	onReset
 }: VehicleItemProps) {
 	const [target, setTarget] = useState<HTMLDivElement | null>(null)
-	const image = vehicleImage(category, file.name)
+	const previewKey = file.modName && file.uiIcon
+		? `${file.modName}/${file.uiIcon}`.toLowerCase()
+		: null
+	const [preview, setPreview] = useState<{ key: string, source: string | null } | null>(null)
+
+	useEffect(() => {
+		let cancelled = false
+		const modName = file.modName
+		const texture = file.uiIcon
+
+		if (!modName || !texture || !previewKey) {
+			return
+		}
+
+		void loadModPreview(modName, texture).then(
+			source => {
+				if (!cancelled) {
+					setPreview({ key: previewKey, source })
+				}
+			},
+			() => {
+				// Ошибка превью не должна ломать карточку.
+			}
+		)
+
+		return () => {
+			cancelled = true
+		}
+		// `file` — в зависимостях: после изменения модов список приходит новыми
+		// объектами, и сброшенный кэш превью должен запросить картинку заново.
+	}, [file, previewKey])
+
+	// Пока PNG мода не загружен или его нет, показывается картинка из сборки:
+	// у модов это общая заглушка категории, поэтому `src` никогда не пустой.
+	const loaded = preview && preview.key === previewKey ? preview.source : null
+	const image = loaded ?? vehicleImage(category, file.name)
 	const items: MenuProps['items'] = [
 		{
 			key: 'favorite',
@@ -109,7 +145,7 @@ export function VehicleItem({
 				}}
 			>
 				<ContextMenu target={target} items={items} />
-				<img className="lists-card-image" src={image || undefined} alt="" loading="lazy" draggable={false} />
+				<img className="lists-card-image" src={image} alt="" loading="lazy" draggable={false} />
 				<div className="lists-card-marks">
 					{favorite && <StarFilled className="lists-mark-favorite" />}
 					{edited && (
@@ -117,6 +153,7 @@ export function VehicleItem({
 							<EditFilled className="lists-mark-edited" />
 						</Tooltip>
 					)}
+					{file.modName && <span className="lists-mark-mod">{texts.modMark}</span>}
 				</div>
 				<div className="lists-card-title">
 					<Highlight text={name} search={search} />
@@ -141,7 +178,7 @@ export function VehicleItem({
 			}}
 		>
 			<ContextMenu target={target} items={items} />
-			<img className="lists-row-image" src={image || undefined} alt="" loading="lazy" draggable={false} />
+			<img className="lists-row-image" src={image} alt="" loading="lazy" draggable={false} />
 			<div className="lists-row-body">
 				<div className="lists-row-title">
 					<Highlight text={name} search={search} />
@@ -150,6 +187,7 @@ export function VehicleItem({
 					<Tag>
 						{sourceLabel}
 					</Tag>
+					{file.modName && <span className="lists-mark-mod">{texts.modMark}</span>}
 					{typeLabel && <Tag>{typeLabel}</Tag>}
 					{favorite && (
 						<Tag color="gold">
@@ -158,9 +196,9 @@ export function VehicleItem({
 					)}
 					{edited && (
 						<Tooltip title={texts.editedMark}>
-							<Tag>
+							<span className="lists-mark-edited">
 								<EditFilled />
-							</Tag>
+							</span>
 						</Tooltip>
 					)}
 				</div>

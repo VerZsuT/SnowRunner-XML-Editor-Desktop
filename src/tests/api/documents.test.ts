@@ -1,6 +1,6 @@
 import type { DocumentClient } from '@/api/documents'
 import { DocumentSession } from '@/api/documents'
-import type { DefaultsReport, DocumentInfo, EpfExportReport, EpfImportReport, MutationResult } from '@/api/bindings'
+import type { ActionResetReport, DefaultsReport, DocumentInfo, EpfExportReport, EpfImportReport, MutationResult } from '@/api/bindings'
 import { describe, expect, it, vi } from 'vitest'
 
 /** Сведения об открытом документе. */
@@ -32,6 +32,18 @@ function defaultsReport(changed = 1, total = 3): DefaultsReport {
 		changed,
 		total,
 		authoritative: true
+	}
+}
+
+/** Отчёт о сбросе действий к снимку. */
+function actionReport(): ActionResetReport {
+	return {
+		docId: 'doc-1',
+		revision: 1,
+		dirty: true,
+		changed: 2,
+		skipped: [],
+		hasBaseline: true
 	}
 }
 
@@ -70,6 +82,7 @@ function createClient(overrides: Partial<DocumentClient> = {}): DocumentClient {
 		setCrane: vi.fn(async () => mutation(1)),
 		setTrailer: vi.fn(async () => mutation(1)),
 		setBanditCrane: vi.fn(async () => mutation(1)),
+		resetActions: vi.fn(async () => actionReport()),
 		save: vi.fn(async () => ({ docId: 'doc-1', path: 'ank_mk38.xml', bytes: 100, revision: 0 })),
 		saveAll: vi.fn(async () => []),
 		readDefaults: vi.fn(async () => []),
@@ -185,6 +198,19 @@ describe('DocumentSession', () => {
 		expect(report.total).toBe(5)
 		expect(session.revision).toBe(4)
 		expect(session.dirty).toBe(true)
+	})
+
+	it('сброс действий обновляет сессию из отчёта', async () => {
+		const resetActions = vi.fn(async () => ({ ...actionReport(), revision: 6, dirty: false }))
+		const client = createClient({ resetActions })
+		const session = new DocumentSession(info(1), client)
+
+		const report = await session.resetActions()
+
+		expect(resetActions).toHaveBeenCalledWith('doc-1')
+		expect(report.changed).toBe(2)
+		expect(session.revision).toBe(6)
+		expect(session.dirty).toBe(false)
 	})
 
 	it('сброс без изменений не помечает документ изменённым', async () => {

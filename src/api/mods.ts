@@ -28,3 +28,13 @@ export async function removeMod(name: string): Promise<ModEntry[]> {
 export async function syncMods(): Promise<SyncModsResultDto> {
 	return call(commands.syncMods())
 }
+
+/**
+ * PNG-превью мода из `ui/textures` как `data:`-ссылка.
+ * @param modName Имя мода.
+ * @param texture Имя иконки из `UiIcon328x458`.
+ * @returns `data:`-ссылка или `null`, если картинки нет.
+ */
+export async function modPreview(modName: string, texture: string): Promise<string | null> {
+	return call(commands.modPreview(modName, texture))
+}

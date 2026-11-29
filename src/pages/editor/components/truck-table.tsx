@@ -1,4 +1,4 @@
-import type { AddonFile, GameTexts, Truck, TruckAddon } from '@/api/bindings'
+import type { AddonFile, GameTexts, Truck } from '@/api/bindings'
 import type { DocumentSession } from '@/api/documents'
 import { fieldValue } from '@/api/fields'
 import { EditorTable } from './accordion'
@@ -31,9 +31,6 @@ export interface TruckTableProps {
 	/** Открывает аддон. */
 	onOpenAddon(addon: AddonFile): Promise<void>
 
-	/** Перечитывает модель открытого аддона. */
-	onRefreshAddon(doc: AddonDocument): Promise<TruckAddon | null>
-
 	/** Перечитывает модель трака. */
 	onRefresh(): Promise<void>
 }
@@ -46,7 +43,6 @@ export function TruckTable({
 	addons,
 	gameTexts,
 	onOpenAddon,
-	onRefreshAddon,
 	onRefresh
 }: TruckTableProps) {
 	const data = truck.truckData
@@ -170,7 +166,6 @@ export function TruckTable({
 					docs={addons}
 					gameTexts={gameTexts}
 					onOpen={onOpenAddon}
-					onRefresh={onRefreshAddon}
 				/>
 
 				<CranesGroup session={session} truck={truck} onRefresh={onRefresh} />

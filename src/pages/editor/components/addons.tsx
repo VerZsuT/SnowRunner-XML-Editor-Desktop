@@ -9,6 +9,7 @@ import { App, Button, Input, InputNumber, Select, Spin, Typography } from 'antd'
 import { useRef, useState } from 'react'
 import { DocumentField } from './field'
 import { Group } from './group'
+import { useDocumentRefresh } from './refresh'
 import { fieldText, texts } from '../texts'
 import './addons.scss'
 
@@ -40,9 +41,6 @@ export interface AddonsContentProps {
 
 	/** Открывает аддон. */
 	onOpen(addon: AddonFile): Promise<void>
-
-	/** Перечитывает модель открытого аддона. */
-	onRefresh(doc: AddonDocument): Promise<TruckAddon | null>
 }
 
 /** Содержимое аддонов: выбор аддона и его запасы. */
@@ -51,8 +49,7 @@ export function AddonsContent({
 	modName,
 	docs,
 	gameTexts,
-	onOpen,
-	onRefresh
+	onOpen
 }: AddonsContentProps) {
 	const { message } = App.useApp()
 	const advanced = useConfig().advancedMode
@@ -61,13 +58,12 @@ export function AddonsContent({
 	const [filter, setFilter] = useState('')
 	const [selected, setSelected] = useState<string | null>(null)
 
-	const visible = items
-		? items.filter(addon => {
-			const query = filter.trim().toLowerCase()
+	const installed = (items ?? []).filter(addon => addon.installed)
+	const visible = installed.filter(addon => {
+		const query = filter.trim().toLowerCase()
 
-			return !query || addonLabel(addon, gameTexts).toLowerCase().includes(query)
-		})
-		: []
+		return !query || addonLabel(addon, gameTexts).toLowerCase().includes(query)
+	})
 	const doc = docs.find(item => item.addon.path === selected) ?? null
 
 	async function load() {
@@ -75,7 +71,7 @@ export function AddonsContent({
 
 		try {
 			const loaded = await loadAddons(truckName, modName)
-			const first = loaded.find(addon => addon.installed) ?? loaded[0]
+			const first = loaded.find(addon => addon.installed)
 
 			setItems(loaded)
 
@@ -132,65 +128,70 @@ export function AddonsContent({
 					)
 				: (
 					<>
-						<div className="editor-addons-controls">
-							<Input
-								className="editor-addons-filter"
-								allowClear
-								placeholder={texts.addonFilter}
-								value={filter}
-								onChange={event => setFilter(event.target.value)}
-							/>
-							<Select
-								className="editor-addons-select"
-								popupMatchSelectWidth={300}
-								classNames={{ popup: { root: 'editor-select-dropdown editor-addons-dropdown' } }}
-								placeholder={texts.addonFilter}
-								value={selected ?? undefined}
-								options={visible.map(addon => ({
-									value: addon.path,
-									label: addonLabel(addon, gameTexts)
-								}))}
-								notFoundContent={texts.noAddons}
-								onChange={(path: string) => void choose(path)}
-							/>
-						</div>
-
-						{doc
+						{installed.length === 0
 							? (
+								<div className="editor-addons-loading">
+									<Typography.Text>{texts.noAddons}</Typography.Text>
+								</div>
+							)
+							: (
 								<>
-									<div className="editor-addons-fields">
-										{doc.model.truckData
-											? (
-												<>
-													<DocumentField session={doc.session} field={doc.model.truckData.fuelCapacity} />
-													<DocumentField session={doc.session} field={doc.model.truckData.waterCapacity} />
-													<DocumentField session={doc.session} field={doc.model.truckData.repairsCapacity} />
-													<DocumentField session={doc.session} field={doc.model.truckData.wheelRepairsCapacity} />
-												</>
-											)
-											: (
-												<AddonDraft
-													key={doc.session.docId}
-													doc={doc}
-													onRefresh={onRefresh}
-												/>
-											)}
+									<Typography.Text type="secondary">{texts.installedAddons}</Typography.Text>
+									<div className="editor-addons-controls">
+										<Input
+											className="editor-addons-filter"
+											allowClear
+											placeholder={texts.addonFilter}
+											value={filter}
+											onChange={event => setFilter(event.target.value)}
+										/>
+										<Select
+											className="editor-addons-select"
+											popupMatchSelectWidth={300}
+											classNames={{ popup: { root: 'editor-select-dropdown editor-addons-dropdown' } }}
+											placeholder={texts.addonFilter}
+											value={selected ?? undefined}
+											options={visible.map(addon => ({
+												value: addon.path,
+												label: addonLabel(addon, gameTexts)
+											}))}
+											notFoundContent={texts.noAddons}
+											onChange={(path: string) => void choose(path)}
+										/>
 									</div>
 
-									{advanced && (
-										<Button
-											className="editor-addons-open"
-											type="primary"
-											onClick={openFile}
-										>
-											{texts.openFile}
-										</Button>
-									)}
+									{doc
+										? (
+											<>
+												<div className="editor-addons-fields">
+													{doc.model.truckData
+														? (
+															<>
+																<DocumentField session={doc.session} field={doc.model.truckData.fuelCapacity} />
+																<DocumentField session={doc.session} field={doc.model.truckData.waterCapacity} />
+																<DocumentField session={doc.session} field={doc.model.truckData.repairsCapacity} />
+																<DocumentField session={doc.session} field={doc.model.truckData.wheelRepairsCapacity} />
+															</>
+														)
+														: <AddonDraft key={doc.session.docId} doc={doc} />}
+												</div>
+
+												{advanced && (
+													<Button
+														className="editor-addons-open"
+														type="primary"
+														onClick={openFile}
+													>
+														{texts.openFile}
+													</Button>
+												)}
+											</>
+										)
+										: selected
+											? <Spin />
+											: null}
 								</>
-							)
-							: selected
-								? <Spin />
-								: null}
+							)}
 					</>
 				)}
 		</Group>
@@ -208,16 +209,14 @@ const DRAFT_FIELDS = [
 type DraftKey = typeof DRAFT_FIELDS[number]['key']
 
 /** Поля аддона без TruckData: блок создаётся при первой правке, как в 1.4.0. */
-function AddonDraft({ doc, onRefresh }: {
-	doc: AddonDocument
-	onRefresh(doc: AddonDocument): Promise<TruckAddon | null>
-}) {
+function AddonDraft({ doc }: { doc: AddonDocument }) {
 	const { message } = App.useApp()
+	const refresh = useDocumentRefresh()
 	const [values, setValues] = useState<Record<DraftKey, number | null>>({
-		fuelCapacity: 0,
-		waterCapacity: 0,
-		repairsCapacity: 0,
-		wheelRepairsCapacity: 0
+		fuelCapacity: null,
+		waterCapacity: null,
+		repairsCapacity: null,
+		wheelRepairsCapacity: null
 	})
 	const [busy, setBusy] = useState(false)
 	const busyRef = useRef(false)
@@ -237,11 +236,12 @@ function AddonDraft({ doc, onRefresh }: {
 			await doc.session.addElement('/TruckAddon', 'TruckData')
 			createdRef.current = true
 
-			const model = await onRefresh(doc)
+			// Дескрипторы полей есть только в перечитанной модели: пишем
+			// значения по ним и один раз обновляем модель документа.
+			const model = await doc.session.readAddon()
 
-			// Переносим все введённые значения: после создания TruckData
-			// черновик заменяется обычными полями, и отложенные правки
-			// иначе потерялись бы.
+			// Переносим только заполненные значения: остальные поля
+			// остаются игровыми, а не затёртыми нулями черновика.
 			for (const item of DRAFT_FIELDS) {
 				const next = values[item.key]
 				const field = model?.truckData?.[item.key]
@@ -250,6 +250,8 @@ function AddonDraft({ doc, onRefresh }: {
 					await writeField(doc.session, field, next)
 				}
 			}
+
+			await refresh?.(doc.session.docId)
 		} catch (reason) {
 			message.error(errorMessage(reason))
 		} finally {
@@ -270,6 +272,7 @@ function AddonDraft({ doc, onRefresh }: {
 							className="editor-field-input"
 							size="large"
 							min={0}
+							placeholder="0"
 							disabled={busy}
 							value={values[item.key]}
 							onChange={value => setValues(current => ({

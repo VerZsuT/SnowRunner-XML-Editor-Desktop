@@ -26,6 +26,7 @@ use sxmle_domain::xml::{
 };
 use thiserror::Error;
 
+use crate::action_baselines::ActionBaseline;
 use crate::actions::{self, ActionError, Crane, Trailer};
 use crate::defaults::FileDefaults;
 use crate::epf::{self, EpfError, EpfExportReport, EpfImportReport};
@@ -169,6 +170,29 @@ pub struct SaveResult {
 
 	/// Версия документа на момент сохранения.
 	pub revision: u32,
+}
+
+/// Итог сброса действий к снимку.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionResetReport {
+	/// Документ, к которому применён сброс.
+	pub doc_id: String,
+
+	/// Версия документа после сброса: растёт только при изменениях.
+	pub revision: u32,
+
+	/// Есть несохранённые правки после сброса.
+	pub dirty: bool,
+
+	/// Сколько переключателей изменено.
+	pub changed: u32,
+
+	/// Что не удалось вернуть (нет сокета, несовместимая версия файла).
+	pub skipped: Vec<String>,
+
+	/// Снимок существует: иначе сбрасывать действия не к чему.
+	pub has_baseline: bool,
 }
 
 /// Ошибка работы с документами.
@@ -763,6 +787,94 @@ impl Documents {
 		}
 
 		Ok(document.action_result(changed, "/Truck/GameData"))
+	}
+
+	/// Снимок действий документа.
+	pub fn action_baseline(&self, doc_id: &str) -> Result<ActionBaseline, DocumentError> {
+		Ok(actions::baseline(self.get(doc_id)?.document()))
+	}
+
+	/// Возвращает действия к снимку; версия растёт один раз.
+	///
+	/// Отсутствие сокета не прерывает сброс: имя попадает в `skipped`, остальные
+	/// переключатели обрабатываются, а снимок остаётся для повтора. Остальные
+	/// ошибки действий возвращаются как есть.
+	pub fn reset_actions(
+		&mut self,
+		doc_id: &str,
+		baseline: &ActionBaseline,
+	) -> Result<ActionResetReport, DocumentError> {
+		let document = self
+			.items
+			.get_mut(doc_id)
+			.ok_or_else(|| DocumentError::NotFound(doc_id.to_owned()))?;
+		let current = actions::baseline(&document.document);
+		let mut changed = 0_u32;
+		let mut skipped = Vec::new();
+
+		let mut report_action = |result: Result<bool, ActionError>| -> Result<(), DocumentError> {
+			match result {
+				Ok(true) => changed += 1,
+				Ok(false) => {}
+				Err(ActionError::SocketNotFound(socket)) => skipped.push(socket.to_owned()),
+				Err(error) => return Err(DocumentError::Action(error)),
+			}
+
+			Ok(())
+		};
+
+		if current.crane_ru != baseline.crane_ru {
+			report_action(actions::set_crane(
+				&mut document.document,
+				Crane::Ru,
+				baseline.crane_ru,
+			))?;
+		}
+
+		if current.crane_us != baseline.crane_us {
+			report_action(actions::set_crane(
+				&mut document.document,
+				Crane::Us,
+				baseline.crane_us,
+			))?;
+		}
+
+		if current.trailer_scout != baseline.trailer_scout {
+			report_action(actions::set_trailer(
+				&mut document.document,
+				Trailer::Scout,
+				baseline.trailer_scout,
+			))?;
+		}
+
+		if current.trailer_truck != baseline.trailer_truck {
+			report_action(actions::set_trailer(
+				&mut document.document,
+				Trailer::Truck,
+				baseline.trailer_truck,
+			))?;
+		}
+
+		if current.bandit != baseline.bandit {
+			report_action(actions::set_bandit_crane(
+				&mut document.document,
+				baseline.bandit,
+			))?;
+		}
+
+		if changed > 0 {
+			document.rebuild_view();
+			document.mutated("/", None);
+		}
+
+		Ok(ActionResetReport {
+			doc_id: document.info.doc_id.clone(),
+			revision: document.info.revision,
+			dirty: document.info.dirty,
+			changed,
+			skipped,
+			has_baseline: true,
+		})
 	}
 
 	/// Экспортирует параметры документа в файл `.epf`.

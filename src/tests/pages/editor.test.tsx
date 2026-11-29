@@ -1,4 +1,5 @@
-import type { DefaultsReport } from '@/api/bindings'
+import type * as AddonsApi from '@/api/addons'
+import type { ActionResetReport, DefaultsReport } from '@/api/bindings'
 import type { DocumentClient } from '@/api/documents'
 import { registerConfig } from '@/config'
 import { EditorPage } from '@/pages/editor'
@@ -8,10 +9,23 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+const mocks = vi.hoisted(() => ({
+	loadAddons: vi.fn(),
+	unmarkEdited: vi.fn()
+}))
+
 vi.mock('@tauri-apps/plugin-dialog', () => ({
 	open: vi.fn(),
 	save: vi.fn()
 }))
+
+vi.mock('@/api/addons', async importOriginal => {
+	const actual = await importOriginal<typeof AddonsApi>()
+
+	return { ...actual, loadAddons: mocks.loadAddons }
+})
+
+vi.mock('@/api/lists', () => ({ unmarkEdited: mocks.unmarkEdited }))
 
 /** Отчёт о сбросе параметров к значениям игры. */
 function defaultsReport(overrides: Partial<DefaultsReport> = {}): DefaultsReport {
@@ -22,6 +36,19 @@ function defaultsReport(overrides: Partial<DefaultsReport> = {}): DefaultsReport
 		changed: 2,
 		total: 5,
 		authoritative: true,
+		...overrides
+	}
+}
+
+/** Отчёт о сбросе действий к снимку. */
+function actionReport(overrides: Partial<ActionResetReport> = {}): ActionResetReport {
+	return {
+		docId: 'doc-1',
+		revision: 1,
+		dirty: true,
+		changed: 0,
+		skipped: [],
+		hasBaseline: true,
 		...overrides
 	}
 }
@@ -52,7 +79,7 @@ function field(
 }
 
 /** Минимальный трак для отрисовки. */
-function truck() {
+function truck(price = 1000) {
 	return {
 		fileType: field('Type', '/Truck', 'Truck'),
 		truckData: null,
@@ -72,7 +99,7 @@ function truck() {
 		fuelMass: null,
 		waterMass: null,
 		gameData: {
-			price: field('Price', '/Truck/GameData', 1000, 'integer', 'gameData.price'),
+			price: field('Price', '/Truck/GameData', price, 'integer', 'gameData.price'),
 			unlockByExploration: field('UnlockByExploration', '/Truck/GameData', true, 'boolean'),
 			unlockByRank: field('UnlockByRank', '/Truck/GameData', 5, 'integer'),
 			country: field('Country', '/Truck/GameData', ['RU']),
@@ -81,6 +108,39 @@ function truck() {
 			addonSlots: null,
 			addonSockets: [],
 			uiDesc: null
+		}
+	}
+}
+
+/** Трак с двигателем в сокете: проверяет перечитывание связанных файлов. */
+function truckWithEngines() {
+	return {
+		...truck(),
+		truckData: {
+			fuelCapacity: field('FuelCapacity', '/Truck/TruckData', 100, 'integer'),
+			waterCapacity: field('WaterCapacity', '/Truck/TruckData', 0, 'integer'),
+			repairsCapacity: field('RepairsCapacity', '/Truck/TruckData', 0, 'integer'),
+			wheelRepairsCapacity: field('WheelRepairsCapacity', '/Truck/TruckData', 0, 'integer'),
+			backSteerSpeed: field('BackSteerSpeed', '/Truck/TruckData', null, 'float'),
+			diffLockType: field('DiffLockType', '/Truck/TruckData', null, 'string'),
+			engineStartDelay: field('EngineStartDelay', '/Truck/TruckData', null, 'float'),
+			exhaustStartTime: field('ExhaustStartTime', '/Truck/TruckData', null, 'float'),
+			responsiveness: field('Responsiveness', '/Truck/TruckData', null, 'float'),
+			steerSpeed: field('SteerSpeed', '/Truck/TruckData', null, 'float'),
+			truckImage: field('TruckImage', '/Truck/TruckData', null),
+			truckType: field('TruckType', '/Truck/TruckData', null),
+			winch: null,
+			wheels: null,
+			extraWheels: null,
+			suspensionSocket: null,
+			gearboxSocket: null,
+			winchUpgradeSocket: null,
+			fuelTank: null,
+			engineSocket: {
+				type: field('Type', '/Truck/TruckData/EngineSocket', 'engines_file'),
+				default: field('Default', '/Truck/TruckData/EngineSocket', null)
+			},
+			compatibleWheels: []
 		}
 	}
 }
@@ -147,6 +207,15 @@ function client(): DocumentClient {
 			revision: 0,
 			dirty: false
 		})),
+		openAt: vi.fn(async () => ({
+			docId: 'doc-addon',
+			kind: 'addon' as const,
+			name: 'addon',
+			path: 'addon.xml',
+			archiveName: 'addon.xml',
+			revision: 0,
+			dirty: false
+		})),
 		info: vi.fn(),
 		list: vi.fn(async () => []),
 		dirty: vi.fn(async () => []),
@@ -166,6 +235,7 @@ function client(): DocumentClient {
 		addElement: vi.fn(),
 		removeElement: vi.fn(),
 		moveElement: vi.fn(),
+		resetActions: vi.fn(async () => actionReport()),
 		save: vi.fn(),
 		saveAll: vi.fn(async () => []),
 		reset: vi.fn()
@@ -175,6 +245,10 @@ function client(): DocumentClient {
 describe('EditorPage', () => {
 	beforeEach(() => {
 		registerConfig()
+		mocks.loadAddons.mockReset()
+		mocks.loadAddons.mockResolvedValue([])
+		mocks.unmarkEdited.mockReset()
+		mocks.unmarkEdited.mockResolvedValue(true)
 	})
 
 	it('открывает трак и показывает группы параметров', async () => {
@@ -453,5 +527,300 @@ describe('EditorPage', () => {
 		await userEvent.click(dialog.querySelector('.ant-btn-primary') as HTMLElement)
 
 		expect(await screen.findByText('Для этих документов нет значений по умолчанию')).toBeInTheDocument()
+	})
+
+	it('перечитывает модель после правки поля и показывает значение после раскрытия группы', async () => {
+		let model = truck(1000)
+		const readTruck = vi.fn(async () => model)
+		const setAttr = vi.fn(async () => {
+			model = truck(2000)
+
+			return {
+				docId: 'doc-1',
+				revision: 1,
+				selector: '/Truck/GameData',
+				value: null,
+				dirty: true
+			}
+		})
+		const document = { ...client(), readTruck, setAttr } as unknown as DocumentClient
+
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={document} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		await userEvent.click(screen.getByRole('button', { name: 'Разблокировка' }))
+
+		const input = await screen.findByDisplayValue('1000')
+
+		fireEvent.change(input, { target: { value: '2000' } })
+		fireEvent.blur(input)
+
+		await waitFor(() => expect(setAttr).toHaveBeenCalled())
+		await waitFor(() => expect(readTruck).toHaveBeenCalledTimes(2))
+		expect(await screen.findByDisplayValue('2000')).toBeInTheDocument()
+
+		await userEvent.click(screen.getByRole('button', { name: 'Разблокировка' }))
+		await waitFor(() => expect(screen.queryByText('Цена')).not.toBeInTheDocument())
+		await userEvent.click(screen.getByRole('button', { name: 'Разблокировка' }))
+
+		expect(await screen.findByDisplayValue('2000')).toBeInTheDocument()
+	})
+
+	it('возвращает прежнее значение, если запись не удалась', async () => {
+		const readTruck = vi.fn(async () => truck())
+		const setAttr = vi.fn(async () => {
+			throw new Error('запись запрещена')
+		})
+		const document = { ...client(), readTruck, setAttr } as unknown as DocumentClient
+
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={document} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		await userEvent.click(screen.getByRole('button', { name: 'Разблокировка' }))
+
+		const input = await screen.findByDisplayValue('1000')
+
+		fireEvent.change(input, { target: { value: '2000' } })
+		fireEvent.blur(input)
+
+		await waitFor(() => expect(setAttr).toHaveBeenCalled())
+		expect(await screen.findByText('запись запрещена')).toBeInTheDocument()
+		await waitFor(() => expect(screen.getByDisplayValue('1000')).toBeInTheDocument())
+		expect(readTruck).toHaveBeenCalledTimes(1)
+	})
+
+	it('перечитывает связанные модели после сброса', async () => {
+		const resetDefaults = vi.fn(async () => defaultsReport())
+		const readTruck = vi.fn(async () => truckWithEngines())
+		const readEngines = vi.fn(async () => [])
+		const open = vi.fn(async (kind: string) => kind === 'engines'
+			? {
+				docId: 'doc-engine',
+				kind: 'engines' as const,
+				name: 'engines_file',
+				path: 'engines_file.xml',
+				archiveName: 'engines_file.xml',
+				dlc: null,
+				modName: null,
+				revision: 0,
+				dirty: false
+			}
+			: {
+				docId: 'doc-1',
+				kind: 'truck' as const,
+				name: 'ank_mk38',
+				path: 'ank_mk38.xml',
+				archiveName: 'ank_mk38.xml',
+				dlc: null,
+				modName: null,
+				revision: 0,
+				dirty: false
+			})
+		const document = { ...client(), open, readTruck, readEngines, resetDefaults } as unknown as DocumentClient
+
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={document} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		await userEvent.click(screen.getByLabelText('editor-menu'))
+		await userEvent.click(await screen.findByText('Сбросить'))
+
+		const dialog = await screen.findByRole('dialog')
+
+		await userEvent.click(dialog.querySelector('.ant-btn-primary') as HTMLElement)
+
+		await waitFor(() => expect(readTruck).toHaveBeenCalledTimes(2))
+		await waitFor(() => expect(readEngines).toHaveBeenCalledTimes(2))
+	})
+
+	it('оставляет окно сохранения не меньше 300 мс', async () => {
+		const setAttr = vi.fn(async () => ({
+			docId: 'doc-1',
+			revision: 1,
+			selector: '/Truck/GameData',
+			value: null,
+			dirty: true
+		}))
+		const saveAll = vi.fn(async () => [])
+		const document = { ...client(), setAttr, saveAll } as unknown as DocumentClient
+
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={document} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		await userEvent.click(screen.getByRole('button', { name: 'Разблокировка' }))
+
+		const input = await screen.findByDisplayValue('1000')
+
+		fireEvent.change(input, { target: { value: '2000' } })
+		fireEvent.blur(input)
+		await waitFor(() => expect(setAttr).toHaveBeenCalled())
+
+		const started = Date.now()
+
+		await userEvent.click(screen.getByRole('button', { name: 'save' }))
+
+		expect(screen.getByText('Сборка архива…')).toBeInTheDocument()
+
+		await waitFor(() => expect(screen.queryByText('Сборка архива…')).not.toBeInTheDocument())
+		expect(Date.now() - started).toBeGreaterThanOrEqual(300)
+	})
+
+	it('снимает метку изменённого файла сразу после полного сброса', async () => {
+		const resetDefaults = vi.fn(async () => defaultsReport({ changed: 3 }))
+		const document = { ...client(), resetDefaults } as unknown as DocumentClient
+
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={document} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		await userEvent.click(screen.getByLabelText('editor-menu'))
+		await userEvent.click(await screen.findByText('Сбросить'))
+
+		const dialog = await screen.findByRole('dialog')
+
+		await userEvent.click(dialog.querySelector('.ant-btn-primary') as HTMLElement)
+
+		await waitFor(() => expect(mocks.unmarkEdited).toHaveBeenCalledWith('ank_mk38'))
+		expect(resetDefaults).toHaveBeenCalledWith('doc-1')
+	})
+
+	it('не снимает метку изменённого файла при частичном сбросе', async () => {
+		const resetDefaults = vi.fn(async () => defaultsReport({ changed: 3 }))
+		const document = { ...client(), resetDefaults } as unknown as DocumentClient
+
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={document} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		await userEvent.click(screen.getByLabelText('editor-menu'))
+		await userEvent.click(await screen.findByText('Сбросить'))
+
+		const dialog = await screen.findByRole('dialog')
+
+		await userEvent.click(screen.getByRole('checkbox', { name: /Краны, прицепы/ }))
+		await userEvent.click(dialog.querySelector('.ant-btn-primary') as HTMLElement)
+
+		await waitFor(() => expect(resetDefaults).toHaveBeenCalledWith('doc-1'))
+		expect(mocks.unmarkEdited).not.toHaveBeenCalled()
+	})
+
+	it('снимает метку повторно после сохранения без правок', async () => {
+		const resetDefaults = vi.fn(async () => defaultsReport({ changed: 2, revision: 3 }))
+		const saveAll = vi.fn(async () => ([{
+			docId: 'doc-1',
+			path: 'ank_mk38.xml',
+			bytes: 10,
+			revision: 3
+		}]))
+		const document = { ...client(), resetDefaults, saveAll } as unknown as DocumentClient
+
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={document} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		await userEvent.click(screen.getByLabelText('editor-menu'))
+		await userEvent.click(await screen.findByText('Сбросить'))
+		await userEvent.click((await screen.findByRole('dialog')).querySelector('.ant-btn-primary') as HTMLElement)
+
+		await waitFor(() => expect(mocks.unmarkEdited).toHaveBeenCalledTimes(1))
+
+		await userEvent.click(screen.getByRole('button', { name: 'save' }))
+
+		await waitFor(() => expect(mocks.unmarkEdited).toHaveBeenCalledTimes(2))
+		expect(mocks.unmarkEdited).toHaveBeenLastCalledWith('ank_mk38')
+	})
+
+	it('не снимает метку повторно, если документ правили после сброса', async () => {
+		const resetDefaults = vi.fn(async () => defaultsReport({ changed: 2, revision: 2 }))
+		const setAttr = vi.fn(async () => ({
+			docId: 'doc-1',
+			revision: 3,
+			selector: '/Truck/GameData',
+			value: null,
+			dirty: true
+		}))
+		const saveAll = vi.fn(async () => ([{
+			docId: 'doc-1',
+			path: 'ank_mk38.xml',
+			bytes: 10,
+			revision: 3
+		}]))
+		const document = { ...client(), resetDefaults, setAttr, saveAll } as unknown as DocumentClient
+
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={document} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		await userEvent.click(screen.getByLabelText('editor-menu'))
+		await userEvent.click(await screen.findByText('Сбросить'))
+		await userEvent.click((await screen.findByRole('dialog')).querySelector('.ant-btn-primary') as HTMLElement)
+
+		await waitFor(() => expect(mocks.unmarkEdited).toHaveBeenCalledTimes(1))
+
+		await userEvent.click(screen.getByRole('button', { name: 'Разблокировка' }))
+
+		const input = await screen.findByDisplayValue('1000')
+
+		fireEvent.change(input, { target: { value: '2000' } })
+		fireEvent.blur(input)
+		await waitFor(() => expect(setAttr).toHaveBeenCalled())
+
+		await userEvent.click(screen.getByRole('button', { name: 'save' }))
+
+		await waitFor(() => expect(saveAll).toHaveBeenCalled())
+		expect(mocks.unmarkEdited).toHaveBeenCalledTimes(1)
+	})
+
+	it('ошибка снятия метки не отменяет сброс', async () => {
+		const resetDefaults = vi.fn(async () => defaultsReport({ changed: 3 }))
+
+		mocks.unmarkEdited.mockRejectedValueOnce(new Error('нет доступа'))
+
+		const document = { ...client(), resetDefaults } as unknown as DocumentClient
+
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={document} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		await userEvent.click(screen.getByLabelText('editor-menu'))
+		await userEvent.click(await screen.findByText('Сбросить'))
+
+		const dialog = await screen.findByRole('dialog')
+
+		await userEvent.click(dialog.querySelector('.ant-btn-primary') as HTMLElement)
+
+		expect(await screen.findByText('Не удалось снять метку «изменён»: нет доступа')).toBeInTheDocument()
+		expect(resetDefaults).toHaveBeenCalledWith('doc-1')
+		expect(await screen.findByText('Сброшено полей: 3. Не забудьте сохранить изменения')).toBeInTheDocument()
 	})
 })

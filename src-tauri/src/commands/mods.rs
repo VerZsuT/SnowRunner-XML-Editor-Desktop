@@ -4,12 +4,13 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use sxmle_app::mods::{self, ModCandidate, ModEntry};
 use tauri::{AppHandle, State};
 
-use crate::commands::operations::{OperationKind, emit_progress};
+use crate::commands::operations::{OperationKind, ProgressThrottle, emit_progress};
 use crate::error::{AppResult, CommandError};
 use crate::state::AppState;
 
@@ -140,19 +141,22 @@ pub async fn sync_mods(app: AppHandle, state: State<'_, AppState>) -> AppResult<
 
 	let (synced, cancelled) = tauri::async_runtime::spawn_blocking(move || {
 		let _guard = crate::commands::archive_guard();
+		let mut throttle = ProgressThrottle::new();
 
 		mods::sync(
 			&entries,
 			&target,
 			|| cancel.load(Ordering::SeqCst),
 			|current, total, name| {
-				emit_progress(
-					&progress_app,
-					OperationKind::SyncMods,
-					current,
-					total,
-					Some(name),
-				);
+				if throttle.should_emit(current, total) {
+					emit_progress(
+						&progress_app,
+						OperationKind::SyncMods,
+						current,
+						total,
+						Some(name),
+					);
+				}
 			},
 		)
 	})
@@ -170,4 +174,20 @@ pub async fn sync_mods(app: AppHandle, state: State<'_, AppState>) -> AppResult<
 		mods: synced,
 		cancelled,
 	})
+}
+
+/// Превью мода как data URL; null — картинки нет.
+///
+/// Читает PNG из `modsTemp/<мод>/ui/textures` по значению `UiIcon328x458`.
+/// Готовый data URL разрешён CSP для `img-src`: webview не читает файлы сам.
+#[tauri::command]
+#[specta::specta]
+pub fn mod_preview(
+	state: State<'_, AppState>,
+	mod_name: String,
+	texture: String,
+) -> AppResult<Option<String>> {
+	let bytes = mods::preview(&state.paths().mods_temp(), &mod_name, &texture)?;
+
+	Ok(bytes.map(|bytes| format!("data:image/png;base64,{}", BASE64.encode(bytes))))
 }

@@ -4,6 +4,7 @@
 //! пропускаются, если её нет; синтетические тесты работают всегда.
 
 use std::fs;
+use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -591,6 +592,98 @@ fn round_trips_synthetic_archive() {
 		b"alpha".to_vec()
 	);
 	drop(rebuilt);
+}
+
+/// Кэш созданных каталогов: вложенное дерево извлекается полностью, повторный
+/// вызов в тот же каталог не падает; отмена и проверка CRC остаются прежними.
+#[test]
+fn extracts_nested_tree_and_repeats_into_same_directory() {
+	let dir = TempDir::new("nested");
+	let path = dir.path().join("nested.pak");
+	let entries: [(&str, &[u8]); 6] = [
+		("[media]\\classes\\trucks\\", b""),
+		("[media]\\classes\\trucks\\a.xml", b"first"),
+		("[media]\\classes\\trucks\\deep\\inner\\b.xml", b"second"),
+		("[media]\\classes\\engines\\", b""),
+		("[media]\\classes\\engines\\c.xml", b"third"),
+		("[strings]\\strings_english.str", b"text"),
+	];
+
+	build_stored_zip(&path, &entries);
+
+	let archive = ZipArchive::open(&path).expect("синтетический архив должен открываться");
+	let destination = dir.path().join("out");
+	let expected_bytes: u64 = entries
+		.iter()
+		.filter(|(name, _)| !name.ends_with('\\'))
+		.map(|(_, data)| data.len() as u64)
+		.sum();
+
+	// Второй проход в тот же каталог не должен падать: каталоги уже созданы.
+	for pass in 0..2 {
+		let report = archive
+			.extract_selected(|_| true, &destination, || false, |_, _| {})
+			.unwrap_or_else(|error| panic!("распаковка, проход {pass}: {error}"));
+
+		assert_eq!(report.files, 4, "записи-каталоги не считаются файлами");
+		assert_eq!(report.bytes, expected_bytes);
+	}
+
+	let read = |parts: &[&str]| {
+		let path = parts
+			.iter()
+			.fold(destination.clone(), |path, part| path.join(part));
+
+		fs::read(&path).unwrap_or_else(|error| panic!("файл {} не создан: {error}", path.display()))
+	};
+
+	assert_eq!(read(&["[media]", "classes", "trucks", "a.xml"]), b"first");
+	assert_eq!(
+		read(&["[media]", "classes", "trucks", "deep", "inner", "b.xml"]),
+		b"second"
+	);
+	assert_eq!(read(&["[media]", "classes", "engines", "c.xml"]), b"third");
+	assert_eq!(read(&["[strings]", "strings_english.str"]), b"text");
+	assert!(
+		destination
+			.join("[media]/classes/trucks/deep/inner")
+			.is_dir(),
+		"вложенный каталог не создан"
+	);
+	assert!(
+		destination.join("[media]/classes/engines").is_dir(),
+		"запись-каталог не создала каталог"
+	);
+	assert_eq!(count_files(&destination), 4, "созданы лишние файлы");
+	drop(archive);
+
+	// Проверка CRC при извлечении не отключена: испорченный байт данных — ошибка.
+	let broken = dir.path().join("crc.pak");
+
+	build_stored_zip(&broken, &[("bad.bin", b"crc")]);
+
+	let mut file = fs::OpenOptions::new()
+		.write(true)
+		.open(&broken)
+		.expect("архив для порчи должен открываться");
+	// Локальный заголовок (30) и имя записи (7) занимают 37 байт.
+	file.seek(SeekFrom::Start(37))
+		.expect("позиция данных должна достигаться");
+	file.write_all(b"x").expect("данные должны записываться");
+	drop(file);
+
+	let broken_archive = ZipArchive::open(&broken).expect("заголовки архива целы");
+	let entry = broken_archive
+		.entry("bad.bin")
+		.expect("запись должна быть в архиве");
+
+	assert!(
+		matches!(
+			broken_archive.read(entry),
+			Err(ZipError::CrcMismatch { .. })
+		),
+		"CRC испорченной записи должен проверяться"
+	);
 }
 
 /// Отмена распаковки между записями: уже записанное остаётся, следующее — нет.

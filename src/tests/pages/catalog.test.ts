@@ -12,7 +12,8 @@ function file(name: string): VehicleFile {
 		truckType: null,
 		dlc: null,
 		modName: null,
-		uiName: null
+		uiName: null,
+		uiIcon: null
 	}
 }
 

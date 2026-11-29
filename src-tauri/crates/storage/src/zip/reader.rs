@@ -1,5 +1,6 @@
 //! Чтение zip-архива: EOCD, central directory, локальные заголовки, распаковка.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -187,6 +188,10 @@ impl ZipArchive {
 	/// `cancel` вызывается перед каждой записью: `true` прерывает распаковку
 	/// с [ZipError::Cancelled], уже записанные файлы остаются в `dest`.
 	/// Прогресс вызывается как (обработано, всего) после каждой записи.
+	///
+	/// Каталоги, уже созданные в этом вызове, запоминаются: `create_dir_all`
+	/// вызывается только для нового каталога. На дереве игры это экономит
+	/// десятки тысяч системных вызовов (уникальных каталогов около четырёхсот).
 	pub fn extract_selected(
 		&self,
 		filter: impl Fn(&EntryMeta) -> bool,
@@ -197,6 +202,9 @@ impl ZipArchive {
 		let selected: Vec<&EntryMeta> = self.entries.iter().filter(|entry| filter(entry)).collect();
 		let total = selected.len();
 		fs::create_dir_all(dest)?;
+		// Целевой каталог создан до цикла и считается готовым.
+		let mut created: HashSet<PathBuf> = HashSet::new();
+		created.insert(dest.to_path_buf());
 		let mut files = 0usize;
 		let mut bytes = 0u64;
 		for (index, entry) in selected.iter().enumerate() {
@@ -205,10 +213,16 @@ impl ZipArchive {
 			}
 			let path = extraction_path(dest, &entry.name)?;
 			if entry.is_directory() {
-				fs::create_dir_all(&path)?;
+				if created.insert(path.clone()) {
+					fs::create_dir_all(&path)?;
+				}
 			} else {
-				if let Some(parent) = path.parent() {
+				// Проверка по ссылке не создаёт PathBuf для уже известного каталога.
+				if let Some(parent) = path.parent()
+					&& !created.contains(parent)
+				{
 					fs::create_dir_all(parent)?;
+					created.insert(parent.to_path_buf());
 				}
 				let data = self.read(entry)?;
 				bytes += data.len() as u64;

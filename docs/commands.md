@@ -87,8 +87,10 @@ npm run typegen
 git diff --exit-code src/api/bindings.ts
 ```
 
-Список Tauri-команд, DTO и событий (включая `cancel_operation`, `backups_list` и
-изменённые сигнатуры) — в [ipc-contract.md](ipc-contract.md).
+Список Tauri-команд, DTO и событий (включая `reset_actions`, `mod_preview`,
+`cancel_operation`, `backups_list` и изменённые сигнатуры) — в [ipc-contract.md](ipc-contract.md).
+Набор npm-скриптов не менялся: новые команды попадают в `bindings.ts` тем же
+`npm run typegen`, отдельной команды для них нет.
 
 ## Значения по умолчанию
 

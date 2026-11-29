@@ -9,6 +9,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use specta::Type;
 use sxmle_domain::game::attributes::AttrReader;
+use sxmle_domain::game::entities::truck_game_data::DEFAULT_REGION;
 use sxmle_domain::game::entities::{
 	Engine, Gearbox, SuspensionSet, Truck, TruckAddon, Wheel, Wheels, Winch,
 };
@@ -102,6 +103,9 @@ pub struct VehicleFile {
 
 	/// Ключ перевода названия из блока UiDesc.
 	pub ui_name: Option<String>,
+
+	/// Имя PNG-иконки 328x458 из `UiDesc`; у модов лежит в `ui/textures`.
+	pub ui_icon: Option<String>,
 }
 
 /// Файл аддона для списка содержимого аддонов.
@@ -508,6 +512,17 @@ impl GameFiles {
 				continue;
 			};
 
+			// Название и иконка читаются из того же блока, что и редактор:
+			// у траков с региональным `UiDesc` значения лежат в `region:default`.
+			let ui_desc = reader
+				.child("GameData")
+				.and_then(|data| data.child("UiDesc"));
+			let region = ui_desc.map(|desc| {
+				let default = desc.child(DEFAULT_REGION);
+
+				default.unwrap_or(desc)
+			});
+
 			files.push(VehicleFile {
 				name: name.to_string_lossy().into_owned(),
 				path: path.to_string_lossy().into_owned(),
@@ -517,10 +532,12 @@ impl GameFiles {
 					.and_then(|data| data.string("TruckType", None).value),
 				dlc: dlc.map(str::to_owned),
 				mod_name: mod_name.map(str::to_owned),
-				ui_name: reader
-					.child("GameData")
-					.and_then(|data| data.child("UiDesc"))
+				ui_name: region
+					.as_ref()
 					.and_then(|desc| desc.string("UiName", None).value),
+				ui_icon: region
+					.as_ref()
+					.and_then(|desc| desc.string("UiIcon328x458", None).value),
 			});
 		}
 

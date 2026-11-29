@@ -329,6 +329,109 @@ pub fn archive_crc(pak: &Path) -> Option<u32> {
 	Some(crate::integrity::central_crc(&entries))
 }
 
+/// Максимальный размер превью: защита от подмены файла.
+const MAX_PREVIEW_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Читает PNG-превью мода из `ui/textures`.
+///
+/// `root` — каталог распакованных модов (`modsTemp`), `mod_name` — имя
+/// каталога мода, `texture` — значение `UiIcon328x458` из XML (имя файла без
+/// пути; расширение `.png` отбрасывается, если передано). Файл ищется по
+/// `file_stem` без учёта регистра: регистр в XML может не совпадать с именем
+/// на диске. `None` — картинки нет, имя некорректно, расширение не `.png`
+/// или файл больше [MAX_PREVIEW_BYTES]. Ошибка чтения существующего каталога
+/// или файла — [ModsError::Io].
+pub fn preview(root: &Path, mod_name: &str, texture: &str) -> Result<Option<Vec<u8>>, ModsError> {
+	if !is_valid_name(mod_name) {
+		return Ok(None);
+	}
+
+	let Some(stem) = texture_stem(texture) else {
+		return Ok(None);
+	};
+	let dir = root.join(mod_name).join("ui").join("textures");
+
+	let entries = match fs::read_dir(&dir) {
+		Ok(entries) => entries,
+		Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+		Err(source) => {
+			return Err(ModsError::Io { path: dir, source });
+		}
+	};
+
+	for entry in entries {
+		let entry = entry.map_err(|source| ModsError::Io {
+			path: dir.clone(),
+			source,
+		})?;
+		let path = entry.path();
+
+		if !is_png_stem(&path, &stem) {
+			continue;
+		}
+
+		let metadata = fs::metadata(&path).map_err(|source| ModsError::Io {
+			path: path.clone(),
+			source,
+		})?;
+
+		if !metadata.is_file() || metadata.len() > MAX_PREVIEW_BYTES {
+			return Ok(None);
+		}
+
+		let bytes = fs::read(&path).map_err(|source| ModsError::Io {
+			path: path.clone(),
+			source,
+		})?;
+
+		return Ok(Some(bytes));
+	}
+
+	Ok(None)
+}
+
+/// Имя файла совпадает с искомым и имеет расширение `.png`.
+fn is_png_stem(path: &Path, stem: &str) -> bool {
+	path.extension()
+		.and_then(|extension| extension.to_str())
+		.is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+		&& path
+			.file_stem()
+			.and_then(|name| name.to_str())
+			.is_some_and(|name| name.eq_ignore_ascii_case(stem))
+}
+
+/// Имя текстуры без расширения `.png`; None — некорректное имя.
+///
+/// Разрешается только один компонент пути: значения с `/`, `\`, `:` и `\0`
+/// отбрасываются, как и `.` и `..`: превью не должно выходить за `ui/textures`.
+fn texture_stem(texture: &str) -> Option<String> {
+	if texture.is_empty()
+		|| texture == "."
+		|| texture == ".."
+		|| texture.contains(['/', '\\', ':', '\0'])
+	{
+		return None;
+	}
+
+	let stem = match texture.len().checked_sub(4) {
+		Some(index)
+			if texture
+				.get(index..)
+				.is_some_and(|tail| tail.eq_ignore_ascii_case(".png")) =>
+		{
+			&texture[..index]
+		}
+		_ => texture,
+	};
+
+	if stem.is_empty() {
+		return None;
+	}
+
+	Some(stem.to_owned())
+}
+
 /// Удаляет каталог, если он существует.
 fn remove_dir(path: &Path) -> Result<(), ModsError> {
 	if !path.exists() {

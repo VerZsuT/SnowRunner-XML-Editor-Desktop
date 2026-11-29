@@ -30,6 +30,29 @@ fn socket_names(document: &XmlDocument, index: usize, attribute: &str) -> Vec<St
 }
 
 #[test]
+fn снимок_действий_читает_сокеты() {
+	let document = parse(
+		"<Truck><GameData><AddonSockets>\
+<Socket Names=\"MinicraneRU\"/>\
+<Socket Names=\"ScautTrailer\"/>\
+</AddonSockets></GameData></Truck>",
+	)
+	.unwrap();
+	let snapshot = baseline(&document);
+
+	assert_eq!(
+		snapshot,
+		ActionBaseline {
+			crane_ru: true,
+			crane_us: false,
+			trailer_scout: true,
+			trailer_truck: false,
+			bandit: false,
+		}
+	);
+}
+
+#[test]
 fn добавляет_и_убирает_кран() {
 	let mut document = truck();
 

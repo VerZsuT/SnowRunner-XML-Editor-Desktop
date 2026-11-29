@@ -6,6 +6,12 @@ use std::process::Command;
 
 use thiserror::Error;
 
+/// Задержка перед запуском файла после выхода процесса.
+///
+/// `ping -n 3` — примерно две секунды: за это время редактор успевает
+/// завершиться, и деинсталлятор не видит работающий процесс.
+const EXIT_DELAY: &str = "ping -n 3 127.0.0.1 >nul";
+
 /// Ошибка системной операции.
 #[derive(Debug, Error)]
 pub enum SystemError {
@@ -61,6 +67,51 @@ pub fn run_file(path: &Path) -> Result<(), SystemError> {
 		})
 }
 
+/// Запускает файл после завершения текущего процесса.
+///
+/// На Windows используется отдельный `cmd.exe`, который ждёт несколько секунд
+/// (процесс успевает выйти), затем запускает программу и закрывается. Так
+/// деинсталлятор не видит работающий редактор и не блокируется им.
+pub fn run_after_exit(path: &Path) -> Result<(), SystemError> {
+	#[cfg(windows)]
+	{
+		use std::os::windows::process::CommandExt;
+
+		// Флаги из `Win32::System::Threading`: окно консоли не показывается,
+		// процесс не связан с консолью и не остаётся в job текущего процесса,
+		// поэтому переживает выход редактора.
+		const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+		const DETACHED_PROCESS: u32 = 0x0000_0008;
+		const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+
+		Command::new("cmd.exe")
+			// Строка передаётся целиком: `cmd.exe` сам разбирает `/C` и кавычки,
+			// а стандартное экранирование аргументов добавило бы лишние `\"`.
+			.raw_arg(format!("/C {}", delayed_command(path)))
+			.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB)
+			.spawn()
+			.map(|_| ())
+			.map_err(|source| SystemError::Spawn {
+				path: path.to_path_buf(),
+				source,
+			})
+	}
+
+	#[cfg(not(windows))]
+	{
+		// Вне Windows отложенного запуска нет: файл просто открывается.
+		run_file(path)
+	}
+}
+
+/// Командная строка отложенного запуска файла.
+///
+/// Путь заключается в кавычки: иначе `cmd.exe` разобьёт путь с пробелом на
+/// несколько аргументов и запустит не то, что нужно.
+fn delayed_command(path: &Path) -> String {
+	format!("{EXIT_DELAY} & start \"\" \"{}\"", path.display())
+}
+
 /// Запускает программу с аргументами.
 fn spawn(program: &str, arguments: &[&str], path: &Path) -> Result<(), SystemError> {
 	Command::new(program)
@@ -72,3 +123,6 @@ fn spawn(program: &str, arguments: &[&str], path: &Path) -> Result<(), SystemErr
 			source,
 		})
 }
+
+#[cfg(test)]
+mod tests;
