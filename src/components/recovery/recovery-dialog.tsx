@@ -10,7 +10,7 @@ import { isArchiveChanged, isRecoveryConflict } from '@/api/recovery'
 import { useConfig } from '@/config'
 import { LOCALES } from '@/utilities/localization'
 import { formatString } from '@/utilities/strings'
-import { App as AntApp, Alert, Button, Empty, List, Modal, Progress, Space, Spin, Tag } from 'antd'
+import { App as AntApp, Alert, Button, Empty, Listy, Modal, Progress, Space, Spin, Tag } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { RecoveryClient } from './client'
@@ -272,21 +272,20 @@ export function RecoveryDialog({
 										title={formatString(texts.modsNote, String(candidates.mods))}
 									/>
 								)}
-								<List
+								<Listy
 									className="recovery-list"
-									dataSource={candidates.files}
-									renderItem={candidate => (
-										<List.Item>
-											<Space size="small" wrap>
-												<span className="recovery-file">{candidate.name}</span>
-												<Tag>{texts.kind[candidate.kind]}</Tag>
-												{candidate.dlc && <Tag color="gold">{candidate.dlc}</Tag>}
-												<Tag color={candidate.state === 'ready' ? 'green' : 'default'}>
-													{texts.state[candidate.state]}
-												</Tag>
-												{!candidate.history && <Tag color="orange">{texts.noHistory}</Tag>}
-											</Space>
-										</List.Item>
+									items={candidates.files}
+									rowKey="name"
+									itemRender={candidate => (
+										<Space size="small" wrap>
+											<span className="recovery-file">{candidate.name}</span>
+											<Tag>{texts.kind[candidate.kind]}</Tag>
+											{candidate.dlc && <Tag color="gold">{candidate.dlc}</Tag>}
+											<Tag color={candidate.state === 'ready' ? 'green' : 'default'}>
+												{texts.state[candidate.state]}
+											</Tag>
+											{!candidate.history && <Tag color="orange">{texts.noHistory}</Tag>}
+										</Space>
 									)}
 								/>
 								<p className="recovery-note">{texts.laterNote}</p>
@@ -340,15 +339,11 @@ export function RecoveryDialog({
 					<Alert className="recovery-report-alert" type="warning" showIcon title={report.journalError} />
 				)}
 				{problems.length > 0 && (
-					<List
+					<Listy
 						className="recovery-problems"
-						size="small"
-						dataSource={problems}
-						renderItem={file => (
-							<List.Item>
-								<span>{`${file.name}: ${file.error}`}</span>
-							</List.Item>
-						)}
+						items={problems}
+						rowKey="name"
+						itemRender={file => <span>{`${file.name}: ${file.error}`}</span>}
 					/>
 				)}
 			</div>

@@ -3,7 +3,7 @@ import { useConfig } from '@/config'
 import { fieldText } from '@/pages/editor/texts'
 import { LOCALES } from '@/utilities/localization'
 import { formatString } from '@/utilities/strings'
-import { Alert, Button, List, Radio, Space, Typography } from 'antd'
+import { Alert, Button, Listy, Radio, Space, Typography } from 'antd'
 import { useState } from 'react'
 
 /** Ключ решения по конфликтному полю: индексы файла и поля в плане. */
@@ -99,30 +99,29 @@ export function RecoveryConflicts({ plan, onApply, onLater }: RecoveryConflictsP
 						<Button size="small" onClick={() => keepAll('mine')}>{texts.mineAll}</Button>
 						<Button size="small" onClick={() => keepAll('game')}>{texts.gameAll}</Button>
 					</Space>
-					<List
+					<Listy
 						className="recovery-conflict-list"
-						dataSource={conflicts}
-						renderItem={({ file, field, value }) => (
-							<List.Item>
-								<div className="recovery-conflict">
-									<Typography.Text strong>{fieldLabel(value)}</Typography.Text>
-									<div className="recovery-conflict-values">
-										<span>{`${texts.mine}: ${value.mine ?? '—'}`}</span>
-										<span>{`${texts.game}: ${value.game ?? '—'}`}</span>
-									</div>
-									<Radio.Group
-										value={fields[fieldKey(file, field)]}
-										onChange={event => {
-											const keep = event.target.value as 'mine' | 'game'
-
-											setFields(current => ({ ...current, [fieldKey(file, field)]: keep }))
-										}}
-									>
-										<Radio value="mine">{texts.mine}</Radio>
-										<Radio value="game">{texts.game}</Radio>
-									</Radio.Group>
+						items={conflicts}
+						rowKey={({ file, field }) => fieldKey(file, field)}
+						itemRender={({ file, field, value }) => (
+							<div className="recovery-conflict">
+								<Typography.Text strong>{fieldLabel(value)}</Typography.Text>
+								<div className="recovery-conflict-values">
+									<span>{`${texts.mine}: ${value.mine ?? '—'}`}</span>
+									<span>{`${texts.game}: ${value.game ?? '—'}`}</span>
 								</div>
-							</List.Item>
+								<Radio.Group
+									value={fields[fieldKey(file, field)]}
+									onChange={event => {
+										const keep = event.target.value as 'mine' | 'game'
+
+										setFields(current => ({ ...current, [fieldKey(file, field)]: keep }))
+									}}
+								>
+									<Radio value="mine">{texts.mine}</Radio>
+									<Radio value="game">{texts.game}</Radio>
+								</Radio.Group>
+							</div>
 						)}
 					/>
 				</>
@@ -132,19 +131,18 @@ export function RecoveryConflicts({ plan, onApply, onLater }: RecoveryConflictsP
 				<section key={index} className="recovery-legacy">
 					<Typography.Title level={5}>{file.name}</Typography.Title>
 					<Alert type="warning" showIcon title={texts.legacyText} />
-					<List
+					<Listy
 						className="recovery-legacy-fields"
-						dataSource={file.fields}
-						renderItem={value => (
-							<List.Item>
-								<div className="recovery-conflict">
-									<Typography.Text strong>{fieldLabel(value)}</Typography.Text>
-									<div className="recovery-conflict-values">
-										<span>{`${texts.mine}: ${value.mine ?? '—'}`}</span>
-										<span>{`${texts.game}: ${value.game ?? '—'}`}</span>
-									</div>
+						items={file.fields}
+						rowKey={(_, index) => index}
+						itemRender={value => (
+							<div className="recovery-conflict">
+								<Typography.Text strong>{fieldLabel(value)}</Typography.Text>
+								<div className="recovery-conflict-values">
+									<span>{`${texts.mine}: ${value.mine ?? '—'}`}</span>
+									<span>{`${texts.game}: ${value.game ?? '—'}`}</span>
 								</div>
-							</List.Item>
+							</div>
 						)}
 					/>
 					<Radio.Group
