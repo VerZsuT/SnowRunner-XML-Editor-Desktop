@@ -1,16 +1,21 @@
 import '@/styles/global.scss'
 import { Lang } from '@/utilities/localization'
 import { App as AntApp, ConfigProvider } from 'antd'
-import deDE from 'antd/locale/de_DE'
-import enUS from 'antd/locale/en_US'
-import ruRU from 'antd/locale/ru_RU'
-import zhCN from 'antd/locale/zh_CN'
+import deDE from 'antd/es/locale/de_DE'
+import enUS from 'antd/es/locale/en_US'
+import ruRU from 'antd/es/locale/ru_RU'
+import zhCN from 'antd/es/locale/zh_CN'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { loadConfig } from './api/settings'
 import { fromConfigDto, registerConfig } from './config'
 
-/** Локали компонентов antd. */
+/**
+ * Локали компонентов antd по языку интерфейса.
+ *
+ * Импорт с `antd/es`: `antd/locale/*` — CommonJS-обёртка над `antd/lib`, через неё
+ * в сборку попадала вторая (ES5) копия этих же локалей.
+ */
 const ANTD_LOCALES = {
 	[Lang.ru]: ruRU,
 	[Lang.en]: enUS,

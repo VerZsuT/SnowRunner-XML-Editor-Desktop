@@ -57,6 +57,23 @@ fn читает_версию_с_сайта() {
 }
 
 #[test]
+#[ignore = "нужен доступ к сайту проекта"]
+fn скачивает_файл_с_сайта() {
+	let url = format!("{}/version-info.json", crate::paths::PAGES_URL);
+	let dir = std::env::temp_dir().join("sxmle-app-updates-test");
+	let target = dir.join("version-info.json");
+	let mut reported = None;
+
+	let written = download(&url, &target, |_, total| reported = total).unwrap();
+
+	assert!(written > 0);
+	assert_eq!(fs::metadata(&target).unwrap().len(), written);
+	assert_eq!(reported, Some(written));
+
+	let _ = fs::remove_file(&target);
+}
+
+#[test]
 fn выбирает_имя_файла() {
 	assert_eq!(file_name(false), "SnowRunnerXMLEditor.exe");
 	assert_eq!(file_name(true), "SnowRunnerXMLEditor.zip");

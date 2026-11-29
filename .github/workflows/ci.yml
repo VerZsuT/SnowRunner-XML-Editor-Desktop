@@ -76,7 +76,11 @@ jobs:
           workspaces: src-tauri
 
       - run: npm ci
-      - run: npm run tauri:build
+      - name: Сборка пакета (LTO — минимум размера)
+        run: npm run tauri:build
+        env:
+          CARGO_PROFILE_RELEASE_LTO: fat
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
 
       - name: Портативная сборка
         shell: pwsh

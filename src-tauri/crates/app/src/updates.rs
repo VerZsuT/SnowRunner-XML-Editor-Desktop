@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use thiserror::Error;
+use ureq::Agent;
+use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 /// Таймаут запроса сведений об обновлениях.
 const INFO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -44,7 +46,7 @@ pub enum UpdateError {
 
 	/// Сетевой запрос завершился ошибкой.
 	#[error("ошибка сети: {0}")]
-	Request(#[from] reqwest::Error),
+	Request(String),
 
 	/// Сервер вернул ошибочный статус.
 	#[error("сервер обновлений вернул HTTP {0}")]
@@ -140,27 +142,26 @@ pub fn is_valid_version(version: &str) -> bool {
 pub fn fetch_latest_version(url: &str) -> Result<String, UpdateError> {
 	check_url(url)?;
 
-	let response = reqwest::blocking::Client::builder()
-		.timeout(INFO_TIMEOUT)
-		.user_agent(user_agent())
-		.build()?
+	let mut response = agent(INFO_TIMEOUT, INFO_TIMEOUT)
 		.get(url)
-		.send()?;
+		.call()
+		.map_err(request_error)?;
 	let status = response.status();
 
 	if !status.is_success() {
 		return Err(UpdateError::Http(status.as_u16()));
 	}
 
-	let mut body = Vec::new();
-
-	response
-		.take(MAX_INFO_BYTES + 1)
-		.read_to_end(&mut body)
-		.map_err(|source| UpdateError::Io {
-			path: PathBuf::from(url),
-			source,
-		})?;
+	let body = match response
+		.body_mut()
+		.with_config()
+		.limit(MAX_INFO_BYTES + 1)
+		.read_to_vec()
+	{
+		Ok(body) => body,
+		Err(ureq::Error::BodyExceedsLimit(_)) => return Err(UpdateError::TooLarge),
+		Err(error) => return Err(request_error(error)),
+	};
 
 	if body.len() as u64 > MAX_INFO_BYTES {
 		return Err(UpdateError::TooLarge);
@@ -185,20 +186,17 @@ pub fn download(
 ) -> Result<u64, UpdateError> {
 	check_url(url)?;
 
-	let mut response = reqwest::blocking::Client::builder()
-		.connect_timeout(CONNECT_TIMEOUT)
-		.timeout(DOWNLOAD_TIMEOUT)
-		.user_agent(user_agent())
-		.build()?
+	let mut response = agent(CONNECT_TIMEOUT, DOWNLOAD_TIMEOUT)
 		.get(url)
-		.send()?;
+		.call()
+		.map_err(request_error)?;
 	let status = response.status();
 
 	if !status.is_success() {
 		return Err(UpdateError::Http(status.as_u16()));
 	}
 
-	let total = response.content_length();
+	let total = response.body().content_length();
 
 	if let Some(parent) = target.parent() {
 		fs::create_dir_all(parent).map_err(|source| UpdateError::Io {
@@ -211,7 +209,8 @@ pub fn download(
 		path: target.to_path_buf(),
 		source,
 	})?;
-	let result = copy_stream(&mut response, &mut file, target, total, &mut on_progress);
+	let mut source = response.body_mut().as_reader();
+	let result = copy_stream(&mut source, &mut file, target, total, &mut on_progress);
 
 	match result {
 		Ok(downloaded) => {
@@ -274,6 +273,30 @@ pub fn download_update(
 /// Пользовательский агент запросов обновления.
 fn user_agent() -> String {
 	format!("SnowRunner-XML-Editor/{}", env!("CARGO_PKG_VERSION"))
+}
+
+/// Клиент HTTPS с таймаутом соединения и всего запроса.
+fn agent(connect: Duration, total: Duration) -> Agent {
+	Agent::config_builder()
+		.user_agent(user_agent())
+		.timeout_connect(Some(connect))
+		.timeout_global(Some(total))
+		// Системные корневые сертификаты: без встроенного набора WebPki в exe.
+		.tls_config(
+			TlsConfig::builder()
+				.provider(TlsProvider::NativeTls)
+				.root_certs(RootCerts::PlatformVerifier)
+				.build(),
+		)
+		// Статус разбирается явно: ответ сервера не должен выглядеть сетевой ошибкой.
+		.http_status_as_error(false)
+		.build()
+		.into()
+}
+
+/// Переводит ошибку запроса в ошибку обновления.
+fn request_error(error: ureq::Error) -> UpdateError {
+	UpdateError::Request(error.to_string())
 }
 
 /// Проверяет, что загружать можно только по HTTPS.

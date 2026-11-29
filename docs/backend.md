@@ -9,7 +9,7 @@
 |---|---|---|
 | `sxmle-domain` | XML-дерево, форматирование, кодировки, селекторы; модель игры, поля, дескрипторы | `quick-xml`, `encoding_rs`, `serde`, `specta` |
 | `sxmle-storage` | zip-архив игры, атомарная запись файлов | `flate2`, `crc32fast` |
-| `sxmle-app` | Сценарии: пути, игра, документы, архив, моды, тексты, EPF, обновления | `domain`, `storage`, `reqwest` |
+| `sxmle-app` | Сценарии: пути, игра, документы, архив, моды, тексты, EPF, обновления | `domain`, `storage`, `ureq` |
 | `sxmle` | Tauri-команды, `AppState`, ошибки, `specta`, `typegen` | все три + `tauri` |
 
 Правило: `domain` и `storage` не зависят друг от друга и от Tauri. Если логика нужна обоим —

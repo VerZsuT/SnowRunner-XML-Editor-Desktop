@@ -54,8 +54,11 @@ resolver = "3"
 # Инкрементальная сборка release: пересборка корневой крейты (макрос
 # `generate_context!` со встроенным фронтендом) занимает секунды вместо минуты.
 # LTO выключен, поэтому на качество кода это не влияет.
+# `opt-level = "s"` — размер поставки: exe 16.4 МБ вместо 19.6 МБ при `3`.
+# Цена — скорость горячих путей (zip, XML): если станет заметно медленнее, вернуть `3`.
 [profile.release]
 incremental = true
+opt-level = "s"
 
 [workspace.package]
 version = "2.0.0"
@@ -74,7 +77,7 @@ encoding_rs = "0.8.44"
 flate2 = "1.1.11"
 crc32fast = "1.5.6"
 chrono = { version = "0.4", features = ["clock", "std"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "native-tls"] }
+ureq = { version = "3.5", default-features = false, features = ["native-tls-no-default"] }
 sxmle-app = { path = "crates/app" }
 sxmle-domain = { path = "crates/domain" }
 sxmle-storage = { path = "crates/storage" }

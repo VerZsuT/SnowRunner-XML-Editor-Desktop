@@ -64,6 +64,21 @@ npm run tauri:build
 * `src-tauri/target/release/SnowRunnerXMLEditor.exe`;
 * `src-tauri/target/release/bundle/nsis/SnowRunnerXMLEditor_<версия>_x64-setup.exe`.
 
+Размер поставки: в `[profile.release]` стоит `opt-level = "s"` — exe 16.4 МБ вместо
+19.6 МБ при `opt-level = 3`. Релизный пакет собирается ещё меньше, с LTO и одним
+codegen-unit (14.9 МБ):
+
+```powershell
+$env:CARGO_PROFILE_RELEASE_LTO = 'fat'
+$env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
+npm run tauri:build
+```
+
+LTO замедляет пересборку exe до нескольких минут, поэтому по умолчанию он выключен:
+локальная проверка собранного окна через `win_gui` должна оставаться быстрой.
+`opt-level = "s"` может замедлить тяжёлые операции (zip, XML) — если это станет заметно,
+верните `opt-level = 3`.
+
 Портативный архив вручную:
 
 ```powershell
