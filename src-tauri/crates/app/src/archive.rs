@@ -20,6 +20,7 @@ pub const EDITED_MARKER: &str = "edited";
 /// Список файлов и каталогов для распаковки.
 #[derive(Debug, Clone, Default)]
 pub struct UnpackList {
+	/// Пункты уже приведены к нижнему регистру и разделителю `\`.
 	items: Vec<String>,
 }
 
@@ -43,25 +44,25 @@ impl UnpackList {
 			.lines()
 			.map(|line| line.trim())
 			.filter(|line| !line.is_empty() && !line.starts_with(';'))
-			.map(|line| line.replace('/', "\\"))
+			.map(|line| line.replace('/', "\\").to_lowercase())
 			.collect();
 
 		Self { items }
 	}
 
-	/// Элементы списка.
+	/// Элементы списка в нормализованном виде: нижний регистр, разделитель `\`.
 	pub fn items(&self) -> &[String] {
 		&self.items
 	}
 
-	/// Проверяет, попадает ли имя записи архива в список (без учёта регистра).
+	/// Проверяет, попадает ли имя записи архива в список.
+	///
+	/// Регистр и разделитель не важны: `/` и `\` равнозначны.
 	pub fn matches(&self, name: &str) -> bool {
-		let name = name.to_lowercase();
+		let name = name.replace('/', "\\").to_lowercase();
 
 		self.items.iter().any(|item| {
-			let item = item.to_lowercase();
-
-			name == item || (name.starts_with(&item) && name[item.len()..].starts_with('\\'))
+			name == *item || (name.starts_with(item) && name[item.len()..].starts_with('\\'))
 		})
 	}
 }

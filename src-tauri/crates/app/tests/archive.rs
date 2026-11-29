@@ -40,6 +40,22 @@ fn unpack_list_matches_prefixes_ignoring_case() {
 		"каталог _dlc в списке целиком: файлы новой DLC попадают в распаковку"
 	);
 	assert!(
+		list.matches("[media]/_dlc/dlc_99/classes/trucks/a.xml"),
+		"архив с разделителем / сопоставляется так же, как с \\"
+	);
+	assert!(
+		list.matches("[MEDIA]\\_DLC\\dlc_99\\classes\\trucks\\a.xml"),
+		"регистр записи не важен"
+	);
+	assert!(
+		list.matches("[media]\\_dlc/dlc_99/classes\\trucks/a.xml"),
+		"смешанные разделители в записи допустимы"
+	);
+	assert!(
+		!list.matches("[media]\\_dlc_extra\\dlc_99\\a.xml"),
+		"пункт списка должен совпадать с целым компонентом пути"
+	);
+	assert!(
 		!list.matches("edited"),
 		"маркер 1.x не входит в список распаковки 2.0.0"
 	);
@@ -52,11 +68,47 @@ fn unpack_list_matches_prefixes_ignoring_case() {
 #[test]
 fn unpack_list_parses_crlf_and_comments() {
 	let list =
-		UnpackList::parse("; комментарий\r\n[media]\\classes\r\n\r\n  [strings]\\a.str  \r\n");
+		UnpackList::parse("; комментарий\r\n[Media]\\Classes\r\n\r\n  [Strings]\\A.str  \r\n");
 
-	assert_eq!(list.items(), ["[media]\\classes", "[strings]\\a.str"]);
+	assert_eq!(
+		list.items(),
+		["[media]\\classes", "[strings]\\a.str"],
+		"пункты нормализованы: нижний регистр и \\"
+	);
 	assert!(list.matches("[media]\\classes\\x.xml"));
 	assert!(!list.matches("[media]\\class"));
+}
+
+#[test]
+fn unpack_matches_slash_separated_archive_names() {
+	let root = work_dir("archive-slash");
+	let archive = root.join("initial.pak");
+	let dest = root.join("mainTemp");
+
+	build_stored_zip(
+		&archive,
+		&[
+			("[media]/classes/trucks/a.xml", b"slash"),
+			("[Media]/classes/engines/b.xml", b"mixed"),
+		],
+	);
+
+	let report = unpack(&archive, &UnpackList::main(), &dest, |_, _| {}).expect("распаковка");
+
+	assert_eq!(
+		report.files, 2,
+		"записи архива с разделителем / должны попадать в список"
+	);
+	assert_eq!(
+		fs::read(dest.join("[media]/classes/trucks/a.xml")).expect("файл трака"),
+		b"slash"
+	);
+	assert_eq!(
+		fs::read(dest.join("[Media]/classes/engines/b.xml")).expect("файл двигателя"),
+		b"mixed"
+	);
+
+	let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
