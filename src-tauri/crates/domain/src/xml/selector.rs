@@ -131,14 +131,14 @@ fn root_mut<'a>(
 	let mut seen = usize::from(document.root.name == segment.name);
 
 	for node in &mut document.epilog {
-		if let Node::Element(element) = node {
-			if element.name == segment.name {
-				if seen == segment.index {
-					return Ok(element);
-				}
-
-				seen += 1;
+		if let Node::Element(element) = node
+			&& element.name == segment.name
+		{
+			if seen == segment.index {
+				return Ok(element);
 			}
+
+			seen += 1;
 		}
 	}
 
@@ -154,14 +154,14 @@ fn child<'a>(
 	let mut seen = 0;
 
 	for node in &element.children {
-		if let Node::Element(candidate) = node {
-			if candidate.name == segment.name {
-				if seen == segment.index {
-					return Ok(candidate);
-				}
-
-				seen += 1;
+		if let Node::Element(candidate) = node
+			&& candidate.name == segment.name
+		{
+			if seen == segment.index {
+				return Ok(candidate);
 			}
+
+			seen += 1;
 		}
 	}
 
@@ -177,14 +177,14 @@ fn child_mut<'a>(
 	let mut seen = 0;
 
 	for node in &mut element.children {
-		if let Node::Element(candidate) = node {
-			if candidate.name == segment.name {
-				if seen == segment.index {
-					return Ok(candidate);
-				}
-
-				seen += 1;
+		if let Node::Element(candidate) = node
+			&& candidate.name == segment.name
+		{
+			if seen == segment.index {
+				return Ok(candidate);
 			}
+
+			seen += 1;
 		}
 	}
 
@@ -517,10 +517,10 @@ fn matching_positions(element: &Element, name: &str) -> Vec<usize> {
 	let mut positions = Vec::new();
 
 	for (position, node) in element.children.iter().enumerate() {
-		if let Node::Element(candidate) = node {
-			if candidate.name == name {
-				positions.push(position);
-			}
+		if let Node::Element(candidate) = node
+			&& candidate.name == name
+		{
+			positions.push(position);
 		}
 	}
 

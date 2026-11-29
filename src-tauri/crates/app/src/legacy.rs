@@ -216,18 +216,18 @@ pub fn scan(roots: &[ScanRoot]) -> Vec<LegacyCandidate> {
 	for root in roots {
 		let mut dirs = vec![root.path.clone()];
 
-		if root.nested {
-			if let Ok(entries) = fs::read_dir(&root.path) {
-				let mut children: Vec<PathBuf> = entries
-					.flatten()
-					.map(|entry| entry.path())
-					.filter(|path| path.is_dir())
-					.collect();
+		if root.nested
+			&& let Ok(entries) = fs::read_dir(&root.path)
+		{
+			let mut children: Vec<PathBuf> = entries
+				.flatten()
+				.map(|entry| entry.path())
+				.filter(|path| path.is_dir())
+				.collect();
 
-				children.sort();
+			children.sort();
 
-				dirs.extend(children);
-			}
+			dirs.extend(children);
 		}
 
 		for dir in dirs {
@@ -305,10 +305,10 @@ pub fn apply_config(current: &Config, legacy: &LegacyConfig, archive_exists: boo
 		}
 	}
 
-	if let Some(path) = &legacy.initial_path {
-		if archive_exists {
-			next.initial_path = Some(path.clone());
-		}
+	if let Some(path) = &legacy.initial_path
+		&& archive_exists
+	{
+		next.initial_path = Some(path.clone());
 	}
 
 	if let Some(value) = legacy.check_updates {
@@ -408,12 +408,12 @@ pub fn is_own_data(source: &Path, data_root: &Path) -> bool {
 /// Варианты: сам каталог `resources\app`; `<каталог>\resources\app`; данные
 /// прямо в каталоге. Кандидат подтверждается `jsons`, `mainTemp` или `backups`.
 fn locate(path: &Path) -> Option<(PathBuf, PathBuf)> {
-	if is_named(path, "app") {
-		if let Some(resources) = path.parent().filter(|parent| is_named(parent, "resources")) {
-			let install = resources.parent()?.to_path_buf();
+	if is_named(path, "app")
+		&& let Some(resources) = path.parent().filter(|parent| is_named(parent, "resources"))
+	{
+		let install = resources.parent()?.to_path_buf();
 
-			return confirmed(path.to_path_buf(), install);
-		}
+		return confirmed(path.to_path_buf(), install);
 	}
 
 	let nested = path.join("resources").join("app");

@@ -220,7 +220,7 @@ fn declared_label(input: &[u8]) -> Option<String> {
 
 /// Декодирует байты UTF-16 в текст.
 fn decode_utf16(encoding: DocumentEncoding, input: &[u8]) -> Result<String, XmlError> {
-	if input.len() % 2 != 0 {
+	if !input.len().is_multiple_of(2) {
 		return Err(XmlError::InvalidEncoding {
 			encoding: encoding.label().to_owned(),
 		});
@@ -228,12 +228,10 @@ fn decode_utf16(encoding: DocumentEncoding, input: &[u8]) -> Result<String, XmlE
 
 	let mut units = Vec::with_capacity(input.len() / 2);
 
-	for pair in input.chunks_exact(2) {
-		let pair = [pair[0], pair[1]];
-
+	for pair in input.as_chunks::<2>().0 {
 		units.push(match encoding {
-			DocumentEncoding::Utf16Be => u16::from_be_bytes(pair),
-			_ => u16::from_le_bytes(pair),
+			DocumentEncoding::Utf16Be => u16::from_be_bytes(*pair),
+			_ => u16::from_le_bytes(*pair),
 		});
 	}
 

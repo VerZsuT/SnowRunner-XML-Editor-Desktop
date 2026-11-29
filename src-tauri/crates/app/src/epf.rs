@@ -402,14 +402,12 @@ fn apply_actions(
 		}
 	}
 
-	if info.name == BANDIT_TRUCK {
-		if let Some(bandit) = data.get("bandit-crane") {
-			if flag(bandit, "hasCrane")
-				&& actions::set_bandit_crane(document, true).unwrap_or(false)
-			{
-				applied += 1;
-			}
-		}
+	if info.name == BANDIT_TRUCK
+		&& let Some(bandit) = data.get("bandit-crane")
+		&& flag(bandit, "hasCrane")
+		&& actions::set_bandit_crane(document, true).unwrap_or(false)
+	{
+		applied += 1;
 	}
 
 	applied

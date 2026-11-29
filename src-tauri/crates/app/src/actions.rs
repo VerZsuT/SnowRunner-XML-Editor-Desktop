@@ -319,10 +319,10 @@ fn sockets(game_data: &Element) -> Vec<&Element> {
 		}
 
 		for child in &block.children {
-			if let Node::Element(socket) = child {
-				if socket.name == "Socket" {
-					result.push(socket);
-				}
+			if let Node::Element(socket) = child
+				&& socket.name == "Socket"
+			{
+				result.push(socket);
 			}
 		}
 	}
@@ -344,10 +344,10 @@ fn sockets_mut(game_data: &mut Element) -> Vec<&mut Element> {
 		}
 
 		for child in &mut block.children {
-			if let Node::Element(socket) = child {
-				if socket.name == "Socket" {
-					result.push(socket);
-				}
+			if let Node::Element(socket) = child
+				&& socket.name == "Socket"
+			{
+				result.push(socket);
 			}
 		}
 	}

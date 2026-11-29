@@ -651,10 +651,10 @@ pub fn plan(
 			}
 		}
 
-		if candidate.kind == DocumentKind::Truck {
-			if let Some(old_document) = &old_document {
-				file.actions = planned_actions(old_document, &new_document);
-			}
+		if candidate.kind == DocumentKind::Truck
+			&& let Some(old_document) = &old_document
+		{
+			file.actions = planned_actions(old_document, &new_document);
 		}
 
 		conflicts += file
@@ -1241,12 +1241,11 @@ fn write_journal(
 	let current = library.document(&candidate.archive_name);
 	let info = document_info(candidate);
 
-	if let Some(document) = changes::merge_recovered(&info, file, file_index, decisions, current) {
-		if let Err(error) = library.replace_document(document) {
-			if journal_error.is_none() {
-				*journal_error = Some(error.to_string());
-			}
-		}
+	if let Some(document) = changes::merge_recovered(&info, file, file_index, decisions, current)
+		&& let Err(error) = library.replace_document(document)
+		&& journal_error.is_none()
+	{
+		*journal_error = Some(error.to_string());
 	}
 }
 

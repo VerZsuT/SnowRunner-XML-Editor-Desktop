@@ -180,23 +180,24 @@ fn rewrite(raw: &str, attribute: bool, decode: bool) -> String {
 	let mut index = 0;
 
 	while index < bytes.len() {
-		if decode && bytes[index] == b'&' {
-			if let Some(end) = match_entity(bytes, index) {
-				let reference = &raw[index..end];
+		if decode
+			&& bytes[index] == b'&'
+			&& let Some(end) = match_entity(bytes, index)
+		{
+			let reference = &raw[index..end];
 
-				match decode_entity(reference) {
-					Some(value) => escape_char(&mut output, value, attribute),
-					None if reference.as_bytes().get(1) == Some(&b'#') => {
-						output.push_str("&amp;");
-						output.push_str(&reference[1..]);
-					}
-					// Неизвестная именованная сущность остаётся ссылкой.
-					None => output.push_str(reference),
+			match decode_entity(reference) {
+				Some(value) => escape_char(&mut output, value, attribute),
+				None if reference.as_bytes().get(1) == Some(&b'#') => {
+					output.push_str("&amp;");
+					output.push_str(&reference[1..]);
 				}
-
-				index = end;
-				continue;
+				// Неизвестная именованная сущность остаётся ссылкой.
+				None => output.push_str(reference),
 			}
+
+			index = end;
+			continue;
 		}
 
 		let Some(value) = raw[index..].chars().next() else {
