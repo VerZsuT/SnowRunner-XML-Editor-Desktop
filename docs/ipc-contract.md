@@ -249,6 +249,51 @@ state, outcome, fields, actions, skippedFields, error }`; `outcome` — `restore
 между планом и применением; `notFound` — нет `previous_initial`; `invalidArgument` —
 архив не выбран.
 
+### Импорт данных 1.4.0
+
+| Команда | Аргументы | Результат |
+|---|---|---|
+| `legacy_scan` | — | `LegacyScanDto` |
+| `legacy_probe` | `path` | `LegacyCandidateDto` или `null` |
+| `legacy_import` | `path` | `LegacyReportDto` |
+
+`legacy_scan` проверяет стандартные места (папка exe и её родитель, `Program Files`,
+`Program Files (x86)`, `%LOCALAPPDATA%\Programs`, `InstallLocation` из реестра) и не
+возвращает ошибку: пустой список значит «данных 1.4.0 нет». `legacy_probe` проверяет
+каталог, выбранный вручную; `null` — это не данные 1.4.0. Реестр читается только:
+ключи `Uninstall` открываются с `KEY_READ` в 32- и 64-битном представлении, ничего
+не создаётся и не изменяется.
+
+`legacy_import` переносит настройки, избранное, изменённые файлы, моды и бэкапы:
+
+* архив не распаковывается и `initial.pak` не требуется: после импорта интерфейс идёт
+  обычным путём `save_config` → `backup_archive` → `unpack_initial`;
+* ошибка чтения отдельного файла 1.4.0 попадает в `errors` отчёта, а не в `Err`:
+  остальные данные импортируются;
+* повторный импорт не создаёт дублей и не перезаписывает существующие записи и бэкапы;
+* настройки применяются, только если 2.0.0 ещё не настроена (пустой `initialPath`);
+* импорт из каталога, совпадающего с данными 2.0.0, отклоняется `invalidArgument`;
+* выполняется в `spawn_blocking`; копирование бэкапов идёт под общим замком архива.
+
+Ошибки: `notFound` — каталог не является данными 1.4.0; `io` — не прочитан каталог
+или файл; `invalidArgument` — битый json 1.4.0 или каталог совпал с данными 2.0.0.
+Событий и прогресса у импорта нет.
+
+DTO:
+
+* `LegacyScanDto { candidates }` — найденные каталоги, один каталог возвращается один раз.
+* `LegacyCandidateDto { path, installRoot, kind, lang, initialPath, initialPathExists,
+  favorites, edited, mods, backupInitial, backupDated, previousInitial }`: `path` —
+  каталог приложения (`resources\app`), `installRoot` — корень установки, `kind` —
+  вид кандидата, остальные поля — найденные данные и их наличие. `favorites`, `edited`
+  и `mods` — число записей, `backupDated` — число датированных бэкапов.
+* `LegacyReportDto { config, favorites, edited, mods, backups, previousInitial, skipped,
+  errors, initialPath, initialPathExists }`: `config` — настройки применены;
+  `backups` — имена скопированных файлов; `skipped` и `errors` — пропущенные пункты
+  и ошибки; `initialPath` — итоговый путь из конфигурации 2.0.0.
+* `LegacySkipDto { item, reason }` — пропущенный пункт или ошибка.
+* `LegacyKind`: `installed`, `portable`, `manual`.
+
 ### Система и обновления
 
 | Команда | Аргументы | Результат |

@@ -1,0 +1,67 @@
+/* Окно импорта данных 1.4.0. */
+
+.legacy-import {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+
+	&-empty {
+		padding: 16px 0;
+	}
+
+	&-list {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		max-height: 320px;
+		overflow: auto;
+	}
+
+	&-candidate {
+		padding: 8px;
+		border: 1px solid transparent;
+		border-radius: 6px;
+
+		&:hover {
+			background: var(--ant-color-fill-quaternary);
+		}
+	}
+
+	&-candidate-selected {
+		border-color: var(--ant-color-primary);
+	}
+
+	&-candidate-body {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	&-path {
+		font-weight: 600;
+		word-break: break-all;
+	}
+
+	&-meta {
+		color: var(--ant-color-text-secondary);
+		font-size: 12px;
+	}
+
+	&-files {
+		margin: 0;
+		padding-left: 20px;
+		font-size: 12px;
+	}
+
+	&-problems {
+		margin: 0;
+		padding-left: 20px;
+		max-height: 200px;
+		overflow: auto;
+		font-size: 12px;
+	}
+
+	&-collapse {
+		font-size: 12px;
+	}
+}

@@ -1,4 +1,6 @@
-import type { Config, PathsDto, SwitchModeDto } from '@/api/bindings'
+import type { Config, DocumentInfo, LegacyCandidateDto, PathsDto, SwitchModeDto } from '@/api/bindings'
+import { documentClient } from '@/api/documents'
+import { legacyScan } from '@/api/legacy'
 import { loadConfig, loadPaths, restartApp, saveConfig, switchDataMode } from '@/api/settings'
 
 /** Клиент окна настроек: подменяется в тестах. */
@@ -18,6 +20,12 @@ export interface SettingsClient {
 	/** Перезапускает программу. */
 	restart(): Promise<void>
 
+	/** Документы с несохранёнными правками: перед импортом их нужно сохранить. */
+	dirty(): Promise<DocumentInfo[]>
+
+	/** Найденные каталоги данных 1.4.0. */
+	scan(): Promise<LegacyCandidateDto[]>
+
 	/** Перезагружает интерфейс: нужен после смены языка. */
 	reload(): void
 }
@@ -29,5 +37,7 @@ export const settingsClient: SettingsClient = {
 	paths: loadPaths,
 	switchMode: switchDataMode,
 	restart: restartApp,
+	dirty: () => documentClient.dirty(),
+	scan: legacyScan,
 	reload: () => window.location.reload()
 }

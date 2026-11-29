@@ -86,6 +86,16 @@ pub enum LibraryError {
 	Serialize(#[from] serde_json::Error),
 }
 
+/// Результат слияния списков.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct MergeReport {
+	/// Сколько избранных файлов добавлено.
+	pub favorites: usize,
+
+	/// Сколько изменённых файлов добавлено.
+	pub edited: usize,
+}
+
 /// Избранное, изменённые файлы и журнал полей.
 #[derive(Debug)]
 pub struct Library {
@@ -226,6 +236,46 @@ impl Library {
 		self.save_edited()?;
 
 		Ok(true)
+	}
+
+	/// Добавляет избранное и изменённые файлы 1.4.0, не создавая дублей.
+	///
+	/// Существующие записи не меняются и не переупорядочиваются; файлы
+	/// пишутся только при изменениях.
+	pub fn merge_legacy(
+		&mut self,
+		favorites: &[String],
+		edited: &[EditedFile],
+	) -> Result<MergeReport, LibraryError> {
+		let mut report = MergeReport::default();
+
+		for name in favorites {
+			if self.favorites.iter().any(|item| item == name) {
+				continue;
+			}
+
+			self.favorites.push(name.clone());
+			report.favorites += 1;
+		}
+
+		for file in edited {
+			if self.edited.iter().any(|item| item.name == file.name) {
+				continue;
+			}
+
+			self.edited.push(file.clone());
+			report.edited += 1;
+		}
+
+		if report.favorites > 0 {
+			self.save_favorites()?;
+		}
+
+		if report.edited > 0 {
+			self.save_edited()?;
+		}
+
+		Ok(report)
 	}
 
 	/// Записывает избранное.

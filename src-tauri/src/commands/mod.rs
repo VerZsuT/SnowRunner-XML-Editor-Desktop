@@ -11,6 +11,7 @@ pub mod config;
 pub mod documents;
 pub mod epf;
 pub mod game;
+pub mod legacy;
 pub mod library;
 pub mod mods;
 pub mod paths;
@@ -55,6 +56,9 @@ pub fn collect() -> Commands<Wry> {
 		recovery::recover_previous,
 		recovery::cancel_recovery,
 		recovery::discard_previous,
+		legacy::legacy_scan,
+		legacy::legacy_probe,
+		legacy::legacy_import,
 		library::list_favorites,
 		library::toggle_favorite,
 		library::list_edited,

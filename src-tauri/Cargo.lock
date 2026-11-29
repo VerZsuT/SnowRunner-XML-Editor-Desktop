@@ -3433,6 +3433,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-specta",
  "thiserror 2.0.21",
+ "winreg",
 ]
 
 [[package]]

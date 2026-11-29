@@ -130,4 +130,29 @@ describe('WelcomePage', () => {
 
 		expect(await screen.findByRole('button', { name: /Папка с игрой/ })).toBeInTheDocument()
 	})
+
+	it('распаковывает найденный архив одной кнопкой', async () => {
+		registerConfig({ initialPath: ARCHIVE })
+		const fake = client()
+
+		draw(fake)
+
+		expect(await screen.findByText(`Найденный архив: ${ARCHIVE}`)).toBeInTheDocument()
+		expect(fake.findInitial).toHaveBeenCalledWith('D:/Games/SnowRunner/en_us/preload/paks/client')
+
+		await userEvent.click(screen.getByRole('button', { name: /Распаковать этот архив/ }))
+
+		await waitFor(() => expect(fake.backup).toHaveBeenCalledWith(ARCHIVE))
+		expect(fake.unpack).toHaveBeenCalledWith(ARCHIVE)
+		await waitFor(() => expect(fake.reload).toHaveBeenCalled(), { timeout: 3000 })
+	})
+
+	it('подсказывает, если сохранённый архив не найден', async () => {
+		registerConfig({ initialPath: ARCHIVE })
+		draw(client({ findInitial: vi.fn(async () => null) }))
+
+		expect(await screen.findByText('Архив не найден, укажите папку игры')).toBeInTheDocument()
+		expect(screen.queryByRole('button', { name: /Распаковать этот архив/ })).not.toBeInTheDocument()
+		expect(screen.getByRole('button', { name: /Папка с игрой/ })).toBeInTheDocument()
+	})
 })

@@ -29,6 +29,18 @@
 		margin-top: 20px;
 	}
 
+	&-found {
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		align-items: center;
+		margin-top: 20px;
+
+		.ant-typography {
+			word-break: break-all;
+		}
+	}
+
 	&-actions {
 		display: flex;
 		flex-wrap: wrap;

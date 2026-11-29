@@ -58,7 +58,10 @@ export const ch: Locale = {
 		invalidFolder: '所选文件夹中没有 initial.pak。请选择游戏文件夹或该文件。',
 		unpacking: '正在解包...',
 		unpacked: '已解包文件：{}',
-		loadError: '无法读取设置'
+		loadError: '无法读取设置',
+		foundArchive: '已找到存档',
+		unpackFound: '解包此存档',
+		archiveMissing: '未找到存档，请选择游戏文件夹'
 	},
 
 	menu: {
@@ -205,6 +208,43 @@ export const ch: Locale = {
 		mods: '编辑模组',
 		advanced: '高级模式',
 		portable: '便携模式'
+	},
+
+	/** 导入 1.4.0 数据。 */
+	legacy: {
+		title: '1.4.0 数据',
+		found: '找到 1.4.0 数据',
+		hint: '迁移设置、列表、模组和备份。游戏文件将重新解包。',
+		notFound: '未找到 1.4.0 数据',
+		favorites: '收藏',
+		edited: '已修改',
+		mods: '模组',
+		backup: 'initial.pak 备份',
+		previousInitial: '上次解包副本',
+		initialPath: '游戏路径',
+		initialPathMissing: '未找到存档文件',
+		import: '迁移',
+		chooseFolder: '手动选择文件夹',
+		later: '以后',
+		importing: '正在迁移数据...',
+		done: '迁移完成',
+		copied: '已复制：收藏 {}，已修改 {}，模组 {}',
+		backupsCopied: '已复制备份：{}',
+		previousCopied: 'previous_initial 副本已迁移',
+		skipped: '已跳过',
+		errors: '错误',
+		configApplied: '设置、语言和游戏路径已迁移',
+		configKept: '程序已配置：设置未改动',
+		reloadHint: '重新加载窗口后列表将更新',
+		modsHint: '刷新模组列表时将解包模组',
+		uninstall: '请仅使用其卸载程序删除旧版本',
+		reload: '重新加载',
+		close: '关闭',
+		settingsButton: '迁移 1.4.0 数据',
+		dirty: '请先保存打开文档的更改',
+		manualKind: '手动选择',
+		installedKind: '安装版',
+		portableKind: '便携版'
 	},
 
 

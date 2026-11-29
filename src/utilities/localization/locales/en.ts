@@ -58,7 +58,10 @@ export const en: Locale = {
 		invalidFolder: 'No initial.pak in the selected folder. Choose the game folder or the file manually.',
 		unpacking: 'Unpacking...',
 		unpacked: 'Unpacked files: {}',
-		loadError: 'Failed to read the settings'
+		loadError: 'Failed to read the settings',
+		foundArchive: 'Found archive',
+		unpackFound: 'Unpack this archive',
+		archiveMissing: 'Archive not found, choose the game folder'
 	},
 
 	menu: {
@@ -205,6 +208,43 @@ export const en: Locale = {
 		mods: 'Edit modifications',
 		advanced: 'Advanced mode',
 		portable: 'Portable mode'
+	},
+
+	/** 1.4.0 data import. */
+	legacy: {
+		title: '1.4.0 data',
+		found: '1.4.0 data found',
+		hint: 'Transfer settings, lists, mods and backups. Game files will be unpacked again.',
+		notFound: '1.4.0 data not found',
+		favorites: 'Favorites',
+		edited: 'Edited',
+		mods: 'Mods',
+		backup: 'initial.pak backup',
+		previousInitial: 'Previous unpack copy',
+		initialPath: 'Game path',
+		initialPathMissing: 'archive not found',
+		import: 'Transfer',
+		chooseFolder: 'Choose folder manually',
+		later: 'Later',
+		importing: 'Transferring data...',
+		done: 'Transfer complete',
+		copied: 'Copied: favorites {}, edited {}, mods {}',
+		backupsCopied: 'Backups copied: {}',
+		previousCopied: 'previous_initial copy transferred',
+		skipped: 'Skipped',
+		errors: 'Errors',
+		configApplied: 'Settings, language and game path transferred',
+		configKept: 'The program is already configured: settings were not changed',
+		reloadHint: 'Lists will update after the window reloads',
+		modsHint: 'Mods will be unpacked when the mod list is refreshed',
+		uninstall: 'Remove the old version only with its uninstaller',
+		reload: 'Reload',
+		close: 'Close',
+		settingsButton: 'Transfer 1.4.0 data',
+		dirty: 'Save changes in open documents first',
+		manualKind: 'chosen manually',
+		installedKind: 'installed version',
+		portableKind: 'portable version'
 	},
 
 

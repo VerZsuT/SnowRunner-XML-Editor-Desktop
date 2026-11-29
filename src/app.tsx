@@ -1,5 +1,8 @@
+import type { LegacyCandidateDto } from '@/api/bindings'
+import { legacyScan } from '@/api/legacy'
 import { gameDataReady, saveConfig } from '@/api/settings'
 import { ArchiveGuardProvider } from '@/components/archive-guard'
+import { LegacyImportModal } from '@/components/legacy-import'
 import { MenuBar } from '@/components/menu-bar'
 import { RecoveryProvider } from '@/components/recovery'
 import { SettingsModal } from '@/components/settings'
@@ -9,7 +12,7 @@ import { applyConfig, useConfig } from '@/config'
 import { EditorPage } from '@/pages/editor'
 import { ListsPage } from '@/pages/lists'
 import { WelcomePage } from '@/pages/welcome'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 /** Открытый документ автомобиля. */
 interface Selection {
@@ -35,6 +38,9 @@ export function App() {
 	const [settings, setSettings] = useState(false)
 	const [gameReady, setGameReady] = useState<boolean | null>(null)
 	const [whatsNew, setWhatsNew] = useState(false)
+	const [legacyCandidates, setLegacyCandidates] = useState<LegacyCandidateDto[]>([])
+	const [legacyOpen, setLegacyOpen] = useState(false)
+	const legacyScanned = useRef(false)
 
 	useEffect(() => {
 		let cancelled = false
@@ -57,6 +63,28 @@ export function App() {
 			cancelled = true
 		}
 	}, [])
+
+	useEffect(() => {
+		// Данные 1.4.0 ищутся один раз при пустой настройке: после импорта путь
+		// к игре уже записан, и повторный скан показал бы окно зря.
+		if (gameReady !== false || config.initialPath || legacyScanned.current) {
+			return
+		}
+
+		legacyScanned.current = true
+
+		void legacyScan().then(
+			candidates => {
+				if (candidates.length > 0) {
+					setLegacyCandidates(candidates)
+					setLegacyOpen(true)
+				}
+			},
+			() => {
+				// Ошибка сканирования не мешает обычной первоначальной настройке.
+			}
+		)
+	}, [config.initialPath, gameReady])
 
 	useEffect(() => {
 		// Первоначальная настройка не перекрывается окном «Что нового».
@@ -128,6 +156,13 @@ export function App() {
 						)}
 						{page}
 					</div>
+					{/* Окно импорта показывается до шагов настройки: перенесённый язык
+					    иначе перетёр бы выбор на шаге 0. «Позже» его просто скрывает. */}
+					<LegacyImportModal
+						open={legacyOpen}
+						candidates={legacyCandidates}
+						onClose={() => setLegacyOpen(false)}
+					/>
 					<SettingsModal open={settings} onClose={() => setSettings(false)} />
 					<UpdateAlert />
 					<WhatsNew open={whatsNew} onOpenChange={open => void closeWhatsNew(open)} />

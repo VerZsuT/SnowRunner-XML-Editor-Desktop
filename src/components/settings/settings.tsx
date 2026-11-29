@@ -1,4 +1,5 @@
-import type { Config, PathsDto } from '@/api/bindings'
+import type { Config, LegacyCandidateDto, PathsDto } from '@/api/bindings'
+import { LegacyImportModal } from '@/components/legacy-import'
 import { applyConfig, fromConfigDto, useConfig } from '@/config'
 import { LOCALES } from '@/utilities/localization'
 import { formatString } from '@/utilities/strings'
@@ -40,8 +41,11 @@ export function SettingsModal({ open, onClose, client = settingsClient }: Settin
 	// Тексты читаются из состояния: смена языка видна без перезагрузки окна.
 	const texts = LOCALES[ui.lang].settings
 	const setupTexts = LOCALES[ui.lang].setup
+	const legacyTexts = LOCALES[ui.lang].legacy
 	const [config, setConfig] = useState<Config | null>(null)
 	const [paths, setPaths] = useState<PathsDto | null>(null)
+	const [legacyOpen, setLegacyOpen] = useState(false)
+	const [legacyCandidates, setLegacyCandidates] = useState<LegacyCandidateDto[]>([])
 	// Последняя сохранённая конфигурация и очередь записей: быстрые
 	// переключения не должны затирать друг друга устаревшим снимком.
 	const savedConfig = useRef<Config | null>(null)
@@ -109,6 +113,22 @@ export function SettingsModal({ open, onClose, client = settingsClient }: Settin
 		}
 	}
 
+	/** Открывает окно импорта 1.4.0: с несохранёнными документами сначала нужно сохранить их. */
+	async function openLegacy() {
+		try {
+			if ((await client.dirty()).length > 0) {
+				message.warning(legacyTexts.dirty)
+
+				return
+			}
+
+			setLegacyCandidates(await client.scan())
+			setLegacyOpen(true)
+		} catch (reason) {
+			message.error(toMessage(reason))
+		}
+	}
+
 	function confirmMode(portable: boolean) {
 		modal.confirm({
 			title: setupTexts.modeConfirm,
@@ -133,57 +153,68 @@ export function SettingsModal({ open, onClose, client = settingsClient }: Settin
 	}
 
 	return (
-		<Modal
-			open={open}
-			title={texts.title}
-			width={420}
-			onCancel={onClose}
-			centered
-			footer={(
-				<Button type="primary" onClick={onClose}>
-					Ok
-				</Button>
-			)}
-		>
-			{config && paths
-				? (
-					<div className="settings">
-						<div className="settings-language">
-							<Typography.Text>{texts.language}</Typography.Text>
-							<Select
-								value={config.lang}
-								options={LANGUAGES}
-								onChange={value => void changeLang(value)}
-							/>
-						</div>
+		<>
+			<Modal
+				open={open}
+				title={texts.title}
+				width={420}
+				onCancel={onClose}
+				centered
+				footer={(
+					<Button type="primary" onClick={onClose}>
+						Ok
+					</Button>
+				)}
+			>
+				{config && paths
+					? (
+						<div className="settings">
+							<div className="settings-language">
+								<Typography.Text>{texts.language}</Typography.Text>
+								<Select
+									value={config.lang}
+									options={LANGUAGES}
+									onChange={value => void changeLang(value)}
+								/>
+							</div>
 
-						<div className="settings-checkboxes">
-							<SwitchOption
-								label={texts.updates}
-								checked={config.checkUpdates ?? true}
-								onChange={value => void update({ checkUpdates: value })}
-							/>
-							<SwitchOption
-								label={texts.mods}
-								checked={config.useMods ?? true}
-								onChange={value => void update({ useMods: value })}
-							/>
-							<SwitchOption
-								label={texts.advanced}
-								checked={config.advancedMode ?? false}
-								onChange={value => void update({ advancedMode: value })}
-							/>
-							<SwitchOption
-								label={texts.portable}
-								checked={paths.mode === 'portable'}
-								disabled={paths.mode === 'dev'}
-								onChange={value => confirmMode(value)}
-							/>
+							<div className="settings-checkboxes">
+								<SwitchOption
+									label={texts.updates}
+									checked={config.checkUpdates ?? true}
+									onChange={value => void update({ checkUpdates: value })}
+								/>
+								<SwitchOption
+									label={texts.mods}
+									checked={config.useMods ?? true}
+									onChange={value => void update({ useMods: value })}
+								/>
+								<SwitchOption
+									label={texts.advanced}
+									checked={config.advancedMode ?? false}
+									onChange={value => void update({ advancedMode: value })}
+								/>
+								<SwitchOption
+									label={texts.portable}
+									checked={paths.mode === 'portable'}
+									disabled={paths.mode === 'dev'}
+									onChange={value => confirmMode(value)}
+								/>
+							</div>
+
+							<Button className="settings-legacy" type="default" block onClick={() => void openLegacy()}>
+								{legacyTexts.settingsButton}
+							</Button>
 						</div>
-					</div>
-				)
-				: null}
-		</Modal>
+					)
+					: null}
+			</Modal>
+			<LegacyImportModal
+				open={legacyOpen}
+				candidates={legacyCandidates}
+				onClose={() => setLegacyOpen(false)}
+			/>
+		</>
 	)
 }
 

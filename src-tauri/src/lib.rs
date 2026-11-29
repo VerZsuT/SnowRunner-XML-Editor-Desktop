@@ -15,7 +15,9 @@ use sxmle_app::game::{AddonFile, VehicleFile};
 use sxmle_app::lists::EditedFile;
 use sxmle_app::mods::{ModCandidate, ModEntry};
 
+use crate::commands::legacy::{LegacyCandidateDto, LegacyReportDto, LegacyScanDto, LegacySkipDto};
 use crate::commands::paths::SwitchModeDto;
+use sxmle_app::legacy::LegacyKind;
 use sxmle_app::texts::GameTexts;
 use sxmle_domain::game::descriptor::{AttrDescriptor, AttrKind};
 use sxmle_domain::game::entities::{
@@ -110,6 +112,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 		.typ::<sxmle_app::recovery::RecoveryPlan>()
 		.typ::<sxmle_app::recovery::RecoveryDecisions>()
 		.typ::<sxmle_app::recovery::RecoveryReport>()
+		.typ::<LegacyScanDto>()
+		.typ::<LegacyCandidateDto>()
+		.typ::<LegacyReportDto>()
+		.typ::<LegacySkipDto>()
+		.typ::<LegacyKind>()
 		.typ::<crate::defaults::DefaultValue>()
 		// DTO только читаются webview: единый вид вместо пар `*_Serialize`/`*_Deserialize`.
 		.disable_serde_phases()

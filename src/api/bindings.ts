@@ -67,6 +67,12 @@ export const commands = {
 	cancelRecovery: (options?: InvokeOptions) => typedError<boolean, CommandError>(__TAURI_INVOKE("cancel_recovery", undefined, options)),
 	/**  Удаляет копию `previous_initial`. */
 	discardPrevious: (options?: InvokeOptions) => typedError<boolean, CommandError>(__TAURI_INVOKE("discard_previous", undefined, options)),
+	/**  Найденные каталоги 1.4.0. */
+	legacyScan: (options?: InvokeOptions) => __TAURI_INVOKE<LegacyScanDto>("legacy_scan", undefined, options),
+	/**  Проверяет каталог, выбранный вручную; `null` — данных 1.4.0 нет. */
+	legacyProbe: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<LegacyCandidateDto | null>("legacy_probe", { path }, options),
+	/**  Переносит данные 1.4.0; распаковка архива не выполняется. */
+	legacyImport: (path: string, options?: InvokeOptions) => typedError<LegacyReportDto, CommandError>(__TAURI_INVOKE("legacy_import", { path }, options)),
 	/**  Избранные файлы. */
 	listFavorites: (options?: InvokeOptions) => __TAURI_INVOKE<string[]>("list_favorites", undefined, options),
 	/**  Переключает избранное и возвращает новое состояние файла. */
@@ -672,12 +678,87 @@ export type InputAreas = {
 	green: InputArea[] | null,
 };
 
+/**  Найденный каталог 1.4.0. */
+export type LegacyCandidateDto = {
+	/**  Каталог приложения (`resources\app`). */
+	path: string,
+	/**  Корень установки (`unins000.exe` рядом с `resources`). */
+	installRoot: string,
+	/**  Откуда взят каталог. */
+	kind: LegacyKind,
+	/**  Язык интерфейса 1.4.0. */
+	lang: string | null,
+	/**  Путь к `initial.pak` из конфигурации 1.4.0. */
+	initialPath: string | null,
+	/**  Файл по `initial_path` существует. */
+	initialPathExists: boolean,
+	/**  Сколько записей в избранном. */
+	favorites: number,
+	/**  Сколько изменённых файлов. */
+	edited: number,
+	/**  Сколько модов. */
+	mods: number,
+	/**  Есть `backups/initial.pak`. */
+	backupInitial: boolean,
+	/**  Сколько датированных бэкапов. */
+	backupDated: number,
+	/**  Есть каталог `backups/previous_initial`. */
+	previousInitial: boolean,
+};
+
 /**  Решение по файлу в режиме «нет истории». */
 export type LegacyDecision = {
 	/**  Индекс файла в плане. */
 	file: number,
 	/**  Восстановить поля из старого файла. */
 	restore: boolean,
+};
+
+/**  Откуда взят каталог 1.4.0. */
+export type LegacyKind = 
+/**  Установленная версия. */
+"installed" | 
+/**  Портативная версия. */
+"portable" | 
+/**  Каталог выбран вручную. */
+"manual";
+
+/**  Отчёт импорта. */
+export type LegacyReportDto = {
+	/**  Настройки применены. */
+	config: boolean,
+	/**  Сколько избранного добавлено. */
+	favorites: number,
+	/**  Сколько изменённых добавлено. */
+	edited: number,
+	/**  Сколько модов добавлено. */
+	mods: number,
+	/**  Имена скопированных файлов бэкапа. */
+	backups: string[],
+	/**  Скопирован `previous_initial`. */
+	previousInitial: boolean,
+	/**  Пропущенные пункты. */
+	skipped: LegacySkipDto[],
+	/**  Ошибки чтения и копирования. */
+	errors: LegacySkipDto[],
+	/**  Итоговый путь к архиву. */
+	initialPath: string | null,
+	/**  Файл по `initial_path` существует. */
+	initialPathExists: boolean,
+};
+
+/**  Результат сканирования. */
+export type LegacyScanDto = {
+	/**  Найденные каталоги 1.4.0. */
+	candidates: LegacyCandidateDto[],
+};
+
+/**  Пропущенный пункт или ошибка. */
+export type LegacySkipDto = {
+	/**  Пункт импорта. */
+	item: string,
+	/**  Причина пропуска или текст ошибки. */
+	reason: string,
 };
 
 /**

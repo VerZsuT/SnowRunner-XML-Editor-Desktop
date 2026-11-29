@@ -1,4 +1,4 @@
-import type { Config, PathsDto } from '@/api/bindings'
+import type { Config, DocumentInfo, LegacyCandidateDto, PathsDto } from '@/api/bindings'
 import type { SettingsClient } from '@/components/settings'
 import { SettingsModal } from '@/components/settings'
 import { applyConfig, registerConfig } from '@/config'
@@ -59,8 +59,43 @@ function client(overrides: Partial<SettingsClient> = {}): SettingsClient {
 			copied: 2
 		})),
 		restart: vi.fn(async () => {}),
+		dirty: vi.fn(async () => []),
+		scan: vi.fn(async () => []),
 		reload: vi.fn(),
 		...overrides
+	}
+}
+
+/** Несохранённый документ для блокировки импорта. */
+function dirtyDocument(): DocumentInfo {
+	return {
+		docId: '1',
+		kind: 'truck',
+		name: 'ank_mk38',
+		path: 'C:/data/mainTemp/[media]/classes/trucks/ank_mk38.xml',
+		archiveName: 'classes/trucks/ank_mk38.xml',
+		dlc: null,
+		modName: null,
+		revision: 1,
+		dirty: true
+	}
+}
+
+/** Кандидат данных 1.4.0. */
+function legacyCandidate(): LegacyCandidateDto {
+	return {
+		path: 'C:/Program Files/SnowRunnerXMLEditor/resources/app',
+		installRoot: 'C:/Program Files/SnowRunnerXMLEditor',
+		kind: 'installed',
+		lang: 'RU',
+		initialPath: null,
+		initialPathExists: false,
+		favorites: 0,
+		edited: 0,
+		mods: 0,
+		backupInitial: false,
+		backupDated: 0,
+		previousInitial: false
 	}
 }
 
@@ -201,6 +236,40 @@ describe('SettingsModal', () => {
 		await userEvent.click(await screen.findByRole('button', { name: 'Перезапустить' }))
 
 		expect(fake.restart).toHaveBeenCalled()
+	})
+
+	it('открывает перенос данных 1.4.0 с кандидатами', async () => {
+		const fake = client({ scan: vi.fn(async () => [legacyCandidate()]) })
+
+		render(
+			<AntApp>
+				<SettingsModal open onClose={() => {}} client={fake} />
+			</AntApp>
+		)
+
+		await userEvent.click(await screen.findByRole('button', { name: 'Перенести данные 1.4.0' }))
+
+		expect(await screen.findByText('Найдены данные 1.4.0')).toBeInTheDocument()
+		expect(screen.getByText('C:/Program Files/SnowRunnerXMLEditor/resources/app')).toBeInTheDocument()
+	})
+
+	it('не открывает перенос данных при несохранённых документах', async () => {
+		const fake = client({
+			dirty: vi.fn(async () => [dirtyDocument()]),
+			scan: vi.fn(async () => [legacyCandidate()])
+		})
+
+		render(
+			<AntApp>
+				<SettingsModal open onClose={() => {}} client={fake} />
+			</AntApp>
+		)
+
+		await userEvent.click(await screen.findByRole('button', { name: 'Перенести данные 1.4.0' }))
+
+		expect(await screen.findByText('Сначала сохраните правки открытых документов')).toBeInTheDocument()
+		expect(fake.scan).not.toHaveBeenCalled()
+		expect(screen.queryByText('Найдены данные 1.4.0')).not.toBeInTheDocument()
 	})
 
 	it('переводит окно вместе со сменой языка', async () => {

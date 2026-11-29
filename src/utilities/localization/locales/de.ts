@@ -58,7 +58,10 @@ export const de: Locale = {
 		invalidFolder: 'Im gewählten Ordner gibt es keine initial.pak. Wählen Sie den Spielordner oder die Datei.',
 		unpacking: 'Entpacken...',
 		unpacked: 'Entpackte Dateien: {}',
-		loadError: 'Einstellungen konnten nicht gelesen werden'
+		loadError: 'Einstellungen konnten nicht gelesen werden',
+		foundArchive: 'Gefundenes Archiv',
+		unpackFound: 'Dieses Archiv entpacken',
+		archiveMissing: 'Archiv nicht gefunden, wählen Sie den Spielordner'
 	},
 
 	menu: {
@@ -205,6 +208,43 @@ export const de: Locale = {
 		mods: 'Modifikationen bearbeiten',
 		advanced: 'Erweiterter Modus',
 		portable: 'Portabler Modus'
+	},
+
+	/** Import der Daten von 1.4.0. */
+	legacy: {
+		title: 'Daten von 1.4.0',
+		found: 'Daten von 1.4.0 gefunden',
+		hint: 'Übertragen Sie Einstellungen, Listen, Mods und Backups. Die Spieldateien werden erneut entpackt.',
+		notFound: 'Daten von 1.4.0 nicht gefunden',
+		favorites: 'Favoriten',
+		edited: 'Geändert',
+		mods: 'Mods',
+		backup: 'Backup initial.pak',
+		previousInitial: 'Kopie der vorherigen Entpackung',
+		initialPath: 'Spielpfad',
+		initialPathMissing: 'Archiv nicht gefunden',
+		import: 'Übertragen',
+		chooseFolder: 'Ordner manuell wählen',
+		later: 'Später',
+		importing: 'Daten werden übertragen...',
+		done: 'Übertragung abgeschlossen',
+		copied: 'Kopiert: Favoriten {}, geändert {}, Mods {}',
+		backupsCopied: 'Kopierte Backups: {}',
+		previousCopied: 'Kopie von previous_initial übertragen',
+		skipped: 'Übersprungen',
+		errors: 'Fehler',
+		configApplied: 'Einstellungen, Sprache und Spielpfad übertragen',
+		configKept: 'Das Programm ist bereits eingerichtet: Einstellungen unverändert',
+		reloadHint: 'Listen werden nach dem Neuladen des Fensters aktualisiert',
+		modsHint: 'Mods werden beim Aktualisieren der Mod-Liste entpackt',
+		uninstall: 'Alte Version nur mit ihrem Deinstallationsprogramm entfernen',
+		reload: 'Neu laden',
+		close: 'Schließen',
+		settingsButton: 'Daten von 1.4.0 übertragen',
+		dirty: 'Speichern Sie zuerst die Änderungen in geöffneten Dokumenten',
+		manualKind: 'manuell gewählt',
+		installedKind: 'installierte Version',
+		portableKind: 'portable Version'
 	},
 
 

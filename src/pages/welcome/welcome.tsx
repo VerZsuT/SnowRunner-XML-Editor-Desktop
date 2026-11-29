@@ -42,15 +42,44 @@ export function WelcomePage({ client = welcomeClient }: WelcomePageProps) {
 	const [step, setStep] = useState(config.initialPath ? 1 : 0)
 	const [saved, setSaved] = useState<Config | null>(null)
 	const [error, setError] = useState<string | null>(null)
-	const [busy, setBusy] = useState<'folder' | 'file' | null>(null)
+	const [busy, setBusy] = useState<'folder' | 'file' | 'initial' | null>(null)
+	// Найден ли архив по сохранённому пути: подсказка должна появиться без клика.
+	const [archiveExists, setArchiveExists] = useState<boolean | null>(null)
 	const reloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 	const texts = LOCALES[lang].welcome
+	const foundPath = config.initialPath
 
 	useEffect(() => () => {
 		if (reloadTimer.current !== null) {
 			clearTimeout(reloadTimer.current)
 		}
 	}, [])
+
+	useEffect(() => {
+		if (!foundPath) {
+			return
+		}
+
+		let cancelled = false
+
+		// Архив ищется в своём каталоге: findInitial проверяет и `dir/initial.pak`.
+		client.findInitial(parentDir(foundPath)).then(
+			found => {
+				if (!cancelled) {
+					setArchiveExists(found !== null)
+				}
+			},
+			() => {
+				if (!cancelled) {
+					setArchiveExists(false)
+				}
+			}
+		)
+
+		return () => {
+			cancelled = true
+		}
+	}, [client, foundPath])
 
 	useEffect(() => {
 		let cancelled = false
@@ -120,7 +149,7 @@ export function WelcomePage({ client = welcomeClient }: WelcomePageProps) {
 		}
 	}
 
-	async function install(initialPath: string, action: 'folder' | 'file') {
+	async function install(initialPath: string, action: 'folder' | 'file' | 'initial') {
 		setBusy(action)
 
 		try {
@@ -187,6 +216,26 @@ export function WelcomePage({ client = welcomeClient }: WelcomePageProps) {
 								: (
 									<>
 										<Typography.Text type="secondary">{texts.hint}</Typography.Text>
+										{foundPath && (
+											<div className="welcome-found">
+												<Typography.Text>{`${texts.foundArchive}: ${foundPath}`}</Typography.Text>
+												{archiveExists !== false && (
+													<Button
+														type="primary"
+														size="large"
+														icon={<FileFilled />}
+														loading={busy === 'initial'}
+														disabled={busy !== null && busy !== 'initial'}
+														onClick={() => void install(foundPath, 'initial')}
+													>
+														{texts.unpackFound}
+													</Button>
+												)}
+											</div>
+										)}
+										{foundPath && archiveExists === false && (
+											<Typography.Text type="warning">{texts.archiveMissing}</Typography.Text>
+										)}
 										<div className="welcome-actions">
 											<Button
 												type="primary"
@@ -222,4 +271,11 @@ export function WelcomePage({ client = welcomeClient }: WelcomePageProps) {
 /** Текст ошибки. */
 function toMessage(reason: unknown): string {
 	return reason instanceof Error ? reason.message : String(reason)
+}
+
+/** Каталог файла: `findInitial` ищет архив в каталоге и его типовых подкаталогах. */
+function parentDir(path: string): string {
+	const index = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+
+	return index < 0 ? path : path.slice(0, index)
 }

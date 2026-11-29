@@ -10,6 +10,7 @@ pub mod editable;
 pub mod epf;
 pub mod game;
 pub mod integrity;
+pub mod legacy;
 pub mod lists;
 pub mod mods;
 pub mod paths;

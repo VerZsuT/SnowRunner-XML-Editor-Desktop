@@ -152,6 +152,36 @@ impl Mods {
 		self.save()
 	}
 
+	/// Добавляет записи, которых нет по имени. Возвращает число добавленных.
+	///
+	/// Существующие записи и `size` не меняются; невалидное имя пропускается
+	/// и возвращается в `skipped`.
+	pub fn merge(&mut self, entries: Vec<ModEntry>) -> Result<(usize, Vec<String>), ModsError> {
+		let mut added = 0_usize;
+		let mut skipped = Vec::new();
+
+		for entry in entries {
+			if !is_valid_name(&entry.name) {
+				skipped.push(entry.name);
+
+				continue;
+			}
+
+			if self.entries.iter().any(|item| item.name == entry.name) {
+				continue;
+			}
+
+			self.entries.push(entry);
+			added += 1;
+		}
+
+		if added > 0 {
+			self.save()?;
+		}
+
+		Ok((added, skipped))
+	}
+
 	/// Записывает список.
 	fn save(&self) -> Result<(), ModsError> {
 		let bytes = serde_json::to_vec_pretty(&self.entries)?;

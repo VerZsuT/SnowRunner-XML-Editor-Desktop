@@ -254,6 +254,22 @@ impl From<sxmle_app::recovery::RecoveryError> for CommandError {
 	}
 }
 
+impl From<sxmle_app::legacy::LegacyError> for CommandError {
+	fn from(error: sxmle_app::legacy::LegacyError) -> Self {
+		use sxmle_app::legacy::LegacyError;
+
+		match error {
+			LegacyError::Io { path, source } => {
+				Self::io(source).with_path(path.display().to_string())
+			}
+			LegacyError::Format { path, source } => {
+				Self::invalid_argument(source).with_path(path.display().to_string())
+			}
+			LegacyError::NotFound(path) => Self::not_found(path.display().to_string()),
+		}
+	}
+}
+
 impl From<sxmle_app::mods::ModsError> for CommandError {
 	fn from(error: sxmle_app::mods::ModsError) -> Self {
 		use sxmle_app::mods::ModsError;
