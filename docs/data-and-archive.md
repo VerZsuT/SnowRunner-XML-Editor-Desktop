@@ -426,26 +426,37 @@ theirs — значение в новом файле игры.
 <установка 1.4.0>/
   unins000.exe
   resources/app/
-    jsons/config.json      конфигурация
-    jsons/favorites.json   избранные файлы
-    jsons/edited.json      изменённые файлы
-    jsons/mods.json        моды
-    jsons/sizes.json       кэш размеров 1.4.0
-    jsons/game-texts.json  кэш игровых текстов 1.4.0
-    jsons/exported.json    объявлен в путях, не используется
-    backups/initial.pak
-    backups/initial_<дата>_<время>.pak
-    backups/previous_initial/   копия распакованных файлов игры
-    mainTemp/                   распакованные файлы игры
-    modsTemp/<мод>/             распакованные файлы мода
-    updateTemp/                 загруженный установщик
+    package.json
+    .vite/build/             main-скрипт 1.4.0: данные лежат рядом с ним
+      jsons/config.json      конфигурация
+      jsons/favorites.json   избранные файлы
+      jsons/edited.json      изменённые файлы
+      jsons/mods.json        моды
+      jsons/sizes.json       кэш размеров 1.4.0
+      jsons/game-texts.json  кэш игровых текстов 1.4.0
+      jsons/exported.json    объявлен в путях, не используется
+      backups/initial.pak
+      backups/initial_<дата>_<время>.pak
+      backups/previous_initial/   копия распакованных файлов игры
+      mainTemp/                   распакованные файлы игры
+      modsTemp/<мод>/             распакованные файлы мода
+      updateTemp/                 загруженный установщик
 ```
+
+1.4.0 собрана electron-forge с плагином vite: main-скрипт лежит в
+`resources/app/.vite/build`, и `jsons`, `backups`, `mainTemp` копируются туда же
+(`vite-plugin-static-copy`). Каталог данных поэтому ищется и в `.vite/build`,
+и прямо в `resources/app` — так хранили данные ранние сборки 1.x; выбранный
+вручную каталог может быть корнем установки, `resources/app`, `.vite/build`
+или самим `jsons`.
 
 Пути 1.4.0 считает от каталога скрипта (`resolve('../../')`), поэтому установка вне
 `Program Files`, переименованный каталог и портативная сборка — обычные случаи.
 Автопоиск проверяет папку exe и её родителя, `Program Files`, `Program Files (x86)`,
 `%LOCALAPPDATA%\Programs` и записи `Uninstall` в реестре; реестр открывается только
-для чтения (`KEY_READ`, 32- и 64-битное представление).
+для чтения (`KEY_READ`, 32- и 64-битное представление). Имя в реестре сравнивается
+без пробелов и регистра: установщик 1.4.0 пишет `SnowRunnerXMLEditor 1.4.0`.
+Записи 2.0.0 (`DisplayVersion` = `2.0.0`, путь в кавычках) пропускаются.
 
 ### Обёртка списков
 

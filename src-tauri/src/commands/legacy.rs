@@ -30,7 +30,7 @@ pub struct LegacyScanDto {
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LegacyCandidateDto {
-	/// Каталог приложения (`resources\app`).
+	/// Каталог данных 1.4.0 (`resources\app\.vite\build`).
 	pub path: String,
 
 	/// Корень установки (`unins000.exe` рядом с `resources`).
@@ -336,11 +336,9 @@ fn import(
 
 /// DTO кандидата для webview.
 fn candidate_dto(candidate: legacy::LegacyCandidate) -> LegacyCandidateDto {
-	let path = |value: PathBuf| value.to_string_lossy().into_owned();
-
 	LegacyCandidateDto {
-		path: path(candidate.path),
-		install_root: path(candidate.install_root),
+		path: shown(candidate.path),
+		install_root: shown(candidate.install_root),
 		kind: candidate.kind,
 		lang: candidate.lang,
 		initial_path: candidate.initial_path,
@@ -351,6 +349,20 @@ fn candidate_dto(candidate: legacy::LegacyCandidate) -> LegacyCandidateDto {
 		backup_initial: candidate.backup_initial,
 		backup_dated: candidate.backup_dated as u32,
 		previous_initial: candidate.previous_initial,
+	}
+}
+
+/// Путь для показа: без префикса канонизации `\\?\` Windows.
+///
+/// Каталоги 1.4.0 канонизируются при поиске; путь нужен только для чтения
+/// и для отчёта, поэтому показывается в привычном виде.
+fn shown(value: PathBuf) -> String {
+	let text = value.to_string_lossy().into_owned();
+
+	if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+		format!(r"\\{rest}")
+	} else {
+		text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned()
 	}
 }
 
@@ -430,7 +442,13 @@ fn installed_locations() -> Vec<PathBuf> {
 				};
 				let display: String = key.get_value("DisplayName").unwrap_or_default();
 
-				if !display.to_lowercase().contains("snowrunner xml editor") {
+				if !is_editor_name(&display) {
+					continue;
+				}
+
+				let version: String = key.get_value("DisplayVersion").unwrap_or_default();
+
+				if !is_old_version(&display, &version) {
 					continue;
 				}
 
@@ -438,7 +456,10 @@ fn installed_locations() -> Vec<PathBuf> {
 					continue;
 				};
 
-				if !location.trim().is_empty() {
+				// Установщик 2.0.0 пишет путь в кавычках.
+				let location = location.trim().trim_matches('"').trim();
+
+				if !location.is_empty() {
 					result.push(PathBuf::from(location));
 				}
 			}
@@ -446,4 +467,74 @@ fn installed_locations() -> Vec<PathBuf> {
 	}
 
 	result
+}
+
+/// Имя программы в реестре без учёта пробелов и регистра.
+///
+/// 1.4.0 пишет `SnowRunnerXMLEditor 1.4.0` — без пробелов в имени,
+/// ранние установщики — `SnowRunner XML Editor`.
+fn is_editor_name(display: &str) -> bool {
+	let normalized: String = display
+		.chars()
+		.filter(|symbol| !symbol.is_whitespace())
+		.collect();
+
+	normalized.to_lowercase().contains("snowrunnerxmleditor")
+}
+
+/// Запись старой версии: у 1.4.0 `DisplayVersion` = `1.4.0`, у 2.0.0 — `2.0.0`.
+///
+/// Без версии запись считается старой: каталог всё равно подтверждается данными.
+fn is_old_version(display: &str, version: &str) -> bool {
+	let value = if version.trim().is_empty() {
+		display.rsplit(' ').next().unwrap_or_default()
+	} else {
+		version.trim()
+	};
+
+	!value.starts_with("2.")
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+
+	use super::{is_editor_name, is_old_version, shown};
+
+	#[test]
+	fn имя_1_4_0_без_пробелов_распознаётся() {
+		assert!(is_editor_name("SnowRunnerXMLEditor 1.4.0"));
+		assert!(is_editor_name("SnowRunner XML Editor"));
+		assert!(is_editor_name("snowrunnerxmleditor"));
+		assert!(!is_editor_name("SnowRunner"));
+		assert!(!is_editor_name(""));
+	}
+
+	#[test]
+	fn версия_2_0_0_не_старая() {
+		assert!(is_old_version("SnowRunnerXMLEditor 1.4.0", "1.4.0"));
+		assert!(is_old_version("SnowRunner XML Editor", "1.2.0"));
+		assert!(!is_old_version("SnowRunnerXMLEditor", "2.0.0"));
+	}
+
+	#[test]
+	fn без_версии_запись_считается_старой() {
+		assert!(is_old_version("SnowRunnerXMLEditor 1.4.0", ""));
+		assert!(is_old_version("SnowRunnerXMLEditor", ""));
+	}
+
+	#[test]
+	fn путь_показывается_без_префикса_канонизации() {
+		assert_eq!(
+			shown(PathBuf::from(
+				r"\\?\C:\Program Files (x86)\SnowRunnerXMLEditor"
+			)),
+			r"C:\Program Files (x86)\SnowRunnerXMLEditor"
+		);
+		assert_eq!(
+			shown(PathBuf::from(r"\\?\UNC\server\share")),
+			r"\\server\share"
+		);
+		assert_eq!(shown(PathBuf::from(r"D:\Portable")), r"D:\Portable");
+	}
 }

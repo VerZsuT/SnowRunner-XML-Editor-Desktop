@@ -79,6 +79,36 @@ fn legacy_dir(root: &Path) -> PathBuf {
 	app
 }
 
+/// Данные 1.4.0 в `resources/app/.vite/build` (установленная 1.4.0);
+/// возвращает каталог данных.
+fn legacy_vite_dir(root: &Path) -> PathBuf {
+	let build = root
+		.join("resources")
+		.join("app")
+		.join(".vite")
+		.join("build");
+	let jsons = build.join("jsons");
+	let archive = root.join("game").join("initial.pak");
+
+	write(&archive, b"archive");
+	write_config(&jsons, Some(&archive));
+	write(&jsons.join("favorites.json"), FAVORITES.as_bytes());
+	write(&jsons.join("edited.json"), EDITED.as_bytes());
+	write(&jsons.join("mods.json"), MODS.as_bytes());
+	write(&build.join("backups").join("initial.pak"), b"initial");
+	write(
+		&build.join("backups/previous_initial/[media]/classes/trucks/ank_mk38.xml"),
+		b"<Truck/>",
+	);
+	write(
+		&build.join("mainTemp/[media]/classes/trucks/ank_mk38.xml"),
+		b"<Truck/>",
+	);
+	write(&root.join("unins000.exe"), b"uninstaller");
+
+	build
+}
+
 #[test]
 fn читает_список_в_обёртке() {
 	let dir = work_dir();
@@ -386,6 +416,84 @@ fn probe_принимает_каталог_приложения() {
 	assert_eq!(candidate.path, fs::canonicalize(&flat).unwrap());
 	assert_eq!(candidate.install_root, fs::canonicalize(&flat).unwrap());
 	assert_eq!(candidate.kind, LegacyKind::Manual);
+}
+
+#[test]
+fn probe_принимает_сборку_vite() {
+	let dir = work_dir();
+	let build = legacy_vite_dir(&dir);
+	let candidate = probe(&dir).expect("установленная 1.4.0");
+
+	assert_eq!(candidate.path, fs::canonicalize(&build).unwrap());
+	assert_eq!(candidate.install_root, fs::canonicalize(&dir).unwrap());
+	assert_eq!(candidate.lang.as_deref(), Some("RU"));
+	assert!(candidate.initial_path_exists);
+	assert_eq!(candidate.favorites, 2);
+	assert_eq!(candidate.edited, 2);
+	assert_eq!(candidate.mods, 1);
+	assert!(candidate.backup_initial);
+	assert!(candidate.previous_initial);
+}
+
+#[test]
+fn probe_принимает_resources_app_сборки_vite() {
+	let dir = work_dir();
+	let build = legacy_vite_dir(&dir);
+	let app = dir.join("resources").join("app");
+	let candidate = probe(&app).expect("resources\\app");
+
+	assert_eq!(candidate.path, fs::canonicalize(&build).unwrap());
+	assert_eq!(candidate.install_root, fs::canonicalize(&dir).unwrap());
+}
+
+#[test]
+fn probe_принимает_каталог_сборки_vite() {
+	let dir = work_dir();
+	let build = legacy_vite_dir(&dir);
+	let candidate = probe(&build).expect(".vite\\build");
+
+	assert_eq!(candidate.path, fs::canonicalize(&build).unwrap());
+	assert_eq!(candidate.install_root, fs::canonicalize(&dir).unwrap());
+}
+
+#[test]
+fn probe_принимает_каталог_jsons_сборки_vite() {
+	let dir = work_dir();
+	let build = legacy_vite_dir(&dir);
+	let candidate = probe(&build.join("jsons")).expect("jsons");
+
+	assert_eq!(candidate.path, fs::canonicalize(&build).unwrap());
+	assert_eq!(candidate.install_root, fs::canonicalize(&dir).unwrap());
+}
+
+#[test]
+fn читает_данные_сборки_vite() {
+	let dir = work_dir();
+	let build = legacy_vite_dir(&dir);
+	let data = read(&build).expect("данные 1.4.0");
+
+	assert_eq!(data.favorites, ["ank_mk38", "voron_ae"]);
+	assert_eq!(data.edited.len(), 2);
+	assert_eq!(data.mods.len(), 1);
+	assert!(data.errors.is_empty());
+	assert!(data.previous_initial.is_some());
+}
+
+#[test]
+fn scan_находит_установленную_сборку_vite() {
+	let dir = work_dir();
+	let build = legacy_vite_dir(&dir);
+	let roots = [ScanRoot {
+		path: dir.clone(),
+		kind: LegacyKind::Installed,
+		nested: true,
+	}];
+
+	let candidates = scan(&roots);
+
+	assert_eq!(candidates.len(), 1);
+	assert_eq!(candidates[0].path, fs::canonicalize(&build).unwrap());
+	assert_eq!(candidates[0].install_root, fs::canonicalize(&dir).unwrap());
 }
 
 #[test]

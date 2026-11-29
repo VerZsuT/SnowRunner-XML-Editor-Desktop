@@ -344,9 +344,13 @@ state, outcome, fields, actions, skippedFields, error }`; `outcome` — `restore
 
 `legacy_scan` проверяет стандартные места (папка exe и её родитель, `Program Files`,
 `Program Files (x86)`, `%LOCALAPPDATA%\Programs`, `InstallLocation` из реестра) и не
-возвращает ошибку: пустой список значит «данных 1.4.0 нет». `legacy_probe` проверяет
-каталог, выбранный вручную; `null` — это не данные 1.4.0. Реестр читается только:
-ключи `Uninstall` открываются с `KEY_READ` в 32- и 64-битном представлении, ничего
+возвращает ошибку: пустой список значит «данных 1.4.0 нет». Внутри найденного каталога
+данные ищутся в `resources\app\.vite\build` (установленная 1.4.0), в `resources\app`
+(ранние сборки) и в самом каталоге. `legacy_probe` проверяет каталог, выбранный вручную
+(корень установки, `resources\app`, `.vite\build` или `jsons`); `null` — это не данные
+1.4.0. Реестр читается только: ключи `Uninstall` открываются с `KEY_READ` в 32- и
+64-битном представлении, имя сравнивается без пробелов и регистра
+(`SnowRunnerXMLEditor 1.4.0`), записи 2.0.0 пропускаются по `DisplayVersion`, ничего
 не создаётся и не изменяется.
 
 `legacy_import` переносит настройки, избранное, изменённые файлы, моды и бэкапы:
@@ -372,9 +376,11 @@ DTO:
 * `LegacyScanDto { candidates }` — найденные каталоги, один каталог возвращается один раз.
 * `LegacyCandidateDto { path, installRoot, kind, lang, initialPath, initialPathExists,
   favorites, edited, mods, backupInitial, backupDated, previousInitial }`: `path` —
-  каталог приложения (`resources\app`), `installRoot` — корень установки, `kind` —
+  каталог данных 1.4.0 (у установленной 1.4.0 — `resources\app\.vite\build`),
+  `installRoot` — корень установки, `kind` —
   вид кандидата, остальные поля — найденные данные и их наличие. `favorites`, `edited`
-  и `mods` — число записей, `backupDated` — число датированных бэкапов.
+  и `mods` — число записей, `backupDated` — число датированных бэкапов. Пути
+  показываются без префикса канонизации `\\?\`.
 * `LegacyReportDto { config, favorites, edited, mods, backups, previousInitial, skipped,
   errors, initialPath, initialPathExists, cancelled }`: `config` — настройки применены;
   `backups` — имена скопированных файлов; `skipped` и `errors` — пропущенные пункты

@@ -35,7 +35,7 @@ pub enum LegacyKind {
 /// Найденный каталог 1.4.0.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegacyCandidate {
-	/// Каталог приложения (`resources\app`).
+	/// Каталог данных 1.4.0 (`resources\app\.vite\build` у установленной 1.4.0).
 	pub path: PathBuf,
 
 	/// Корень установки (`unins000.exe` рядом с `resources`).
@@ -449,47 +449,80 @@ pub fn is_own_data(source: &Path, data_root: &Path) -> bool {
 	inside(source, data_root) || inside(&canonical_source, &canonical_root)
 }
 
-/// Каталог приложения 1.4.0 и корень установки.
+/// Каталог данных 1.4.0 и корень установки.
 ///
-/// Варианты: сам каталог `resources\app`; `<каталог>\resources\app`; данные
-/// прямо в каталоге. Кандидат подтверждается `jsons`, `mainTemp` или `backups`.
+/// Кандидат — каталог установки, `resources\app`, `.vite\build` или сам каталог
+/// данных. Каталог с `jsons\config.json` принимается сразу, остальные —
+/// по `jsons`, `mainTemp` или `backups`.
 fn locate(path: &Path) -> Option<(PathBuf, PathBuf)> {
-	if is_named(path, "app")
-		&& let Some(resources) = path.parent().filter(|parent| is_named(parent, "resources"))
-	{
-		let install = resources.parent()?.to_path_buf();
+	let dirs = data_dirs(path);
 
-		return confirmed(path.to_path_buf(), install);
+	for dir in &dirs {
+		if dir.join("jsons").join("config.json").is_file() {
+			return Some((dir.clone(), install_root(path)));
+		}
 	}
 
-	let nested = path.join("resources").join("app");
+	let data = dirs.into_iter().find(|dir| confirmed(dir))?;
 
-	if nested.is_dir() {
-		return confirmed(nested, path.to_path_buf());
-	}
-
-	let install = path
-		.parent()
-		.filter(|parent| is_named(parent, "resources"))
-		.and_then(Path::parent)
-		.map_or_else(|| path.to_path_buf(), Path::to_path_buf);
-
-	confirmed(path.to_path_buf(), install)
+	Some((data, install_root(path)))
 }
 
-/// Подтверждает каталог приложения: есть `jsons\config.json` или каталог данных.
-fn confirmed(app: PathBuf, install: PathBuf) -> Option<(PathBuf, PathBuf)> {
-	let jsons = app.join("jsons");
+/// Каталоги данных 1.4.0 внутри кандидата, в порядке проверки.
+///
+/// Сборка 1.4.0 (electron-forge + vite) держит `jsons`, `backups` и `mainTemp`
+/// рядом с main-скриптом в `resources\app\.vite\build`; ранние сборки — прямо
+/// в `resources\app`, портативные — рядом с exe в выбранном каталоге.
+fn data_dirs(path: &Path) -> Vec<PathBuf> {
+	let mut dirs = Vec::new();
+	let app = if is_named(path, "app") {
+		path.to_path_buf()
+	} else {
+		path.join("resources").join("app")
+	};
 
-	if jsons.join("config.json").is_file()
-		|| jsons.is_dir()
+	push_dir(&mut dirs, path.to_path_buf());
+	push_dir(&mut dirs, path.join(".vite").join("build"));
+	push_dir(&mut dirs, app.join(".vite").join("build"));
+	push_dir(&mut dirs, app);
+
+	// Выбран сам каталог `jsons`.
+	if is_named(path, "jsons")
+		&& let Some(parent) = path.parent()
+	{
+		push_dir(&mut dirs, parent.to_path_buf());
+	}
+
+	dirs
+}
+
+/// Добавляет каталог-кандидат, если его ещё нет.
+fn push_dir(dirs: &mut Vec<PathBuf>, dir: PathBuf) {
+	if !dirs.contains(&dir) {
+		dirs.push(dir);
+	}
+}
+
+/// Корень установки: каталог над `resources` с подкаталогом `app`, иначе сам
+/// кандидат.
+fn install_root(path: &Path) -> PathBuf {
+	for ancestor in path.ancestors() {
+		if is_named(ancestor, "resources") && ancestor.join("app").is_dir() {
+			return ancestor
+				.parent()
+				.map_or_else(|| path.to_path_buf(), Path::to_path_buf);
+		}
+	}
+
+	path.to_path_buf()
+}
+
+/// Подтверждает каталог данных: есть `jsons\config.json` или каталог данных.
+fn confirmed(app: &Path) -> bool {
+	app.join("jsons").join("config.json").is_file()
+		|| app.join("jsons").is_dir()
 		|| app.join("mainTemp").is_dir()
 		|| app.join("backups").is_dir()
-	{
-		Some((app, install))
-	} else {
-		None
-	}
 }
 
 /// Совпадает ли имя последнего элемента пути (без учёта регистра).

@@ -81,8 +81,10 @@ cargo test --manifest-path src-tauri/Cargo.toml -p sxmle-app
 ### Фикстура `legacy_dir`
 
 Для импорта 1.4.0 нужен каталог, похожий на установку 1.4.0. Unit-тесты собирают его
-хелпером `legacy_dir(root)` (по образцу `test_support.rs`), интеграционные —
-`Workspace::new` в `crates/app/tests/legacy.rs` (каталог 1.4.0 и каталог данных 2.0.0):
+хелперами `legacy_dir(root)` (старая раскладка: данные в `resources/app`) и
+`legacy_vite_dir(root)` (поставка 1.4.0: данные в `resources/app/.vite/build`) по образцу
+`test_support.rs`, интеграционные — `Workspace::new` в `crates/app/tests/legacy.rs`
+(каталог 1.4.0 и каталог данных 2.0.0):
 
 * `jsons/config.json` — настройки 1.4.0: `version`, `buildType`, `lang`, `initialPath`,
   переключатели, `optimizeUnpack`;
@@ -175,8 +177,10 @@ cargo test --manifest-path src-tauri/Cargo.toml -p sxmle-app
   мода в `skipped`; настройки не перезаписываются при заданном архиве, `openWhatsNew`
   включается, несуществующий архив не подставляется, язык приводится к верхнему
   регистру, неизвестный язык игнорируется; `probe` принимает корень установки,
-  `resources\app` и каталог приложения, но отвергает посторонний; `scan` дедуплицирует
-  один каталог; `copy_backup` не перезаписывает и убирает `.part` при ошибке.
+  `resources\app`, `resources\app\.vite\build`, сам `.vite\build`, `jsons` и каталог
+  приложения, но отвергает посторонний; `read` читает данные сборки vite; `scan`
+  дедуплицирует один каталог и находит установленную 1.4.0; `copy_backup` не
+  перезаписывает и убирает `.part` при ошибке.
 * `crates/app/tests/legacy.rs` — импорт в пустой каталог, импорт в непустой
   не перезаписывает существующие данные, повторный импорт без дублей,
   `previous_initial` виден `recovery::candidates`, отсутствующий архив оставляет

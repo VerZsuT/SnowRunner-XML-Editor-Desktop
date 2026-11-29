@@ -756,7 +756,7 @@ export type InputAreas = {
 
 /**  Найденный каталог 1.4.0. */
 export type LegacyCandidateDto = {
-	/**  Каталог приложения (`resources\app`). */
+	/**  Каталог данных 1.4.0 (`resources\app\.vite\build`). */
 	path: string,
 	/**  Корень установки (`unins000.exe` рядом с `resources`). */
 	installRoot: string,
