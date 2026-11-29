@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use sxmle_app::actions::{Crane, Trailer};
 use sxmle_app::archive;
 use sxmle_app::changes::{self, FieldMap};
-use sxmle_app::documents::{Document, DocumentInfo, DocumentKind, MutationResult, SaveResult};
+use sxmle_app::documents::{
+	DefaultsReport, Document, DocumentInfo, DocumentKind, MutationResult, SaveResult,
+};
 use sxmle_app::editable;
 use sxmle_app::integrity::{self, ArchiveState};
 use sxmle_app::lists::{EditedDocument, EditedFile};
@@ -28,7 +30,7 @@ use crate::state::AppState;
 
 /// Элемент документа по имени.
 fn element<'a>(document: &'a Document, name: &str) -> AppResult<&'a Element> {
-	document.document().element(name).ok_or_else(|| {
+	document.view().element(name).ok_or_else(|| {
 		CommandError::not_found(format!("{}: элемент {name}", document.info().archive_name))
 	})
 }
@@ -114,7 +116,7 @@ pub fn document_engines(state: State<'_, AppState>, doc_id: String) -> AppResult
 	let documents = state.documents();
 	let document = documents.get(&doc_id)?;
 
-	Ok(Engine::list(document.document(), document.templates()))
+	Ok(Engine::list(document.view(), document.templates()))
 }
 
 /// Модели коробок передач из открытого документа.
@@ -124,7 +126,7 @@ pub fn document_gearboxes(state: State<'_, AppState>, doc_id: String) -> AppResu
 	let documents = state.documents();
 	let document = documents.get(&doc_id)?;
 
-	Ok(Gearbox::list(document.document(), document.templates()))
+	Ok(Gearbox::list(document.view(), document.templates()))
 }
 
 /// Наборы подвесок из открытого документа.
@@ -137,10 +139,7 @@ pub fn document_suspensions(
 	let documents = state.documents();
 	let document = documents.get(&doc_id)?;
 
-	Ok(SuspensionSet::list(
-		document.document(),
-		document.templates(),
-	))
+	Ok(SuspensionSet::list(document.view(), document.templates()))
 }
 
 /// Лебёдки из открытого документа.
@@ -150,7 +149,7 @@ pub fn document_winches(state: State<'_, AppState>, doc_id: String) -> AppResult
 	let documents = state.documents();
 	let document = documents.get(&doc_id)?;
 
-	Ok(Winch::list(document.document(), document.templates()))
+	Ok(Winch::list(document.view(), document.templates()))
 }
 
 /// Набор шин и дисков из открытого документа.
@@ -160,7 +159,7 @@ pub fn document_wheels(state: State<'_, AppState>, doc_id: String) -> AppResult<
 	let documents = state.documents();
 	let document = documents.get(&doc_id)?;
 
-	Wheels::from_document(document.document(), document.templates())
+	Wheels::from_document(document.view(), document.templates())
 		.ok_or_else(|| missing(document, "TruckWheels"))
 }
 
@@ -171,7 +170,7 @@ pub fn document_wheel(state: State<'_, AppState>, doc_id: String) -> AppResult<W
 	let documents = state.documents();
 	let document = documents.get(&doc_id)?;
 
-	Wheel::from_document(document.document(), document.templates())
+	Wheel::from_document(document.view(), document.templates())
 		.ok_or_else(|| missing(document, "TruckWheel"))
 }
 
@@ -182,7 +181,7 @@ pub fn document_addon(state: State<'_, AppState>, doc_id: String) -> AppResult<T
 	let documents = state.documents();
 	let document = documents.get(&doc_id)?;
 
-	TruckAddon::from_document(document.document(), document.templates())
+	TruckAddon::from_document(document.view(), document.templates())
 		.ok_or_else(|| missing(document, "TruckAddon"))
 }
 
@@ -621,22 +620,25 @@ pub fn document_defaults(
 	Ok(defaults::values(document.info()))
 }
 
-/// Сбрасывает поля документа к значениям из выгрузки 1.4.0.
+/// Сбрасывает поля документа к значениям игры из встроенной выгрузки.
 #[tauri::command]
 #[specta::specta]
 pub fn reset_document_defaults(
 	state: State<'_, AppState>,
 	doc_id: String,
-) -> AppResult<MutationResult> {
-	let values = {
+) -> AppResult<DefaultsReport> {
+	let (values, authoritative) = {
 		let documents = state.documents();
 		let document = documents.get(&doc_id)?;
 
-		defaults::attributes(document.info())
+		(
+			defaults::attributes(document.info()),
+			defaults::authoritative(document.info()),
+		)
 	};
 	let mut documents = state.documents();
 
-	Ok(documents.apply_defaults(&doc_id, &values)?)
+	Ok(documents.apply_defaults(&doc_id, &values, authoritative)?)
 }
 
 /// Ошибка отсутствия корневого элемента документа.

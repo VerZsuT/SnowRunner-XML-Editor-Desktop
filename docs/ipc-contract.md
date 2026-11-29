@@ -171,7 +171,7 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 | `save_all_documents` | `force?` | `SaveResult[]` |
 | `reset_document` | `docId` | `DocumentInfo` (перечитать с диска) |
 | `document_defaults` | `docId` | `DefaultValue[]` |
-| `reset_document_defaults` | `docId` | `MutationResult` |
+| `reset_document_defaults` | `docId` | `DefaultsReport` |
 | `export_epf` | `docId`, `path` | `EpfExportReport` |
 | `import_epf` | `docId`, `path` | `EpfImportReport` |
 | `watch_documents` | `paths` | — |
@@ -189,9 +189,21 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 файлов проверяют отпечаток `initial.pak`: при `changed`/`unknown` возвращается
 `archiveChanged`, документы и флаг `dirty` не меняются. Модовые документы не блокируются.
 
-`document_defaults` отдаёт значения из встроенной выгрузки 1.4.0 для файла документа;
-`reset_document_defaults` применяет их ко всем найденным путям за одну мутацию и ставит
-`dirty`. `reset_document` по-прежнему отбрасывает правки, перечитывая файл с диска.
+`document_defaults` отдаёт значения из встроенной выгрузки v2 для файла документа;
+`reset_document_defaults` применяет их ко всем найденным путям за одну мутацию и возвращает
+`DefaultsReport`:
+
+| Поле | Значение |
+|---|---|
+| `docId` | документ, к которому применён сброс |
+| `revision` | версия после сброса; растёт только при `changed > 0` |
+| `dirty` | несохранённые правки; ставится только при `changed > 0` |
+| `changed` | сколько атрибутов записано новым значением; совпавшие не считаются |
+| `total` | сколько значений выгрузки относится к файлу; `0` — умолчаний нет |
+| `authoritative` | выгрузка v2 содержит файл; только тогда снимается метка «изменён» |
+
+Отсутствующие в документе пути пропускаются. `reset_document` по-прежнему отбрасывает
+правки, перечитывая файл с диска.
 
 ### Восстановление после обновления игры
 

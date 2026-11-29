@@ -3440,6 +3440,7 @@ name = "sxmle-app"
 version = "2.0.0"
 dependencies = [
  "crc32fast",
+ "flate2",
  "reqwest",
  "serde",
  "serde_json",

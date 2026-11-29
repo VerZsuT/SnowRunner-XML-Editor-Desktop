@@ -28,6 +28,6 @@ pub use format::{FormatPolicy, LineEnding};
 pub use model::{Attribute, Element, Node, Quote, XmlDeclaration, XmlDocument};
 pub use parse::{parse, parse_bytes};
 pub use selector::{
-	SelectorError, add_element, move_element, remove_element, resolve, resolve_mut, set_attr,
-	set_text, walk_element, walk_paths,
+	SelectorError, add_element, ensure_path, move_element, remove_element, resolve, resolve_mut,
+	set_attr, set_text, walk_element, walk_paths,
 };

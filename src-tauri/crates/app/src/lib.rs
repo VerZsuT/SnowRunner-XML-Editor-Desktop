@@ -4,6 +4,7 @@ pub mod actions;
 pub mod archive;
 pub mod changes;
 pub mod config;
+pub mod defaults;
 pub mod documents;
 pub mod editable;
 pub mod epf;

@@ -46,22 +46,31 @@ fn friction_areas() -> InputAreas {
 impl BaseWheelFriction {
 	/// Читает элемент WheelFriction.
 	pub fn read(reader: &AttrReader<'_>) -> Self {
-		let friction = |name: &str, key: &str| {
+		let friction = |name: &str, key: &str, min: f64| {
 			reader
 				.float(name, Some(1.0))
 				.label(key.to_owned())
 				.desc(format!("{key}Desc"))
-				.limit(Limit::new(Some(0.1), Some(10.0), false))
+				.limit(Limit::new(Some(min), Some(10.0), false))
 				.areas(friction_areas())
 		};
+		let body_friction = friction("BodyFriction", "wheelFriction.bodyFriction", 0.1);
+		// Дорога по умолчанию наследует трение с грунтом (§12.3).
+		let asphalt_default = body_friction.resolved().copied().unwrap_or(1.0);
 
 		Self {
-			body_friction: friction("BodyFriction", "wheelFriction.bodyFriction"),
-			body_friction_asphalt: friction(
-				"BodyFrictionAsphalt",
-				"wheelFriction.bodyFrictionAsphalt",
+			body_friction,
+			body_friction_asphalt: reader
+				.float("BodyFrictionAsphalt", Some(asphalt_default))
+				.label("wheelFriction.bodyFrictionAsphalt")
+				.desc("wheelFriction.bodyFrictionAsphaltDesc")
+				.limit(Limit::new(Some(0.1), Some(10.0), false))
+				.areas(friction_areas()),
+			substance_friction: friction(
+				"SubstanceFriction",
+				"wheelFriction.substanceFriction",
+				0.0,
 			),
-			substance_friction: friction("SubstanceFriction", "wheelFriction.substanceFriction"),
 			is_ignore_ice: reader
 				.boolean("IsIgnoreIce", Some(false))
 				.label("wheelFriction.isIgnoreIce")
@@ -284,3 +293,6 @@ impl Wheel {
 			.map(|element| Self::read(&AttrReader::root(element, templates)))
 	}
 }
+
+#[cfg(test)]
+mod tests;

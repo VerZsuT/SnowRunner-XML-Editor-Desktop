@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::Serialize;
 use specta::Type;
@@ -11,6 +12,7 @@ use sxmle_domain::game::attributes::AttrReader;
 use sxmle_domain::game::entities::{
 	Engine, Gearbox, SuspensionSet, Truck, TruckAddon, Wheel, Wheels, Winch,
 };
+use sxmle_domain::game::inherit;
 use sxmle_domain::game::templates::Templates;
 use sxmle_domain::xml::{Element, XmlDocument, XmlError, parse_bytes};
 
@@ -134,6 +136,34 @@ pub struct AddonFile {
 	pub mod_name: Option<String>,
 }
 
+/// Кэш чтения при построении эффективных видов списков.
+#[derive(Debug, Default)]
+struct ViewSources {
+	/// Содержимое родительских файлов `_parent` по пути.
+	parents: HashMap<PathBuf, Option<Vec<u8>>>,
+	/// Разобранные файлы `_templates` по имени без расширения.
+	templates: HashMap<String, Option<Arc<XmlDocument>>>,
+}
+
+impl ViewSources {
+	/// Разобранный файл `_templates`; один файл разбирается один раз на список.
+	fn template(&mut self, dir: &Path, name: &str) -> Option<Arc<XmlDocument>> {
+		if let Some(cached) = self.templates.get(name) {
+			return cached.clone();
+		}
+
+		let document = fs::read(dir.join(format!("{name}.xml")))
+			.ok()
+			.and_then(|bytes| parse_bytes(&bytes).ok())
+			.map(Arc::new);
+		let value = document.clone();
+
+		self.templates.insert(name.to_owned(), document);
+
+		value
+	}
+}
+
 /// Файлы игры и порядок их поиска.
 #[derive(Debug, Clone)]
 pub struct GameFiles {
@@ -202,8 +232,16 @@ impl GameFiles {
 	/// Для файла мода имя записи считается от каталога мода, даже если мод
 	/// не является активным: так аддон, открытый из списка, пишется в свой архив.
 	pub fn archive_name(&self, path: &Path) -> String {
-		let relative = self
-			.mod_name
+		self.relative_name(path)
+			.components()
+			.map(|component| component.as_os_str().to_string_lossy().into_owned())
+			.collect::<Vec<_>>()
+			.join("\\")
+	}
+
+	/// Путь файла относительно корня данных: активного мода, любого мода или игры.
+	fn relative_name<'a>(&self, path: &'a Path) -> &'a Path {
+		self.mod_name
 			.as_ref()
 			.and_then(|name| path.strip_prefix(self.dirs.mods.join(name)).ok())
 			.or_else(|| {
@@ -212,13 +250,120 @@ impl GameFiles {
 					.find_map(|name| path.strip_prefix(self.dirs.mods.join(name)).ok())
 			})
 			.or_else(|| path.strip_prefix(&self.dirs.root).ok())
-			.unwrap_or(path);
+			.unwrap_or(path)
+	}
 
-		relative
+	/// Папка документа внутри `classes` (например `trucks/addons`).
+	///
+	/// Работает для базы (`[media]/classes`), DLC (`[media]/_dlc/<dlc>/classes`)
+	/// и модов (`classes` относительно каталога мода).
+	pub fn class_folder(&self, path: &Path) -> Option<String> {
+		let relative = self.relative_name(path);
+		let components: Vec<String> = relative
 			.components()
 			.map(|component| component.as_os_str().to_string_lossy().into_owned())
-			.collect::<Vec<_>>()
-			.join("\\")
+			.collect();
+		let index = components
+			.iter()
+			.rposition(|component| component == "classes")?;
+		let end = components.len().checked_sub(1)?;
+
+		if index + 1 > end {
+			return None;
+		}
+
+		let folder = &components[index + 1..end];
+
+		if folder.is_empty()
+			|| folder
+				.iter()
+				.any(|component| component == "." || component == "..")
+		{
+			return None;
+		}
+
+		Some(folder.join("/"))
+	}
+
+	/// Путь родительского файла `_parent`: папка документа, затем поиск по классам.
+	fn parent_path(&self, path: &Path, name: &str) -> Option<PathBuf> {
+		if !is_file_stem(name) {
+			return None;
+		}
+
+		let folder = self.class_folder(path)?;
+		let local = path.parent()?.join(format!("{name}.xml"));
+
+		if local.is_file() {
+			return Some(local);
+		}
+
+		self.resolve(&folder, name)
+	}
+
+	/// Содержимое родительского файла `_parent`.
+	pub fn parent_source(&self, path: &Path, name: &str) -> Option<Vec<u8>> {
+		fs::read(self.parent_path(path, name)?).ok()
+	}
+
+	/// Цепочка `_parent` документа; для документа без `_parent` — один элемент.
+	pub fn chain(&self, path: &Path, document: &XmlDocument) -> Vec<XmlDocument> {
+		self.chain_cached(path, document, &mut HashMap::new())
+	}
+
+	/// Цепочка `_parent` с кэшем прочитанных файлов предков.
+	fn chain_cached(
+		&self,
+		path: &Path,
+		document: &XmlDocument,
+		parents: &mut HashMap<PathBuf, Option<Vec<u8>>>,
+	) -> Vec<XmlDocument> {
+		inherit::chain(document, &mut |name| {
+			self.parent_source_cached(path, name, parents)
+		})
+	}
+
+	/// Содержимое родительского файла с кэшем: один файл читается один раз.
+	fn parent_source_cached(
+		&self,
+		path: &Path,
+		name: &str,
+		parents: &mut HashMap<PathBuf, Option<Vec<u8>>>,
+	) -> Option<Vec<u8>> {
+		let found = self.parent_path(path, name)?;
+
+		parents
+			.entry(found.clone())
+			.or_insert_with(|| fs::read(&found).ok())
+			.clone()
+	}
+
+	/// Эффективный вид файла для списков: предки `_parent` и развёрнутые шаблоны.
+	fn effective_view(
+		&self,
+		path: &Path,
+		document: &XmlDocument,
+		sources: &mut ViewSources,
+	) -> XmlDocument {
+		let chain = self.chain_cached(path, document, &mut sources.parents);
+		let parent_view = if chain.len() > 1 {
+			inherit::merge_all(&chain[..chain.len() - 1])
+		} else {
+			None
+		};
+		let mut view = parent_view.map_or_else(
+			|| document.clone(),
+			|parent| inherit::merge_one(&parent, document),
+		);
+		let templates = Templates::from_documents_with(&chain, &mut |name| {
+			sources.template(&self.dirs.templates, name)
+		});
+
+		if let Some(templates) = templates {
+			inherit::expand_templates(&mut view, &templates);
+		}
+
+		view
 	}
 
 	/// Источник файла: DLC и мод, в каталогах которых он лежит.
@@ -254,22 +399,10 @@ impl GameFiles {
 
 	/// Шаблоны документа: читает `_templates/<name>.xml`.
 	pub fn templates(&self, document: &XmlDocument) -> Option<Templates> {
-		self.templates_cached(document, &mut HashMap::new())
-	}
-
-	/// Шаблоны документа с кэшем уже прочитанных файлов.
-	fn templates_cached(
-		&self,
-		document: &XmlDocument,
-		cache: &mut HashMap<String, Option<Vec<u8>>>,
-	) -> Option<Templates> {
 		let dir = &self.dirs.templates;
 
 		Templates::from_document(document, &mut |name| {
-			cache
-				.entry(name.to_owned())
-				.or_insert_with(|| fs::read(dir.join(format!("{name}.xml"))).ok())
-				.clone()
+			fs::read(dir.join(format!("{name}.xml"))).ok()
 		})
 	}
 
@@ -279,22 +412,29 @@ impl GameFiles {
 	/// Нечитаемые файлы и отсутствующие каталоги DLC и модов пропускаются.
 	pub fn vehicle_files(&self, trailers: bool) -> io::Result<Vec<VehicleFile>> {
 		let mut files = Vec::new();
-		let mut cache = HashMap::new();
+		let mut sources = ViewSources::default();
 
 		self.collect_vehicles(
 			&self.dirs.classes,
 			trailers,
 			None,
 			None,
-			&mut cache,
+			&mut sources,
 			&mut files,
 		)?;
 
 		for dlc in &self.dlcs {
 			let classes = self.dirs.dlc.join(dlc).join("classes");
 
-			self.collect_vehicles(&classes, trailers, Some(dlc), None, &mut cache, &mut files)
-				.ok();
+			self.collect_vehicles(
+				&classes,
+				trailers,
+				Some(dlc),
+				None,
+				&mut sources,
+				&mut files,
+			)
+			.ok();
 		}
 
 		for mod_name in read_dirs(&self.dirs.mods) {
@@ -305,7 +445,7 @@ impl GameFiles {
 				trailers,
 				None,
 				Some(&mod_name),
-				&mut cache,
+				&mut sources,
 				&mut files,
 			)
 			.ok();
@@ -328,7 +468,7 @@ impl GameFiles {
 		trailers: bool,
 		dlc: Option<&str>,
 		mod_name: Option<&str>,
-		cache: &mut HashMap<String, Option<Vec<u8>>>,
+		sources: &mut ViewSources,
 		files: &mut Vec<VehicleFile>,
 	) -> io::Result<()> {
 		let dir = classes.join(if trailers {
@@ -347,10 +487,15 @@ impl GameFiles {
 			let Ok(document) = self.read_document(&path) else {
 				continue;
 			};
-			let Some(element) = document.element("Truck") else {
+			// Список показывает унаследованные по `_parent` и шаблонам значения.
+			let view = self.effective_view(&path, &document, sources);
+			let Some(element) = view.element("Truck") else {
 				continue;
 			};
-			let templates = self.templates_cached(&document, cache);
+			let templates =
+				Templates::from_documents_with(std::slice::from_ref(&document), &mut |name| {
+					sources.template(&self.dirs.templates, name)
+				});
 			let reader = AttrReader::root(element, templates.as_ref());
 
 			if (reader.string("Type", Some("Truck")).value.as_deref() == Some("Trailer"))
@@ -395,6 +540,7 @@ impl GameFiles {
 		let installed = self.installed_addon_types(truck);
 		let mut candidates = Vec::new();
 		let mut seen = HashSet::new();
+		let mut sources = ViewSources::default();
 
 		self.collect_addon_dir(
 			&self
@@ -445,7 +591,9 @@ impl GameFiles {
 			let Ok(document) = self.read_document(&path) else {
 				continue;
 			};
-			let Some(element) = document.element("TruckAddon") else {
+			// Сокет установки и название аддона бывают в родительском файле.
+			let view = self.effective_view(&path, &document, &mut sources);
+			let Some(element) = view.element("TruckAddon") else {
 				continue;
 			};
 			let Some(name) = path.file_stem() else {

@@ -1,5 +1,7 @@
 //! Тесты модуля `documents`: реестр документов, мутации и сохранение.
 
+use std::collections::BTreeMap;
+
 use super::*;
 use crate::game::GameDirs;
 
@@ -112,28 +114,43 @@ fn значения_по_умолчанию_не_помечают_докумен
 		.open(&files, DocumentKind::Truck, "truck")
 		.unwrap();
 
-	let same = HashMap::from([(
+	let same = BTreeMap::from([(
 		"/Truck/TruckData".to_owned(),
-		HashMap::from([("FuelCapacity".to_owned(), "200".to_owned())]),
+		BTreeMap::from([("FuelCapacity".to_owned(), "200".to_owned())]),
 	)]);
-	let result = documents.apply_defaults("doc-1", &same).unwrap();
+	let result = documents.apply_defaults("doc-1", &same, true).unwrap();
 
 	assert_eq!(result.revision, 0);
 	assert!(!result.dirty);
+	assert_eq!(result.changed, 0);
+	assert_eq!(result.total, 1);
+	assert!(result.authoritative);
 
-	let changed = HashMap::from([(
+	let changed = BTreeMap::from([(
 		"/Truck/TruckData".to_owned(),
-		HashMap::from([("FuelCapacity".to_owned(), "300".to_owned())]),
+		BTreeMap::from([("FuelCapacity".to_owned(), "300".to_owned())]),
 	)]);
-	let result = documents.apply_defaults("doc-1", &changed).unwrap();
+	let result = documents.apply_defaults("doc-1", &changed, true).unwrap();
 
 	assert_eq!(result.revision, 1);
 	assert!(result.dirty);
+	assert_eq!(result.changed, 1);
+	assert_eq!(result.total, 1);
 
-	let result = documents.apply_defaults("doc-1", &changed).unwrap();
+	let result = documents.apply_defaults("doc-1", &changed, true).unwrap();
 
 	assert_eq!(result.revision, 1);
 	assert!(result.dirty);
+	assert_eq!(result.changed, 0, "повторный сброс идемпотентен");
+
+	let missing = documents
+		.apply_defaults("doc-1", &BTreeMap::new(), false)
+		.unwrap();
+
+	assert_eq!(missing.total, 0);
+	assert_eq!(missing.changed, 0);
+	assert!(!missing.authoritative);
+	assert_eq!(missing.revision, 1, "версия без изменений не растёт");
 
 	let _ = fs::remove_dir_all(&dir);
 }
@@ -419,23 +436,23 @@ fn кэширует_файлы_шаблонов() {
 
 	cache.set_dir(&templates_dir);
 
-	assert!(cache.load("trucks").is_some());
+	assert!(cache.document("trucks").is_some());
 
 	fs::remove_file(templates_dir.join("trucks.xml")).unwrap();
 
 	// Файл уже прочитан: удаление не сбрасывает кэш.
-	assert!(cache.load("trucks").is_some());
+	assert!(cache.document("trucks").is_some());
 	// Отсутствие файла тоже кэшируется.
-	assert!(cache.load("missing").is_none());
+	assert!(cache.document("missing").is_none());
 
 	fs::write(templates_dir.join("missing.xml"), "<_templates />").unwrap();
 
-	assert!(cache.load("missing").is_none());
+	assert!(cache.document("missing").is_none());
 
 	cache.set_dir(&dir);
 
 	// Смена каталога шаблонов сбрасывает кэш.
-	assert!(cache.load("trucks").is_none());
+	assert!(cache.document("trucks").is_none());
 
 	let _ = fs::remove_dir_all(&dir);
 }

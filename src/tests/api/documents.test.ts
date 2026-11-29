@@ -1,6 +1,6 @@
 import type { DocumentClient } from '@/api/documents'
 import { DocumentSession } from '@/api/documents'
-import type { DocumentInfo, EpfExportReport, EpfImportReport, MutationResult } from '@/api/bindings'
+import type { DefaultsReport, DocumentInfo, EpfExportReport, EpfImportReport, MutationResult } from '@/api/bindings'
 import { describe, expect, it, vi } from 'vitest'
 
 /** Сведения об открытом документе. */
@@ -21,6 +21,18 @@ function info(revision = 0, dirty = false): DocumentInfo {
 /** Результат мутации. */
 function mutation(revision: number, value: string | null = null): MutationResult {
 	return { docId: 'doc-1', revision, selector: '/Truck/TruckData', value, dirty: true }
+}
+
+/** Отчёт о сбросе параметров к значениям игры. */
+function defaultsReport(changed = 1, total = 3): DefaultsReport {
+	return {
+		docId: 'doc-1',
+		revision: 1,
+		dirty: true,
+		changed,
+		total,
+		authoritative: true
+	}
 }
 
 /** Отчёт об экспорте. */
@@ -61,7 +73,7 @@ function createClient(overrides: Partial<DocumentClient> = {}): DocumentClient {
 		save: vi.fn(async () => ({ docId: 'doc-1', path: 'ank_mk38.xml', bytes: 100, revision: 0 })),
 		saveAll: vi.fn(async () => []),
 		readDefaults: vi.fn(async () => []),
-		resetDefaults: vi.fn(async () => mutation(1)),
+		resetDefaults: vi.fn(async () => defaultsReport()),
 		reset: vi.fn(async () => info(5)),
 		exportEpf: vi.fn(async () => exportReport()),
 		importEpf: vi.fn(async () => importReport(1)),
@@ -158,6 +170,31 @@ describe('DocumentSession', () => {
 		session.markSaved(7)
 
 		expect(session.revision).toBe(7)
+		expect(session.dirty).toBe(false)
+	})
+
+	it('сброс к значениям игры обновляет сессию из отчёта', async () => {
+		const resetDefaults = vi.fn(async () => ({ ...defaultsReport(2, 5), revision: 4 }))
+		const client = createClient({ resetDefaults })
+		const session = new DocumentSession(info(1), client)
+
+		const report = await session.resetDefaults()
+
+		expect(resetDefaults).toHaveBeenCalledWith('doc-1')
+		expect(report.changed).toBe(2)
+		expect(report.total).toBe(5)
+		expect(session.revision).toBe(4)
+		expect(session.dirty).toBe(true)
+	})
+
+	it('сброс без изменений не помечает документ изменённым', async () => {
+		const client = createClient({ resetDefaults: vi.fn(async () => ({ ...defaultsReport(0, 5), dirty: false })) })
+		const session = new DocumentSession(info(2, false), client)
+
+		const report = await session.resetDefaults()
+
+		expect(report.changed).toBe(0)
+		expect(session.revision).toBe(1)
 		expect(session.dirty).toBe(false)
 	})
 

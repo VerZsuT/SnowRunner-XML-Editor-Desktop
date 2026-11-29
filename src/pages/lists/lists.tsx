@@ -1,6 +1,6 @@
 import { AppstoreOutlined, FilterOutlined, MenuOutlined } from '@ant-design/icons'
 import { LOCALES } from '@/utilities/localization'
-import { unpackInitial } from '@/api/archive'
+import { isArchiveChanged, unpackInitial } from '@/api/archive'
 import type { GameTexts, VehicleFile } from '@/api/bindings'
 import type { UserLists } from '@/api/lists'
 import { loadUserLists, toggleFavorite as toggleFavoriteFile, unmarkEdited } from '@/api/lists'
@@ -9,6 +9,7 @@ import { invalidateGameTexts, loadGameTexts, translate } from '@/api/texts'
 import { applyConfig, fromConfigDto, useConfig } from '@/config'
 import type { VehicleCategory } from '@/api/vehicles'
 import { listVehicles } from '@/api/vehicles'
+import { useArchiveGuard } from '@/components/archive-guard'
 import { Header } from '@/components/header'
 import { open } from '@tauri-apps/plugin-dialog'
 import { formatString, prettyString } from '@/utilities/strings'
@@ -69,6 +70,7 @@ export function ListsPage({
 	mods
 }: ListsPageProps) {
 	const { message, modal } = AntApp.useApp()
+	const { reportChanged } = useArchiveGuard()
 	const ui = useConfig()
 	// Тексты читаются из состояния: смена языка видна без перезагрузки окна.
 	const texts = LOCALES[ui.lang].lists
@@ -300,13 +302,32 @@ export function ListsPage({
 			okButtonProps: { danger: true },
 			onOk: async () => {
 				try {
-					await actions.reset(target(file))
-					await unmark(file.name).catch(() => false)
-					message.success(texts.resetDone)
+					const report = await actions.reset(target(file))
+
+					// Метка снимается только для файла, который есть в актуальной
+					// выгрузке: иначе сброс мог ничего не записать.
+					if (report.authoritative) {
+						await unmark(file.name).catch(() => false)
+					}
+
+					if (report.changed > 0) {
+						message.success(formatString(texts.resetCount, String(report.changed)))
+					} else if (report.total > 0) {
+						message.info(texts.resetAlready)
+					} else if (file.modName !== null) {
+						message.warning(texts.resetEmptyMod)
+					} else {
+						message.warning(texts.resetEmpty)
+					}
+
 					invalidateVehicles(load, category)
 					setReload(value => value + 1)
 				} catch (reason) {
-					message.error(toMessage(reason))
+					if (isArchiveChanged(reason)) {
+						reportChanged()
+					} else {
+						message.error(toMessage(reason))
+					}
 				}
 			}
 		})

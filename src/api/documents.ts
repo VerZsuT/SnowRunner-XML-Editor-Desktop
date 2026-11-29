@@ -11,6 +11,7 @@ import type {
 	AttrDescriptor,
 	Crane,
 	DefaultValue,
+	DefaultsReport,
 	DocumentInfo,
 	DocumentKind,
 	Engine,
@@ -106,8 +107,8 @@ export interface DocumentClient {
 	/** Значения по умолчанию полей документа. */
 	readDefaults(docId: string): Promise<DefaultValue[]>
 
-	/** Сбрасывает поля документа к значениям по умолчанию. */
-	resetDefaults(docId: string): Promise<MutationResult>
+	/** Сбрасывает поля документа к значениям игры. */
+	resetDefaults(docId: string): Promise<DefaultsReport>
 
 	/** Читает документ заново с диска. */
 	reset(docId: string): Promise<DocumentInfo>
@@ -411,14 +412,14 @@ export class DocumentSession {
 		return this.client.readDefaults(this.docId)
 	}
 
-	/** Сбрасывает поля документа к значениям из файла defaults. */
-	resetDefaults(): Promise<MutationResult> {
+	/** Сбрасывает поля документа к значениям игры. */
+	resetDefaults(): Promise<DefaultsReport> {
 		return this.enqueue(async () => {
-			const result = await this.client.resetDefaults(this.docId)
+			const report = await this.client.resetDefaults(this.docId)
 
-			this.update(result)
+			this.update({ revision: report.revision, dirty: report.dirty })
 
-			return result
+			return report
 		})
 	}
 

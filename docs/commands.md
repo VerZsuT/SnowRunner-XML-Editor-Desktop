@@ -89,12 +89,23 @@ git diff --exit-code src/api/bindings.ts
 
 ## Значения по умолчанию
 
-Выгрузка 1.4.0 для сброса полей встроена в бинарник (`src-tauri/assets/defaults.json.gz`).
-Пересобрать её:
+Выгрузка значений игры (формат v2) встроена в бинарник (`src-tauri/assets/defaults.json.gz`).
+Её собирает офлайн-генератор `sxmle-app` из **чистого** `initial.pak` последней версии игры;
+других параметров нет, версия игры не принимается:
 
 ```powershell
-node scripts/import-defaults.mjs                  # источник — тег v1.4.0
-node scripts/import-defaults.mjs path/to/defaults.ts
+cargo run --manifest-path src-tauri/Cargo.toml -p sxmle-app --bin defaults -- `
+  --archive initialpak/initial_original_latest.pak `
+  --out src-tauri/assets/defaults.json.gz
+```
+
+Генератор печатает `meta`, разбивку по видам, число пропущенных одиночных колёс и правила
+без значений; при ошибке возвращает ненулевой код. Бин в поставку и установщик не входит.
+`initialpak/` в git нет: архив берётся локально, чистый, не пересобранный редактором.
+После изменения DTO команд (`DefaultsReport` и др.) пересоберите типы:
+
+```powershell
+npm run typegen
 ```
 
 ## Проверки

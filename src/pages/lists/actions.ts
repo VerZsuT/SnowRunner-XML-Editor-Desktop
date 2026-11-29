@@ -1,3 +1,4 @@
+import type { DefaultsReport } from '@/api/bindings'
 import type { DocumentClient } from '@/api/documents'
 import { DocumentSession, documentClient } from '@/api/documents'
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
@@ -22,8 +23,8 @@ export interface VehicleActions {
 	/** Импортирует параметры из `.epf` и записывает файл; `null` — отмена. */
 	import(target: VehicleTarget): Promise<number | null>
 
-	/** Сбрасывает правки файла и записывает его заново. */
-	reset(target: VehicleTarget): Promise<void>
+	/** Сбрасывает параметры файла к значениям игры и записывает его при изменениях. */
+	reset(target: VehicleTarget): Promise<DefaultsReport>
 }
 
 /**
@@ -86,8 +87,14 @@ export function createVehicleActions(client: DocumentClient = documentClient): V
 			const session = await open(target, client)
 
 			try {
-				await session.reset()
-				await session.save()
+				const report = await session.resetDefaults()
+
+				// Нулевой сброс не переписывает файл и не пересобирает архив.
+				if (report.changed > 0) {
+					await session.save()
+				}
+
+				return report
 			} finally {
 				await session.close(true).catch(() => false)
 			}

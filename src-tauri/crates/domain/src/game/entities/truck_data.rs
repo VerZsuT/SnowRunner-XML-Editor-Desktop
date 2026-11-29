@@ -10,7 +10,7 @@ use crate::game::limit::Limit;
 use crate::game::position::Position;
 
 /// Расположение колеса.
-pub const WHEEL_LOCATIONS: [&str; 3] = ["front", "rear", "middle"];
+pub const WHEEL_LOCATIONS: [&str; 2] = ["front", "rear"];
 
 /// Привод колеса.
 pub const WHEEL_TORQUES: [&str; 4] = ["default", "full", "none", "connectable"];
@@ -50,7 +50,7 @@ pub struct TruckWheel {
 	/// Положение левого колеса.
 	pub pos: Field<Position>,
 	/// Делает из левого колеса правое.
-	pub right_size: Field<bool>,
+	pub right_side: Field<bool>,
 	/// Переднее или заднее колесо составного колеса.
 	pub location: Field<String>,
 	/// Крутящий момент.
@@ -74,7 +74,7 @@ impl TruckWheel {
 	pub fn read(reader: &AttrReader<'_>) -> Self {
 		Self {
 			pos: reader.position("Pos", None),
-			right_size: reader.boolean("RightSize", Some(false)),
+			right_side: reader.boolean("RightSide", Some(false)),
 			location: reader
 				.string("Location", Some("front"))
 				.options(WHEEL_LOCATIONS),
@@ -210,3 +210,6 @@ impl TruckCompatibleWheels {
 		}
 	}
 }
+
+#[cfg(test)]
+mod tests;

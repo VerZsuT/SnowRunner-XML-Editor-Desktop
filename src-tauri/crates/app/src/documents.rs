@@ -16,15 +16,18 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use sxmle_domain::game::inherit;
 use sxmle_domain::game::templates::Templates;
 use sxmle_domain::xml::{
-	FormatPolicy, SelectorError, XmlDocument, XmlError, add_element as xml_add_element,
-	move_element as xml_move_element, remove_element as xml_remove_element, resolve, resolve_mut,
-	set_attr as xml_set_attr, set_text as xml_set_text,
+	Element, FormatPolicy, SelectorError, XmlDocument, XmlError, add_element as xml_add_element,
+	ensure_path, move_element as xml_move_element, parse_bytes,
+	remove_element as xml_remove_element, resolve, resolve_mut, set_attr as xml_set_attr,
+	set_text as xml_set_text,
 };
 use thiserror::Error;
 
 use crate::actions::{self, ActionError, Crane, Trailer};
+use crate::defaults::FileDefaults;
 use crate::epf::{self, EpfError, EpfExportReport, EpfImportReport};
 use crate::game::{GameError, GameFiles};
 
@@ -128,6 +131,29 @@ pub struct MutationResult {
 	pub dirty: bool,
 }
 
+/// Результат сброса параметров документа к значениям игры.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DefaultsReport {
+	/// Документ, к которому применён сброс.
+	pub doc_id: String,
+
+	/// Версия документа после сброса: растёт только при изменениях.
+	pub revision: u32,
+
+	/// Есть несохранённые правки после сброса.
+	pub dirty: bool,
+
+	/// Сколько атрибутов записано новым значением.
+	pub changed: u32,
+
+	/// Сколько значений выгрузки относится к файлу; 0 — умолчаний нет.
+	pub total: u32,
+
+	/// Выгрузка v2 содержит файл: только тогда допустимо снять метку «изменён».
+	pub authoritative: bool,
+}
+
 /// Результат сохранения документа.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -198,13 +224,13 @@ pub enum DocumentError {
 	Epf(#[from] EpfError),
 }
 
-/// Кэш файлов шаблонов _templates.
+/// Кэш разобранных файлов шаблонов _templates.
 #[derive(Debug, Default)]
 pub struct TemplateCache {
 	/// Каталог шаблонов, которым принадлежит кэш.
 	dir: PathBuf,
-	/// Содержимое файлов; None — файла нет.
-	items: HashMap<String, Option<Arc<Vec<u8>>>>,
+	/// Разобранные файлы; None — файла нет.
+	items: HashMap<String, Option<Arc<XmlDocument>>>,
 }
 
 impl TemplateCache {
@@ -221,31 +247,36 @@ impl TemplateCache {
 		}
 	}
 
-	/// Содержимое файла шаблонов по имени без расширения.
-	pub fn load(&mut self, name: &str) -> Option<Vec<u8>> {
+	/// Разобранный файл шаблонов по имени без расширения.
+	pub fn document(&mut self, name: &str) -> Option<Arc<XmlDocument>> {
 		if let Some(cached) = self.items.get(name) {
-			return cached.as_ref().map(|bytes| bytes.as_ref().clone());
+			return cached.clone();
 		}
 
-		let bytes = fs::read(self.dir.join(format!("{name}.xml")))
+		let document = fs::read(self.dir.join(format!("{name}.xml")))
 			.ok()
+			.and_then(|bytes| parse_bytes(&bytes).ok())
 			.map(Arc::new);
-		let value = bytes.as_ref().map(|bytes| bytes.as_ref().clone());
+		let value = document.clone();
 
-		self.items.insert(name.to_owned(), bytes);
+		self.items.insert(name.to_owned(), document);
 
 		value
 	}
 }
 
-/// Открытый документ: дерево XML, шаблоны и сведения.
+/// Открытый документ: реальное дерево, эффективный вид, шаблоны и сведения.
 #[derive(Debug)]
 pub struct Document {
 	/// Сведения о документе.
 	info: DocumentInfo,
-	/// Дерево XML.
+	/// Реальное дерево: оно сохраняется на диск и попадает в журнал.
 	document: XmlDocument,
-	/// Шаблоны _templates документа вместе с подключёнными файлами.
+	/// Эффективный вид: предки `_parent` и развёрнутые шаблоны (только для чтения).
+	view: XmlDocument,
+	/// Слитые предки `_parent`: из них строится вид после каждой правки.
+	parent_view: Option<XmlDocument>,
+	/// Шаблоны `_templates` цепочки документов вместе с подключёнными файлами.
 	templates: Option<Templates>,
 }
 
@@ -255,14 +286,45 @@ impl Document {
 		&self.info
 	}
 
-	/// Дерево документа.
+	/// Реальное дерево документа.
 	pub fn document(&self) -> &XmlDocument {
 		&self.document
+	}
+
+	/// Эффективный вид документа: унаследованные значения и шаблоны.
+	pub fn view(&self) -> &XmlDocument {
+		&self.view
 	}
 
 	/// Шаблоны документа.
 	pub fn templates(&self) -> Option<&Templates> {
 		self.templates.as_ref()
+	}
+
+	/// Пересобирает эффективный вид: слияние предков, затем шаблоны цепочки.
+	fn reload_view(&mut self, files: &GameFiles, path: &Path, cache: &mut TemplateCache) {
+		let chain = files.chain(path, &self.document);
+
+		self.parent_view = if chain.len() > 1 {
+			inherit::merge_all(&chain[..chain.len() - 1])
+		} else {
+			None
+		};
+		cache.set_dir(&files.dirs.templates);
+		self.templates = Templates::from_documents_with(&chain, &mut |name| cache.document(name));
+		self.rebuild_view();
+	}
+
+	/// Пересобирает вид после правки реального дерева.
+	fn rebuild_view(&mut self) {
+		self.view = match &self.parent_view {
+			Some(parent) => inherit::merge_one(parent, &self.document),
+			None => self.document.clone(),
+		};
+
+		if let Some(templates) = &self.templates {
+			inherit::expand_templates(&mut self.view, templates);
+		}
 	}
 
 	/// Учитывает мутацию: версия, признак правок и результат.
@@ -377,7 +439,6 @@ impl Documents {
 		}
 
 		let document = files.read_document(path)?;
-		let templates = self.read_templates(files, &document);
 		let (dlc, mod_name) = files.source_of(path);
 		let info = DocumentInfo {
 			doc_id: self.new_id(),
@@ -390,15 +451,20 @@ impl Documents {
 			revision: 0,
 			dirty: false,
 		};
+		let mut entry = Document {
+			info: info.clone(),
+			document,
+			view: XmlDocument::new(Element::new("_view")),
+			parent_view: None,
+			templates: None,
+		};
 
-		self.items.insert(
-			info.doc_id.clone(),
-			Document {
-				info: info.clone(),
-				document,
-				templates,
-			},
-		);
+		self.templates.set_dir(&files.dirs.templates);
+
+		let cache = &mut self.templates;
+
+		entry.reload_view(files, path, cache);
+		self.items.insert(info.doc_id.clone(), entry);
 
 		Ok(info)
 	}
@@ -465,13 +531,24 @@ impl Documents {
 		value: Option<&str>,
 	) -> Result<MutationResult, DocumentError> {
 		let document = self.document_mut(doc_id, revision)?;
-		let current = resolve(document.document(), selector)?.attr_value(name);
+		let current = current_value(document, selector, name)?;
 
 		if current.as_deref() == value {
 			return Ok(document.action_result(false, selector));
 		}
 
-		xml_set_attr(&mut document.document, selector, name, value)?;
+		// Унаследованный путь есть только в виде: ветка создаётся в открытом файле.
+		match xml_set_attr(&mut document.document, selector, name, value) {
+			Ok(()) => {}
+			Err(SelectorError::NotFound(_)) => {
+				resolve(document.view(), selector)?;
+				ensure_path(&mut document.document, selector)?;
+				xml_set_attr(&mut document.document, selector, name, value)?;
+			}
+			Err(error) => return Err(error.into()),
+		}
+
+		document.rebuild_view();
 
 		Ok(document.mutated(selector, value.map(str::to_owned)))
 	}
@@ -492,28 +569,35 @@ impl Documents {
 		let changed = apply(&mut document.document);
 
 		if changed > 0 {
+			document.rebuild_view();
 			document.mutated("/", None);
 		}
 
 		Ok(changed)
 	}
 
-	/// Применяет значения по умолчанию ко всем найденным путям.
+	/// Применяет значения игры ко всем найденным путям.
 	///
 	/// Отсутствующие элементы пропускаются: выгрузка содержит селекторы для
 	/// полного набора игровых файлов, а конкретный документ может быть короче.
+	/// `total` считает значения выгрузки, относящиеся к файлу, `changed` — реально
+	/// записанные; версия растёт и `dirty` ставится только при изменениях.
 	pub fn apply_defaults(
 		&mut self,
 		doc_id: &str,
-		defaults: &HashMap<String, HashMap<String, String>>,
-	) -> Result<MutationResult, DocumentError> {
+		defaults: &FileDefaults,
+		authoritative: bool,
+	) -> Result<DefaultsReport, DocumentError> {
 		let document = self
 			.items
 			.get_mut(doc_id)
 			.ok_or_else(|| DocumentError::NotFound(doc_id.to_owned()))?;
-		let mut changed = false;
+		let mut changed = 0_u32;
+		let mut total = 0_u32;
 
 		for (selector, attributes) in defaults {
+			total += attributes.len() as u32;
+
 			let Ok(element) = resolve_mut(&mut document.document, selector) else {
 				continue;
 			};
@@ -521,12 +605,24 @@ impl Documents {
 			for (name, value) in attributes {
 				if element.attr_value(name).as_deref() != Some(value.as_str()) {
 					element.set_attr_value(name, value);
-					changed = true;
+					changed += 1;
 				}
 			}
 		}
 
-		Ok(document.action_result(changed, "/"))
+		if changed > 0 {
+			document.rebuild_view();
+			document.mutated("/", None);
+		}
+
+		Ok(DefaultsReport {
+			doc_id: document.info.doc_id.clone(),
+			revision: document.info.revision,
+			dirty: document.info.dirty,
+			changed,
+			total,
+			authoritative,
+		})
 	}
 
 	/// Заменяет текст элемента.
@@ -538,13 +634,23 @@ impl Documents {
 		text: &str,
 	) -> Result<MutationResult, DocumentError> {
 		let document = self.document_mut(doc_id, revision)?;
-		let current = resolve(document.document(), selector)?.text_value();
+		let current = current_text(document, selector)?;
 
 		if current == text {
 			return Ok(document.action_result(false, selector));
 		}
 
-		xml_set_text(&mut document.document, selector, text)?;
+		match xml_set_text(&mut document.document, selector, text) {
+			Ok(()) => {}
+			Err(SelectorError::NotFound(_)) => {
+				resolve(document.view(), selector)?;
+				ensure_path(&mut document.document, selector)?;
+				xml_set_text(&mut document.document, selector, text)?;
+			}
+			Err(error) => return Err(error.into()),
+		}
+
+		document.rebuild_view();
 
 		Ok(document.mutated(selector, Some(text.to_owned())))
 	}
@@ -559,7 +665,18 @@ impl Documents {
 		index: Option<usize>,
 	) -> Result<MutationResult, DocumentError> {
 		let document = self.document_mut(doc_id, revision)?;
-		let selector = xml_add_element(&mut document.document, parent, name, index)?;
+		let selector = match xml_add_element(&mut document.document, parent, name, index) {
+			Ok(selector) => selector,
+			Err(SelectorError::NotFound(_)) => {
+				resolve(document.view(), parent)?;
+				ensure_path(&mut document.document, parent)?;
+
+				xml_add_element(&mut document.document, parent, name, index)?
+			}
+			Err(error) => return Err(error.into()),
+		};
+
+		document.rebuild_view();
 
 		Ok(document.mutated(&selector, None))
 	}
@@ -574,6 +691,7 @@ impl Documents {
 		let document = self.document_mut(doc_id, revision)?;
 
 		xml_remove_element(&mut document.document, selector)?;
+		document.rebuild_view();
 
 		Ok(document.mutated(selector, None))
 	}
@@ -589,6 +707,8 @@ impl Documents {
 		let document = self.document_mut(doc_id, revision)?;
 		let selector = xml_move_element(&mut document.document, selector, to)?;
 
+		document.rebuild_view();
+
 		Ok(document.mutated(&selector, None))
 	}
 
@@ -602,6 +722,10 @@ impl Documents {
 	) -> Result<MutationResult, DocumentError> {
 		let document = self.document_mut(doc_id, revision)?;
 		let changed = actions::set_crane(&mut document.document, crane, enabled)?;
+
+		if changed {
+			document.rebuild_view();
+		}
 
 		Ok(document.action_result(changed, "/Truck/GameData"))
 	}
@@ -617,6 +741,10 @@ impl Documents {
 		let document = self.document_mut(doc_id, revision)?;
 		let changed = actions::set_trailer(&mut document.document, trailer, enabled)?;
 
+		if changed {
+			document.rebuild_view();
+		}
+
 		Ok(document.action_result(changed, "/Truck/GameData"))
 	}
 
@@ -629,6 +757,10 @@ impl Documents {
 	) -> Result<MutationResult, DocumentError> {
 		let document = self.document_mut(doc_id, revision)?;
 		let changed = actions::set_bandit_crane(&mut document.document, enabled)?;
+
+		if changed {
+			document.rebuild_view();
+		}
 
 		Ok(document.action_result(changed, "/Truck/GameData"))
 	}
@@ -662,6 +794,8 @@ impl Documents {
 		let mut report = epf::import(&mut document.document, &info, path)?;
 
 		if report.attributes > 0 || report.actions > 0 {
+			document.rebuild_view();
+
 			let result = document.mutated("/Truck", None);
 
 			report.revision = result.revision;
@@ -727,14 +861,17 @@ impl Documents {
 	) -> Result<DocumentInfo, DocumentError> {
 		let path = PathBuf::from(&self.get(doc_id)?.info.path);
 		let document = files.read_document(&path)?;
-		let templates = self.read_templates(files, &document);
+
+		self.templates.set_dir(&files.dirs.templates);
+
+		let cache = &mut self.templates;
 		let result = self
 			.items
 			.get_mut(doc_id)
 			.ok_or_else(|| DocumentError::NotFound(doc_id.to_owned()))?;
 
 		result.document = document;
-		result.templates = templates;
+		result.reload_view(files, &path, cache);
 		result.info.dirty = false;
 		result.info.revision += 1;
 
@@ -763,20 +900,33 @@ impl Documents {
 		Ok(document)
 	}
 
-	/// Шаблоны документа через общий кэш.
-	fn read_templates(&mut self, files: &GameFiles, document: &XmlDocument) -> Option<Templates> {
-		self.templates.set_dir(&files.dirs.templates);
-
-		let cache = &mut self.templates;
-
-		Templates::from_document(document, &mut |name| cache.load(name))
-	}
-
 	/// Новый идентификатор документа.
 	fn new_id(&mut self) -> String {
 		self.next_id += 1;
 
 		format!("doc-{}", self.next_id)
+	}
+}
+
+/// Текущее значение атрибута: из реального дерева, иначе из эффективного вида.
+fn current_value(
+	document: &Document,
+	selector: &str,
+	name: &str,
+) -> Result<Option<String>, DocumentError> {
+	match resolve(document.document(), selector) {
+		Ok(element) => Ok(element.attr_value(name)),
+		Err(SelectorError::NotFound(_)) => Ok(resolve(document.view(), selector)?.attr_value(name)),
+		Err(error) => Err(error.into()),
+	}
+}
+
+/// Текущий текст элемента: из реального дерева, иначе из эффективного вида.
+fn current_text(document: &Document, selector: &str) -> Result<String, DocumentError> {
+	match resolve(document.document(), selector) {
+		Ok(element) => Ok(element.text_value()),
+		Err(SelectorError::NotFound(_)) => Ok(resolve(document.view(), selector)?.text_value()),
+		Err(error) => Err(error.into()),
 	}
 }
 

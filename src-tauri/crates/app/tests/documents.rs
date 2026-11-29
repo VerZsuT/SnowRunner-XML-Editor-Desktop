@@ -7,9 +7,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use sxmle_app::documents::{DocumentKind, Documents};
+use sxmle_app::documents::{DocumentError, DocumentKind, Documents};
 use sxmle_app::game::{GameDirs, GameFiles};
-use sxmle_domain::xml::resolve;
+use sxmle_domain::game::entities::TruckAddon;
+use sxmle_domain::xml::{SelectorError, resolve};
 
 /// Каталог `[media]` фикстуры.
 fn fixture_media() -> Option<PathBuf> {
@@ -256,6 +257,150 @@ fn обменивается_параметрами_epf() {
 	let element = resolve(document.document(), "/Truck/TruckData").expect("элемент TruckData");
 
 	assert_eq!(element.attr_value("FuelCapacity").as_deref(), Some("200"));
+
+	let _ = fs::remove_dir_all(&root);
+}
+
+/// Модель аддона из эффективного вида открытого документа.
+fn addon(documents: &Documents, doc_id: &str) -> TruckAddon {
+	let document = documents.get(doc_id).expect("открытый документ");
+
+	TruckAddon::from_document(document.view(), document.templates()).expect("модель аддона")
+}
+
+#[test]
+fn наследует_и_материализует_поля_аддона() {
+	let Some(media) = fixture_media() else {
+		eprintln!("фикстура отсутствует, тест пропущен");
+
+		return;
+	};
+
+	let root = work_dir("documents-inherit");
+
+	copy_dir(
+		&media.join("classes/trucks/addons"),
+		&root.join("[media]/classes/trucks/addons"),
+	);
+	copy_dir(&media.join("_templates"), &root.join("[media]/_templates"));
+
+	let files = files(&root);
+	let path = root.join("[media]/classes/trucks/addons/dan_96320_frame_addon_kung.xml");
+	let parent_path = root.join("[media]/classes/trucks/addons/frame_addon_kung.xml");
+	let parent_before = fs::read(&parent_path).expect("родительский файл");
+	let mut documents = Documents::new();
+	let info = documents
+		.open_at(&files, DocumentKind::Addon, &path)
+		.expect("открытие аддона");
+	let inherited = addon(&documents, &info.doc_id);
+	let data = inherited.truck_data.as_ref().expect("TruckData из предка");
+
+	assert_eq!(data.repairs_capacity.value, Some(800));
+	assert_eq!(data.wheel_repairs_capacity.value, Some(6));
+	assert_eq!(data.fuel_capacity.value, None);
+
+	let document = documents.get(&info.doc_id).expect("документ");
+	assert!(
+		resolve(document.document(), "/TruckAddon/TruckData").is_err(),
+		"в реальном дереве ветки ещё нет"
+	);
+
+	documents
+		.set_attr(
+			&info.doc_id,
+			info.revision,
+			"/TruckAddon/TruckData",
+			"FuelCapacity",
+			Some("300"),
+		)
+		.expect("правка унаследованного поля");
+
+	let document = documents.get(&info.doc_id).expect("документ");
+	let element =
+		resolve(document.document(), "/TruckAddon/TruckData").expect("ветка в открытом файле");
+
+	assert_eq!(element.attr_value("FuelCapacity").as_deref(), Some("300"));
+	assert_eq!(
+		element.attr_value("RepairsCapacity"),
+		None,
+		"остальные значения продолжают наследоваться"
+	);
+	assert_eq!(
+		fs::read(&parent_path).expect("родительский файл"),
+		parent_before,
+		"предок не изменился"
+	);
+
+	let after = addon(&documents, &info.doc_id);
+	let data = after.truck_data.as_ref().expect("TruckData");
+
+	assert_eq!(data.fuel_capacity.value, Some(300));
+	assert_eq!(data.repairs_capacity.value, Some(800));
+
+	documents.save(&info.doc_id).expect("сохранение аддона");
+
+	let text = fs::read_to_string(&path).expect("сохранённый файл");
+
+	assert!(text.contains("TruckData"));
+	assert!(text.contains("FuelCapacity=\"300\""));
+	assert_eq!(
+		fs::read(&parent_path).expect("родительский файл"),
+		parent_before,
+		"предок не записан"
+	);
+
+	let mut documents = Documents::new();
+	let info = documents
+		.open_at(&files, DocumentKind::Addon, &path)
+		.expect("повторное открытие");
+	let data = addon(&documents, &info.doc_id)
+		.truck_data
+		.expect("TruckData");
+
+	assert_eq!(data.fuel_capacity.value, Some(300));
+	assert_eq!(data.repairs_capacity.value, Some(800));
+
+	let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn правка_несуществующего_пути_отклоняется() {
+	let root = work_dir("documents-missing-path");
+
+	fs::create_dir_all(root.join("[media]/classes/trucks")).expect("каталог траков");
+	fs::create_dir_all(root.join("[media]/_templates")).expect("каталог шаблонов");
+	fs::write(
+		root.join("[media]/classes/trucks/truck.xml"),
+		"<Truck>\r\n\t<GameData Price=\"1\" />\r\n</Truck>\r\n",
+	)
+	.expect("файл трака");
+
+	let files = files(&root);
+	let mut documents = Documents::new();
+	let info = documents
+		.open(&files, DocumentKind::Truck, "truck")
+		.expect("открытие трака");
+	let before = documents
+		.get(&info.doc_id)
+		.expect("документ")
+		.document()
+		.to_xml();
+
+	match documents.set_attr(
+		&info.doc_id,
+		info.revision,
+		"/Truck/Missing/Deep",
+		"Attribute",
+		Some("1"),
+	) {
+		Err(DocumentError::Selector(SelectorError::NotFound(_))) => {}
+		other => panic!("ожидалась NotFound, получено {other:?}"),
+	}
+
+	let document = documents.get(&info.doc_id).expect("документ");
+
+	assert_eq!(document.document().to_xml(), before, "дерево не изменилось");
+	assert_eq!(document.info().revision, 0, "версия не растёт");
 
 	let _ = fs::remove_dir_all(&root);
 }

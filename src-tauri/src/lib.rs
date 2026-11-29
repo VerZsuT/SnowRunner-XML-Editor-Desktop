@@ -8,7 +8,9 @@ mod watcher;
 
 use sxmle_app::actions::{Crane, Trailer};
 use sxmle_app::config::Config;
-use sxmle_app::documents::{DocumentInfo, DocumentKind, MutationResult, SaveResult};
+use sxmle_app::documents::{
+	DefaultsReport, DocumentInfo, DocumentKind, MutationResult, SaveResult,
+};
 use sxmle_app::game::{AddonFile, VehicleFile};
 use sxmle_app::lists::EditedFile;
 use sxmle_app::mods::{ModCandidate, ModEntry};
@@ -103,6 +105,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 		.typ::<DocumentKind>()
 		.typ::<DocumentInfo>()
 		.typ::<MutationResult>()
+		.typ::<DefaultsReport>()
 		.typ::<SaveResult>()
 		.typ::<sxmle_app::recovery::RecoveryPlan>()
 		.typ::<sxmle_app::recovery::RecoveryDecisions>()

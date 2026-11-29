@@ -115,3 +115,31 @@ fn значения_по_умолчанию_применяются() {
 	assert_eq!(game_data.unlock_by_exploration.default_value, Some(false));
 	assert_eq!(game_data.price.resolved(), Some(&0));
 }
+
+#[test]
+fn перечисления_содержат_значения_из_файлов() {
+	assert!(DIFF_LOCK_TYPES.contains(&"Connected"));
+	assert!(DIFF_LOCK_TYPES.contains(&"Switchable"));
+	assert!(COUNTRIES.contains(&"CE"));
+	assert!(COUNTRIES.contains(&"WA"));
+
+	let document = parse(
+		r#"<Truck>
+	<GameData Country="CE,WA" />
+</Truck>"#,
+	)
+	.unwrap();
+	let game_data = Truck::from_document(&document, None)
+		.unwrap()
+		.game_data
+		.unwrap();
+
+	assert_eq!(
+		game_data.country.value.as_deref(),
+		Some(&["CE".to_owned(), "WA".to_owned()][..])
+	);
+	assert_eq!(
+		game_data.country.descriptor.options.clone().unwrap(),
+		COUNTRIES.map(str::to_owned)
+	);
+}

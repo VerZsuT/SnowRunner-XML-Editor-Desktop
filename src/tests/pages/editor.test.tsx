@@ -1,3 +1,4 @@
+import type { DefaultsReport } from '@/api/bindings'
 import type { DocumentClient } from '@/api/documents'
 import { registerConfig } from '@/config'
 import { EditorPage } from '@/pages/editor'
@@ -11,6 +12,19 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 	open: vi.fn(),
 	save: vi.fn()
 }))
+
+/** Отчёт о сбросе параметров к значениям игры. */
+function defaultsReport(overrides: Partial<DefaultsReport> = {}): DefaultsReport {
+	return {
+		docId: 'doc-1',
+		revision: 1,
+		dirty: true,
+		changed: 2,
+		total: 5,
+		authoritative: true,
+		...overrides
+	}
+}
 
 /** Поле документа. */
 function field(
@@ -338,14 +352,8 @@ describe('EditorPage', () => {
 		expect(await screen.findByText('Импортировано атрибутов: 2')).toBeInTheDocument()
 	})
 
-	it('сбрасывает документ к значениям по умолчанию', async () => {
-		const resetDefaults = vi.fn(async () => ({
-			docId: 'doc-1',
-			revision: 1,
-			selector: '/',
-			value: null,
-			dirty: true
-		}))
+	it('сбрасывает документ и показывает число полей', async () => {
+		const resetDefaults = vi.fn(async () => defaultsReport({ changed: 3 }))
 		const saveAll = vi.fn(async () => [])
 		const document = { ...client(), resetDefaults, saveAll } as unknown as DocumentClient
 
@@ -365,6 +373,48 @@ describe('EditorPage', () => {
 
 		await waitFor(() => expect(resetDefaults).toHaveBeenCalledWith('doc-1'))
 		expect(saveAll).not.toHaveBeenCalled()
-		expect(await screen.findByText('Параметры сброшены. Не забудьте сохранить изменения')).toBeInTheDocument()
+		expect(await screen.findByText('Сброшено полей: 3. Не забудьте сохранить изменения')).toBeInTheDocument()
+	})
+
+	it('предупреждает, что параметры уже совпадают', async () => {
+		const resetDefaults = vi.fn(async () => defaultsReport({ changed: 0 }))
+		const document = { ...client(), resetDefaults } as unknown as DocumentClient
+
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={document} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		await userEvent.click(screen.getByLabelText('editor-menu'))
+		await userEvent.click(await screen.findByText('Сбросить'))
+
+		const dialog = await screen.findByRole('dialog')
+
+		await userEvent.click(dialog.querySelector('.ant-btn-primary') as HTMLElement)
+
+		expect(await screen.findByText('Параметры уже соответствуют значениям игры')).toBeInTheDocument()
+	})
+
+	it('предупреждает, что значений по умолчанию нет', async () => {
+		const resetDefaults = vi.fn(async () => defaultsReport({ changed: 0, total: 0, authoritative: false }))
+		const document = { ...client(), resetDefaults } as unknown as DocumentClient
+
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={document} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		await userEvent.click(screen.getByLabelText('editor-menu'))
+		await userEvent.click(await screen.findByText('Сбросить'))
+
+		const dialog = await screen.findByRole('dialog')
+
+		await userEvent.click(dialog.querySelector('.ant-btn-primary') as HTMLElement)
+
+		expect(await screen.findByText('Для этих документов нет значений по умолчанию')).toBeInTheDocument()
 	})
 })

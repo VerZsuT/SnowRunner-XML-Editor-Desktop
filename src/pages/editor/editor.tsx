@@ -554,12 +554,26 @@ export function EditorPage({
 				suppressWatcherUntil = Date.now() + 2000
 
 				try {
-					await Promise.all(sessions.map(async session => session.resetDefaults()))
+					const reports = await Promise.all(sessions.map(async session => session.resetDefaults()))
+					const changed = reports.reduce((sum, report) => sum + report.changed, 0)
+					const missing = reports.filter(report => report.total === 0).length
+
 					// Сброс меняет и файлы аддонов: их модели перечитываются,
 					// иначе открытая группа показывала бы прежние значения.
 					await Promise.all((data?.addons ?? []).map(refreshAddon))
 					setReload(value => value + 1)
-					message.success(texts.resetDone)
+
+					if (changed > 0) {
+						message.success(formatString(texts.resetCount, String(changed)))
+					} else if (missing === reports.length) {
+						message.warning(texts.resetEmpty)
+					} else {
+						message.info(texts.resetAlready)
+					}
+
+					if (changed > 0 && missing > 0) {
+						message.warning(formatString(texts.resetMissing, String(missing)))
+					}
 				} catch (reason) {
 					message.error(toMessage(reason))
 				}

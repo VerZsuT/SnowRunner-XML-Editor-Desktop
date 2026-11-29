@@ -36,7 +36,9 @@ fn capacity_areas() -> InputAreas {
 
 impl AddonTruckData {
 	/// Читает элемент TruckData аддона.
-	pub fn read(reader: &AttrReader<'_>) -> Self {
+	///
+	/// `max` — верхняя граница запасов: у аддона 64 000 (§8.1), у трака её нет.
+	pub fn read(reader: &AttrReader<'_>, max: Option<f64>) -> Self {
 		macro_rules! capacity {
 			($name:literal, $key:literal) => {
 				reader
@@ -44,7 +46,7 @@ impl AddonTruckData {
 					.label(concat!("truckData.", $key))
 					.desc(concat!("truckData.", $key, "Desc"))
 					.step(10.0)
-					.limit(Limit::positive().rounded())
+					.limit(Limit::new(Some(0.0), max, true))
 					.areas(capacity_areas())
 			};
 		}
@@ -126,7 +128,7 @@ impl TruckAddon {
 		Self {
 			truck_data: reader
 				.child("TruckData")
-				.map(|reader| AddonTruckData::read(&reader)),
+				.map(|reader| AddonTruckData::read(&reader, Some(64_000.0))),
 			game_data: reader
 				.child("GameData")
 				.map(|reader| AddonGameData::read(&reader)),
@@ -140,3 +142,6 @@ impl TruckAddon {
 			.map(|element| Self::read(element, templates))
 	}
 }
+
+#[cfg(test)]
+mod tests;

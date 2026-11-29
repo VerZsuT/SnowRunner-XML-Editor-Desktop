@@ -170,6 +170,7 @@ UI не парсит `selector`: он передаёт его обратно в 
 | `paths` | режим данных, каталоги, json-файлы, URL сайта и релизов, смена режима |
 | `game` | `GameDirs`, `GameFiles`, приоритет DLC → мод → `classes`, списки траков/прицепов/аддонов |
 | `documents` | реестр `Documents`, `docId`, `revision`, `dirty`, сохранение/сброс, EPF |
+| `defaults` | выгрузка значений по умолчанию: формат v2, проверка метаданных и контрольных сумм, поиск по `archive_name` |
 | `archive` | распаковка по спискам, обновление из каталога, атомарные бэкап и восстановление |
 | `actions` | краны, прицепы, «Банан бандита»: правки сокетов и блокировок |
 | `epf` | экспорт/импорт `.epf` версии 3.0 |
@@ -181,17 +182,23 @@ UI не парсит `selector`: он передаёт его обратно в 
 | `updates` | сравнение версий, `version-info.json`, загрузка установщика/zip |
 | `system` | открытие URL, файлов и проводника |
 
+Генератор выгрузки живёт в `sxmle-app` (`defaults::generate` и `bin/defaults.rs`): читает
+чистый `initial.pak`, классифицирует записи по видам, собирает значения правилами
+`editable::collect` и пишет `defaults.json.gz` формата v2. Бин в поставку не входит;
+команда запуска — в [commands.md](commands.md).
+
 ### Реестр документов
 
 `Documents` — `HashMap<docId, Document>`:
 
 * открытие идемпотентно по пути: повторное открытие возвращает существующий документ;
 * `docId` — `doc-1`, `doc-2`, ...;
-* `revision` растёт при каждой успешной мутации и при сбросе;
-* `apply_defaults` применяет выгрузку 1.4.0 ко всем найденным путям за одну мутацию,
-  отсутствующие элементы пропускаются;
+* `revision` растёт при каждой успешной мутации и при сбросе с изменениями;
+* `apply_defaults(doc_id, defaults, authoritative)` возвращает `DefaultsReport`: `total` —
+  значения выгрузки для файла, `changed` — реально записанные; отсутствующие пути
+  пропускаются, `revision` и `dirty` меняются только при `changed > 0`;
 * `dirty` ставится мутацией и снимается сохранением; `reset_document` перечитывает файл
-  с диска, `reset_document_defaults` меняет значения в памяти и оставляет документ изменённым;
+  с диска, `reset_document_defaults` меняет значения в памяти; документ изменён только при `changed > 0`;
 * закрытие изменённого документа без `force` — ошибка `Conflict`;
 * `open_at` принимает только путь внутри данных игры, DLC или мода.
 
@@ -212,8 +219,10 @@ UI не парсит `selector`: он передаёт его обратно в 
 * `commands/` — по файлу на группу команд; все регистрируются в `commands/mod.rs`;
 * `state.rs` — `AppState` с мьютексами и путями;
 * `error.rs` — `CommandError` и `ErrorCode`, преобразования из доменных ошибок;
-* `defaults.rs` — сжатая выгрузка 1.4.0 (`assets/defaults.json.gz`), её распаковка,
-  преобразование селекторов `nth-of-type` в пути модели;
+* `defaults.rs` — обёртка над `sxmle-app::defaults`: `include_bytes!` ассета
+  `assets/defaults.json.gz` (формат v2), `OnceLock<Store>`, `values`/`attributes`/
+  `authoritative` по `DocumentInfo`. Битый или отсутствующий ассет — `None`: сброс даёт
+  `total = 0`, интерфейс предупреждает, программа не падает;
 * `watcher.rs` — `notify` за файлами открытых документов и событие `documents-changed`;
 * `lib.rs` — `specta_builder()`, регистрация типов, событий и `invoke_handler`;
 * `bin/typegen.rs` — запись `src/api/bindings.ts`.
@@ -227,6 +236,6 @@ UI не парсит `selector`: он передаёт его обратно в 
 | Новая сущность/поле | `domain/src/game/entities`, `attributes.rs`, `descriptor.rs` |
 | Новая мутация XML | `domain/src/xml/selector.rs`, `app/src/documents.rs`, команда в `commands/documents.rs` |
 | Новый сценарий | `app/src/<модуль>.rs`, команда в `src-tauri/src/commands` |
-| Обновить значения по умолчанию | `node scripts/import-defaults.mjs`, затем `src-tauri/assets/defaults.json.gz` |
+| Обновить значения по умолчанию | Генератор `sxmle-app --bin defaults`, затем `src-tauri/assets/defaults.json.gz` (команда — в [commands.md](commands.md)) |
 | Новый формат/правило zip | `storage/src/zip`, тесты в `zip/tests.rs` |
 | Ошибка | `error.rs` + маппинг в `CommandError` |

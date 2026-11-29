@@ -16,12 +16,22 @@ export function DefaultsProvider({ values, children }: { values: DefaultsStore, 
 	return <DefaultsContext.Provider value={values}>{children}</DefaultsContext.Provider>
 }
 
-/** Значение по умолчанию поля: из файла defaults, иначе объявленное в модели. */
+/** Значение по умолчанию поля: из выгрузки, иначе объявленное в модели. */
 export function useFieldDefault(session: DocumentSession, field: Field<unknown>): unknown {
 	const store = useContext(DefaultsContext)
-	const raw = store[session.docId]?.[field.descriptor.selector]?.[field.descriptor.name]
+	const raw = store[session.docId]?.[canonicalSelector(field.descriptor.selector)]?.[field.descriptor.name]
 
 	return parseDefault(field.descriptor, raw) ?? field.defaultValue
+}
+
+/**
+ * Канонический путь модели: индекс `[0]` в пути не пишется.
+ *
+ * Дескрипторы модели строят путь с индексом у каждого элемента списка,
+ * а выгрузка и `resolve` используют канонический вид — без `[0]`.
+ */
+export function canonicalSelector(selector: string): string {
+	return selector.replace(/\[0\]/g, '')
 }
 
 /** Преобразует строку из defaults в значение нужного типа. */

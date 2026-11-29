@@ -228,3 +228,58 @@ fn обход_пишет_индексы_одноимённых_соседей() 
 		]
 	);
 }
+
+#[test]
+fn создаёт_отсутствующие_элементы() {
+	let mut document = parse("<Truck><GameData /></Truck>").unwrap();
+	let element = ensure_path(&mut document, "/Truck/GameData/AddonSlots/Socket").unwrap();
+
+	element.set_attr("Names", "MinicraneRU");
+	assert_eq!(
+		resolve(&document, "/Truck/GameData/AddonSlots/Socket")
+			.unwrap()
+			.attr_value("Names")
+			.as_deref(),
+		Some("MinicraneRU")
+	);
+}
+
+#[test]
+fn создаёт_пустые_братья_до_индекса() {
+	let mut document = parse("<Truck><GameData /></Truck>").unwrap();
+	let element = ensure_path(&mut document, "/Truck/GameData/Socket[2]").unwrap();
+
+	element.set_attr("Type", "second");
+
+	let sockets: Vec<&Element> = resolve(&document, "/Truck/GameData")
+		.unwrap()
+		.children_named("Socket")
+		.collect();
+
+	assert_eq!(sockets.len(), 3);
+	assert!(sockets[0].attributes.is_empty());
+	assert_eq!(sockets[2].attr_value("Type").as_deref(), Some("second"));
+}
+
+#[test]
+fn созданный_элемент_не_копирует_детей_и_атрибуты() {
+	let mut document = parse("<Truck><TruckData FuelCapacity=\"200\"/></Truck>").unwrap();
+	let element = ensure_path(&mut document, "/Truck/TruckData/Wheels").unwrap();
+
+	assert!(element.attributes.is_empty());
+	assert!(element.children.is_empty());
+
+	let data = resolve(&document, "/Truck/TruckData").unwrap();
+
+	assert_eq!(data.attr_value("FuelCapacity").as_deref(), Some("200"));
+}
+
+#[test]
+fn отклоняет_отсутствующий_корень() {
+	let mut document = parse("<Truck />").unwrap();
+
+	assert!(matches!(
+		ensure_path(&mut document, "/Missing/Child"),
+		Err(SelectorError::NotFound(_))
+	));
+}

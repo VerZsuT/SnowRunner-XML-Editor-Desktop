@@ -208,6 +208,12 @@ fn читает_известные_значения() {
 	assert_eq!(data.water_capacity.value, None);
 	assert_eq!(data.water_capacity.default_value, Some(0));
 
+	let wheels = data.wheels.as_ref().expect("описание колёс");
+
+	assert_eq!(wheels.wheels.len(), 6);
+	assert_eq!(wheels.wheels[0].right_side.value, None);
+	assert_eq!(wheels.wheels[1].right_side.value, Some(true));
+
 	let game_data = truck.game_data.as_ref().unwrap();
 
 	assert_eq!(game_data.price.descriptor.name, "Price");

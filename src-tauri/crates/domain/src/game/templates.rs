@@ -1,8 +1,12 @@
 //! Шаблоны `_templates`: значения атрибутов по умолчанию.
 //!
 //! Модель игры читает атрибут элемента, а если его нет — ищет значение
-//! в шаблоне `_templates` (с учётом `_template` у элемента и его предков)
-//! и в подключённых файлах шаблонов (`Include="trucks"` → `_templates/trucks.xml`).
+//! в шаблоне `_templates` (с учётом `_template` у элемента и его предков).
+//! Шаблоны цепочки документов `_parent` и подключённые по `Include` файлы
+//! сливаются в одно дерево: определения ребёнка главнее, локальные главнее
+//! подключённых.
+
+use std::sync::Arc;
 
 use crate::xml::{Element, Node, XmlDocument, parse_bytes};
 
@@ -27,13 +31,11 @@ struct Found<'a> {
 	parent: Option<&'a Element>,
 }
 
-/// Шаблоны одного документа вместе с подключёнными файлами.
+/// Слитые шаблоны документов и подключённых файлов.
 #[derive(Debug, Clone)]
 pub struct Templates {
-	/// Элемент `_templates` этого документа (копия поддерева).
+	/// Единый элемент `_templates`.
 	element: Element,
-	/// Подключённые шаблоны.
-	include: Option<Box<Templates>>,
 }
 
 impl Templates {
@@ -44,41 +46,59 @@ impl Templates {
 		document: &XmlDocument,
 		load: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
 	) -> Option<Self> {
-		let element = document.element(TEMPLATES_TAG)?;
-		let mut loaded = Vec::new();
-
-		Self::read_element(element, load, &mut loaded, 0)
+		Self::from_documents(std::slice::from_ref(document), load)
 	}
 
-	/// Разбирает шаблоны элемента `_templates`.
-	fn read_element(
-		element: &Element,
+	/// Разбирает шаблоны цепочки документов: `_parent` от дальнего предка до ребёнка.
+	pub fn from_documents(
+		documents: &[XmlDocument],
 		load: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
-		loaded: &mut Vec<String>,
-		depth: usize,
 	) -> Option<Self> {
-		if depth > MAX_DEPTH {
-			return None;
+		Self::from_documents_with(documents, &mut |name| {
+			let source = load(name)?;
+
+			parse_bytes(&source).ok().map(Arc::new)
+		})
+	}
+
+	/// Разбирает шаблоны цепочки, где `load` возвращает уже разобранный файл.
+	///
+	/// Нужен приложениям с кэшем разбора: список аддонов и траков строит вид
+	/// на каждый файл, и общий файл `_templates` не должен разбираться заново.
+	pub fn from_documents_with(
+		documents: &[XmlDocument],
+		load: &mut dyn FnMut(&str) -> Option<Arc<XmlDocument>>,
+	) -> Option<Self> {
+		let mut element = Element::new(TEMPLATES_TAG);
+		let mut loaded = Vec::new();
+		let mut found = false;
+
+		// Подключения — в порядке цепочки от ребёнка к предку.
+		for document in documents.iter().rev() {
+			let Some(templates) = document.element(TEMPLATES_TAG) else {
+				continue;
+			};
+
+			found = true;
+
+			if let Some(name) = include_name(templates) {
+				merge_include(&mut element, name, load, &mut loaded, 0);
+			}
 		}
 
-		let include = element
-			.attr(INCLUDE_ATTR)
-			.map(str::trim)
-			.filter(|name| is_include_name(name))
-			.filter(|name| !loaded.iter().any(|loaded| loaded == name))
-			.and_then(|name| {
-				loaded.push(name.to_owned());
-				let source = load(name)?;
-				let document = parse_bytes(&source).ok()?;
-				let inner = document.element(TEMPLATES_TAG)?;
+		// Локальные определения — от предка к ребёнку: побеждает последнее.
+		for document in documents {
+			if let Some(templates) = document.element(TEMPLATES_TAG) {
+				merge_templates(&mut element, templates);
+			}
+		}
 
-				Self::read_element(inner, load, loaded, depth + 1).map(Box::new)
-			});
+		found.then_some(Self { element })
+	}
 
-		Some(Self {
-			element: element.clone(),
-			include,
-		})
+	/// Элемент шаблона по имени контейнера и имени определения.
+	pub fn template_node(&self, tag: &str, name: &str) -> Option<&Element> {
+		self.select_path(&[tag, name]).map(|found| found.element)
 	}
 
 	/// Значение атрибута из шаблона для элемента.
@@ -115,10 +135,7 @@ impl Templates {
 				return Some(value);
 			}
 
-			return self
-				.include
-				.as_ref()
-				.and_then(|include| include.get_value(ancestors, element, attr));
+			return None;
 		}
 
 		None
@@ -169,13 +186,9 @@ impl Templates {
 			.attr(TEMPLATE_ATTR)
 			.map(str::trim)
 			.filter(|name| !name.is_empty())?;
-		if let Some(found) = self.select_path(&[template.name.as_str(), name]) {
-			return self.read_template(element, &found, attr, depth + 1);
-		}
+		let found = self.select_path(&[template.name.as_str(), name])?;
 
-		self.include
-			.as_ref()?
-			.extra(element, template, attr, depth + 1)
+		self.read_template(element, &found, attr, depth + 1)
 	}
 
 	/// Ищет в шаблонах потомка по цепочке имён тегов.
@@ -197,6 +210,86 @@ impl Templates {
 /// Имя подключаемого файла шаблонов: без пути и служебных компонентов.
 fn is_include_name(name: &str) -> bool {
 	!name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':', '\0'])
+}
+
+/// Имя файла из атрибута `Include`, если оно допустимо.
+fn include_name(templates: &Element) -> Option<&str> {
+	templates
+		.attr(INCLUDE_ATTR)
+		.map(str::trim)
+		.filter(|name| is_include_name(name))
+}
+
+/// Подключает файл шаблонов и его собственные подключения.
+fn merge_include(
+	target: &mut Element,
+	name: &str,
+	load: &mut dyn FnMut(&str) -> Option<Arc<XmlDocument>>,
+	loaded: &mut Vec<String>,
+	depth: usize,
+) {
+	if depth > MAX_DEPTH || loaded.iter().any(|loaded_name| loaded_name == name) {
+		return;
+	}
+
+	loaded.push(name.to_owned());
+
+	let Some(document) = load(name) else {
+		return;
+	};
+	let Some(templates) = document.element(TEMPLATES_TAG) else {
+		return;
+	};
+
+	if let Some(inner) = include_name(templates) {
+		let inner = inner.to_owned();
+
+		merge_include(target, &inner, load, loaded, depth + 1);
+	}
+
+	merge_templates(target, templates);
+}
+
+/// Сливает контейнеры шаблонов по имени тега.
+fn merge_templates(target: &mut Element, source: &Element) {
+	for node in &source.children {
+		let Node::Element(container) = node else {
+			continue;
+		};
+
+		match find_child_mut(target, &container.name) {
+			Some(existing) => merge_container(existing, container),
+			None => push_child(target, container.clone()),
+		}
+	}
+}
+
+/// Сливает определения внутри контейнера по имени тега: побеждает последнее.
+fn merge_container(target: &mut Element, source: &Element) {
+	for node in &source.children {
+		let Node::Element(definition) = node else {
+			continue;
+		};
+
+		match find_child_mut(target, &definition.name) {
+			Some(existing) => *existing = definition.clone(),
+			None => push_child(target, definition.clone()),
+		}
+	}
+}
+
+/// Дочерний элемент по имени для изменения.
+fn find_child_mut<'a>(element: &'a mut Element, name: &str) -> Option<&'a mut Element> {
+	element.children.iter_mut().find_map(|node| match node {
+		Node::Element(child) if child.name == name => Some(child),
+		_ => None,
+	})
+}
+
+/// Добавляет дочерний элемент.
+fn push_child(element: &mut Element, child: Element) {
+	element.self_closing = false;
+	element.children.push(Node::Element(child));
 }
 
 /// Ищет потомка по цепочке имён тегов.

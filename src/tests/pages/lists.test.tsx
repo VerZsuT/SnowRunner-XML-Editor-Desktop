@@ -1,7 +1,11 @@
-import type { VehicleFile } from '@/api/bindings'
+import type { DefaultsReport, VehicleFile } from '@/api/bindings'
+import type { DocumentClient } from '@/api/documents'
+import { ArchiveGuardProvider } from '@/components/archive-guard'
+import { CommandFailure } from '@/api/invoke'
 import { registerConfig } from '@/config'
 import { ListsPage } from '@/pages/lists'
 import type { VehicleActions } from '@/pages/lists/actions'
+import { createVehicleActions } from '@/pages/lists/actions'
 import { filterVehicles, sortVehicles, vehicleSource } from '@/pages/lists/utilities'
 import { App as AntApp } from 'antd'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -24,14 +28,48 @@ function file(
 	}
 }
 
+/** Отчёт о сбросе параметров файла к значениям игры. */
+function report(overrides: Partial<DefaultsReport> = {}): DefaultsReport {
+	return {
+		docId: 'doc-1',
+		revision: 1,
+		dirty: true,
+		changed: 2,
+		total: 5,
+		authoritative: true,
+		...overrides
+	}
+}
+
 /** Действия контекстного меню с подставными ответами. */
 function actions(overrides: Partial<VehicleActions> = {}): VehicleActions {
 	return {
 		export: vi.fn(async () => 3),
 		import: vi.fn(async () => 2),
-		reset: vi.fn(async () => {}),
+		reset: vi.fn(async () => report()),
 		...overrides
 	}
+}
+
+/** Клиент документов с подставными ответами для действий списка. */
+function client(overrides: Partial<DocumentClient> = {}): DocumentClient {
+	return {
+		open: vi.fn(async () => ({
+			docId: 'doc-1',
+			kind: 'truck' as const,
+			name: 'ank_mk38',
+			path: 'ank_mk38.xml',
+			archiveName: '[media]\\classes\\trucks\\ank_mk38.xml',
+			dlc: null,
+			modName: null,
+			revision: 0,
+			dirty: false
+		})),
+		resetDefaults: vi.fn(async () => report()),
+		save: vi.fn(async () => ({ docId: 'doc-1', path: 'ank_mk38.xml', bytes: 10, revision: 1 })),
+		close: vi.fn(async () => true),
+		...overrides
+	} as unknown as DocumentClient
 }
 
 describe('ListsPage', () => {
@@ -331,7 +369,7 @@ describe('ListsPage', () => {
 		expect(await screen.findByText('Экспортировано атрибутов: 3')).toBeInTheDocument()
 	})
 
-	it('сбрасывает файл после подтверждения', async () => {
+	it('сбрасывает файл и показывает число полей', async () => {
 		const fake = actions()
 		const unmark = vi.fn(async () => true)
 
@@ -356,6 +394,169 @@ describe('ListsPage', () => {
 
 		expect(fake.reset).toHaveBeenCalledWith({ name: 'ank_mk38', kind: 'truck', modName: null })
 		expect(unmark).toHaveBeenCalledWith('ank_mk38')
+		expect(await screen.findByText('Сброшено полей: 2')).toBeInTheDocument()
+	})
+
+	it('снимает метку, если параметры уже совпадают', async () => {
+		const fake = actions({ reset: vi.fn(async () => report({ changed: 0 })) })
+		const unmark = vi.fn(async () => true)
+
+		render(
+			<AntApp>
+				<ListsPage
+					lists={async () => ({ favorites: [], edited: ['ank_mk38'] })}
+					load={async () => [file('ank_mk38')]}
+					actions={fake}
+					unmark={unmark}
+					onOpen={() => {}}
+				/>
+			</AntApp>
+		)
+
+		fireEvent.contextMenu(await screen.findByText('ANK MK38'))
+		await userEvent.click(await screen.findByText('Сбросить'))
+
+		const dialog = await screen.findByRole('dialog')
+
+		await userEvent.click(dialog.querySelector('.ant-btn-dangerous') as HTMLElement)
+
+		expect(unmark).toHaveBeenCalledWith('ank_mk38')
+		expect(await screen.findByText('Параметры уже соответствуют значениям игры')).toBeInTheDocument()
+	})
+
+	it('не снимает метку, если значений по умолчанию нет', async () => {
+		const fake = actions({
+			reset: vi.fn(async () => report({ changed: 0, total: 0, authoritative: false }))
+		})
+		const unmark = vi.fn(async () => true)
+
+		render(
+			<AntApp>
+				<ListsPage
+					lists={async () => ({ favorites: [], edited: ['ank_mk38'] })}
+					load={async () => [file('ank_mk38')]}
+					actions={fake}
+					unmark={unmark}
+					onOpen={() => {}}
+				/>
+			</AntApp>
+		)
+
+		fireEvent.contextMenu(await screen.findByText('ANK MK38'))
+		await userEvent.click(await screen.findByText('Сбросить'))
+
+		const dialog = await screen.findByRole('dialog')
+
+		await userEvent.click(dialog.querySelector('.ant-btn-dangerous') as HTMLElement)
+
+		expect(unmark).not.toHaveBeenCalled()
+		expect(await screen.findByText('Для этого файла нет значений по умолчанию')).toBeInTheDocument()
+	})
+
+	it('предупреждает, что для мода умолчаний нет', async () => {
+		const fake = actions({
+			reset: vi.fn(async () => report({ changed: 0, total: 0, authoritative: false }))
+		})
+		const unmark = vi.fn(async () => true)
+
+		render(
+			<AntApp>
+				<ListsPage
+					lists={async () => ({ favorites: [], edited: ['mod_truck'] })}
+					load={async () => [file('mod_truck', { modName: 'my_mod' })]}
+					actions={fake}
+					unmark={unmark}
+					onOpen={() => {}}
+				/>
+			</AntApp>
+		)
+
+		fireEvent.contextMenu(await screen.findByText('MOD TRUCK'))
+		await userEvent.click(await screen.findByText('Сбросить'))
+
+		const dialog = await screen.findByRole('dialog')
+
+		await userEvent.click(dialog.querySelector('.ant-btn-dangerous') as HTMLElement)
+
+		expect(unmark).not.toHaveBeenCalled()
+		expect(await screen.findByText('Для файлов мода значений по умолчанию нет')).toBeInTheDocument()
+	})
+
+	it('показывает предупреждение об изменившемся архиве', async () => {
+		const archive = 'D:/Games/initial.pak'
+
+		registerConfig({ initialPath: archive })
+
+		const guard = {
+			status: vi.fn(async () => ({
+				path: archive,
+				state: 'changed' as const,
+				previousInitial: false,
+				editedCount: 0,
+				markerPresent: false
+			})),
+			refresh: vi.fn(),
+			subscribe: vi.fn(async () => () => {}),
+			reload: vi.fn()
+		}
+		const fake = actions({
+			reset: vi.fn(async () => {
+				throw new CommandFailure({ code: 'archiveChanged', message: 'архив изменился', path: null })
+			})
+		})
+		const unmark = vi.fn(async () => true)
+
+		render(
+			<AntApp>
+				<ArchiveGuardProvider client={guard}>
+					<ListsPage
+						lists={async () => ({ favorites: [], edited: [] })}
+						load={async () => [file('ank_mk38')]}
+						actions={fake}
+						unmark={unmark}
+						onOpen={() => {}}
+					/>
+				</ArchiveGuardProvider>
+			</AntApp>
+		)
+
+		expect(await screen.findByText('Архив изменился')).toBeInTheDocument()
+
+		await userEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+
+		await waitFor(() => expect(screen.queryByText('Архив изменился')).not.toBeInTheDocument())
+
+		fireEvent.contextMenu(await screen.findByText('ANK MK38'))
+		await userEvent.click(await screen.findByText('Сбросить'))
+
+		const dialog = await screen.findByRole('dialog')
+
+		await userEvent.click(dialog.querySelector('.ant-btn-dangerous') as HTMLElement)
+
+		expect(await screen.findByText('Архив изменился')).toBeInTheDocument()
+		expect(unmark).not.toHaveBeenCalled()
+	})
+})
+
+describe('действия сброса', () => {
+	it('сохраняет файл, если поля изменились', async () => {
+		const fake = client()
+		const session = createVehicleActions(fake)
+
+		const result = await session.reset({ name: 'ank_mk38', kind: 'truck', modName: null })
+
+		expect(result.changed).toBe(2)
+		expect(fake.save).toHaveBeenCalledWith('doc-1')
+		expect(fake.close).toHaveBeenCalledWith('doc-1', true)
+	})
+
+	it('не перезаписывает файл, если поля уже совпадают', async () => {
+		const fake = client({ resetDefaults: vi.fn(async () => report({ changed: 0 })) })
+		const session = createVehicleActions(fake)
+
+		await session.reset({ name: 'ank_mk38', kind: 'truck', modName: null })
+
+		expect(fake.save).not.toHaveBeenCalled()
 	})
 })
 

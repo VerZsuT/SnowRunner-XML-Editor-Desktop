@@ -32,10 +32,17 @@ pub const TRUCK_TYPES: [&str; 6] = [
 ];
 
 /// Типы блокировки дифференциала.
-pub const DIFF_LOCK_TYPES: [&str; 4] = ["Always", "Installed", "Uninstalled", "None"];
+pub const DIFF_LOCK_TYPES: [&str; 6] = [
+	"Always",
+	"Installed",
+	"Uninstalled",
+	"None",
+	"Connected",
+	"Switchable",
+];
 
 /// Регионы трака.
-pub const COUNTRIES: [&str; 4] = ["RU", "US", "CAS", "NE"];
+pub const COUNTRIES: [&str; 6] = ["RU", "US", "CAS", "NE", "CE", "WA"];
 
 /// Трак или прицеп.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -142,7 +149,7 @@ pub struct TruckData {
 impl TruckData {
 	/// Читает элемент `TruckData`.
 	pub fn read(reader: &AttrReader<'_>) -> Self {
-		let addon = AddonTruckData::read(reader);
+		let addon = AddonTruckData::read(reader, None);
 
 		Self {
 			fuel_capacity: addon.fuel_capacity,
@@ -167,8 +174,7 @@ impl TruckData {
 			exhaust_start_time: reader
 				.float("ExhaustStartTime", None)
 				.label("truckData.exhaustStartTime")
-				.desc("truckData.exhaustStartTimeDesc")
-				.limit(Limit::positive()),
+				.desc("truckData.exhaustStartTimeDesc"),
 			responsiveness: reader
 				.float("Responsiveness", None)
 				.label("truckData.responsiveness")

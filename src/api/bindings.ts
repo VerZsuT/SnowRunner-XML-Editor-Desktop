@@ -150,8 +150,8 @@ export const commands = {
 	resetDocument: (docId: string, options?: InvokeOptions) => typedError<DocumentInfo, CommandError>(__TAURI_INVOKE("reset_document", { docId }, options)),
 	/**  Значения по умолчанию полей открытого документа. */
 	documentDefaults: (docId: string, options?: InvokeOptions) => typedError<DefaultValue[], CommandError>(__TAURI_INVOKE("document_defaults", { docId }, options)),
-	/**  Сбрасывает поля документа к значениям из выгрузки 1.4.0. */
-	resetDocumentDefaults: (docId: string, options?: InvokeOptions) => typedError<MutationResult, CommandError>(__TAURI_INVOKE("reset_document_defaults", { docId }, options)),
+	/**  Сбрасывает поля документа к значениям игры из встроенной выгрузки. */
+	resetDocumentDefaults: (docId: string, options?: InvokeOptions) => typedError<DefaultsReport, CommandError>(__TAURI_INVOKE("reset_document_defaults", { docId }, options)),
 	/**  Экспортирует параметры документа в файл `.epf`, дополняя совместимый файл. */
 	exportEpf: (docId: string, path: string, options?: InvokeOptions) => typedError<EpfExportReport, CommandError>(__TAURI_INVOKE("export_epf", { docId, path }, options)),
 	/**  Импортирует параметры из файла `.epf` в открытый документ. */
@@ -393,6 +393,22 @@ export type DefaultValue = {
 	name: string,
 	/**  Значение атрибута. */
 	value: string,
+};
+
+/**  Результат сброса параметров документа к значениям игры. */
+export type DefaultsReport = {
+	/**  Документ, к которому применён сброс. */
+	docId: string,
+	/**  Версия документа после сброса: растёт только при изменениях. */
+	revision: number,
+	/**  Есть несохранённые правки после сброса. */
+	dirty: boolean,
+	/**  Сколько атрибутов записано новым значением. */
+	changed: number,
+	/**  Сколько значений выгрузки относится к файлу; 0 — умолчаний нет. */
+	total: number,
+	/**  Выгрузка v2 содержит файл: только тогда допустимо снять метку «изменён». */
+	authoritative: boolean,
 };
 
 /**  Сведения об открытом документе. */
@@ -1273,7 +1289,7 @@ export type TruckWheel = {
 	/**  Положение левого колеса. */
 	pos: Field<Position>,
 	/**  Делает из левого колеса правое. */
-	rightSize: Field<boolean>,
+	rightSide: Field<boolean>,
 	/**  Переднее или заднее колесо составного колеса. */
 	location: Field<string>,
 	/**  Крутящий момент. */

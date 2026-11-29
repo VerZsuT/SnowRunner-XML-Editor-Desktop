@@ -87,3 +87,36 @@ fn без_мода_кандидаты_короче() {
 		[PathBuf::from("game/classes/engines/e_us_truck_old.xml")]
 	);
 }
+
+#[test]
+fn папка_класса_считается_от_каталога_classes() {
+	let files = GameFiles {
+		dirs: dirs(),
+		dlcs: Vec::new(),
+		mod_name: None,
+	};
+
+	for (path, folder) in [
+		(
+			"game/classes/trucks/addons/addon.xml",
+			Some("trucks/addons"),
+		),
+		(
+			"game/classes/trucks/ank_mk38_tuning/part.xml",
+			Some("trucks/ank_mk38_tuning"),
+		),
+		(
+			"game/_dlc/dlc_1/classes/trucks/addons/addon.xml",
+			Some("trucks/addons"),
+		),
+		("game/mods/my_mod/classes/wheels/wheels.xml", Some("wheels")),
+		("game/classes/addon.xml", None),
+		("game/_templates/trucks.xml", None),
+	] {
+		assert_eq!(
+			files.class_folder(Path::new(path)).as_deref(),
+			folder,
+			"путь {path}"
+		);
+	}
+}

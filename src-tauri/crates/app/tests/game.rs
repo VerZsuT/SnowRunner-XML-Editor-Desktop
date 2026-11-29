@@ -200,3 +200,28 @@ fn перечисляет_аддоны_трака() {
 	assert!(addons.iter().any(|addon| addon.dlc.is_some()));
 	assert!(!addons.iter().any(|addon| addon.path.is_empty()));
 }
+
+#[test]
+fn аддон_наследует_сокет_из_родителя() {
+	let Some(dirs) = dirs() else {
+		eprintln!("фикстура отсутствует, тест пропущен");
+
+		return;
+	};
+	let files = GameFiles::new(dirs, None);
+	let addons = files.addon_files("ank_mk38").unwrap();
+	let snorkel = addons
+		.iter()
+		.find(|addon| addon.name == "ank_mk38_snorkel_1")
+		.expect("аддон фикстуры");
+
+	assert_eq!(snorkel.install_type.as_deref(), Some("AnkMk38Snorkel"));
+	assert!(snorkel.installed);
+
+	let sideboard = addons
+		.iter()
+		.find(|addon| addon.name == "ank_mk38_sideboard_2")
+		.expect("аддон фикстуры");
+
+	assert!(!sideboard.installed);
+}

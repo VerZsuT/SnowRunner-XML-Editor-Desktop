@@ -229,6 +229,76 @@ pub fn resolve_mut<'a>(
 	Ok(element)
 }
 
+/// Находит путь, создавая отсутствующие элементы (не более одного на сегмент).
+///
+/// Первый сегмент должен существовать (корневой элемент документа); иначе
+/// `NotFound`. Созданный элемент не копирует атрибуты и детей предка: остальные
+/// значения продолжают наследоваться при слиянии с `_parent` и шаблоном.
+pub fn ensure_path<'a>(
+	document: &'a mut XmlDocument,
+	selector: &str,
+) -> Result<&'a mut Element, SelectorError> {
+	let segments = parse(selector)?;
+	let mut iter = segments.iter();
+	let first = iter
+		.next()
+		.ok_or_else(|| SelectorError::Invalid(selector.to_owned()))?;
+	let mut element = root_mut(document, first, selector)?;
+
+	for segment in iter {
+		element = ensure_child(element, segment, selector)?;
+	}
+
+	Ok(element)
+}
+
+/// Находит дочерний элемент по сегменту, создавая недостающие.
+fn ensure_child<'a>(
+	element: &'a mut Element,
+	segment: &Segment,
+	selector: &str,
+) -> Result<&'a mut Element, SelectorError> {
+	let positions = matching_positions(element, &segment.name);
+
+	if let Some(position) = positions.get(segment.index).copied() {
+		match &mut element.children[position] {
+			Node::Element(child) => return Ok(child),
+			_ => return Err(SelectorError::NotFound(selector.to_owned())),
+		}
+	}
+
+	// Недостающие братья до нужного индекса создаются пустыми.
+	let mut remaining = segment.index - positions.len();
+
+	loop {
+		let positions = matching_positions(element, &segment.name);
+		let position = positions
+			.last()
+			.map_or(element.children.len(), |last| last + 1);
+
+		element.self_closing = false;
+		element
+			.children
+			.insert(position, Node::Element(Element::new(&segment.name)));
+
+		if remaining == 0 {
+			break;
+		}
+
+		remaining -= 1;
+	}
+
+	let position = matching_positions(element, &segment.name)
+		.last()
+		.copied()
+		.ok_or_else(|| SelectorError::NotFound(selector.to_owned()))?;
+
+	match &mut element.children[position] {
+		Node::Element(child) => Ok(child),
+		_ => Err(SelectorError::NotFound(selector.to_owned())),
+	}
+}
+
 /// Устанавливает атрибут по пути элемента; `None` удаляет атрибут.
 pub fn set_attr(
 	document: &mut XmlDocument,

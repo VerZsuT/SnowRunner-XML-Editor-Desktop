@@ -6,11 +6,13 @@ use specta::Type;
 use crate::game::attributes::{AttrReader, variant_readers};
 use crate::game::descriptor::{InputArea, InputAreas};
 use crate::game::entities::BaseGameData;
-use crate::game::entities::truck_data::WHEEL_LOCATIONS;
 use crate::game::field::Field;
 use crate::game::limit::Limit;
 use crate::game::templates::Templates;
 use crate::xml::XmlDocument;
+
+/// Типы колёс подвески: так они записаны в файлах подвесок игры.
+pub const SUSPENSION_WHEEL_TYPES: [&str; 5] = ["front", "rear", "middle", "front2", "rear2"];
 
 /// Подвеска.
 #[derive(Debug, Clone, PartialEq, Serialize, Type)]
@@ -70,7 +72,7 @@ impl Suspension {
 			wheel_type: reader
 				.string("WheelType", None)
 				.label("suspension.wheelType")
-				.options(WHEEL_LOCATIONS),
+				.options(SUSPENSION_WHEEL_TYPES),
 			height: height("Height", None)
 				.label("suspension.height")
 				.desc("suspension.heightDesc")
