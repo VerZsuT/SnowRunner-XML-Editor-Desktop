@@ -1,9 +1,13 @@
-//! Выгрузка значений по умолчанию: формат v2, загрузка и поиск по файлу.
+//! Выгрузка значений по умолчанию: формат v3, загрузка и поиск по файлу.
 //!
 //! Выгрузка собирается генератором (`defaults::generate`) из чистого архива
 //! последней версии игры и встраивается в бинарник. Ключ файла — точное имя
 //! записи архива (`DocumentInfo::archive_name`), селекторы — канонические пути
 //! модели: индекс `[0]` не пишется. Версия игры в формате не хранится.
+//!
+//! Кроме значений полей выгрузка хранит базовое состояние действий трака
+//! (краны, прицепы и «Банан бандита»): у трака бывает один кран, оба или ни
+//! одного, поэтому по одним значениям полей это состояние не восстановить.
 
 pub mod generate;
 
@@ -15,10 +19,11 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use thiserror::Error;
 
+use crate::action_baselines::ActionBaseline;
 use crate::documents::DocumentInfo;
 
 /// Версия формата выгрузки, которую читает загрузчик.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// Значения одного файла: селектор → имя атрибута → значение.
 pub type FileDefaults = BTreeMap<String, BTreeMap<String, String>>;
@@ -70,9 +75,11 @@ pub struct Meta {
 	pub files: u64,
 	/// Сколько значений в выгрузке.
 	pub fields: u64,
+	/// Сколько траков получило базовое состояние действий.
+	pub actions: u64,
 }
 
-/// Выгрузка целиком: метаданные и значения файлов по `archive_name`.
+/// Выгрузка целиком: метаданные, значения файлов и базовые действия траков.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Store {
@@ -80,12 +87,22 @@ pub struct Store {
 	meta: Meta,
 	/// Значения файлов.
 	files: BTreeMap<String, FileDefaults>,
+	/// Базовое состояние действий по имени записи архива.
+	actions: BTreeMap<String, ActionBaseline>,
 }
 
 impl Store {
 	/// Новая выгрузка из готовых частей; нужна генератору.
-	pub fn new(meta: Meta, files: BTreeMap<String, FileDefaults>) -> Self {
-		Self { meta, files }
+	pub fn new(
+		meta: Meta,
+		files: BTreeMap<String, FileDefaults>,
+		actions: BTreeMap<String, ActionBaseline>,
+	) -> Self {
+		Self {
+			meta,
+			files,
+			actions,
+		}
 	}
 
 	/// Читает выгрузку из сжатого ассета и проверяет формат.
@@ -115,6 +132,16 @@ impl Store {
 	/// Все файлы выгрузки по `archive_name`.
 	pub fn files(&self) -> &BTreeMap<String, FileDefaults> {
 		&self.files
+	}
+
+	/// Базовые действия всех траков по `archive_name`.
+	pub fn actions(&self) -> &BTreeMap<String, ActionBaseline> {
+		&self.actions
+	}
+
+	/// Базовое состояние действий трака; `None` — файла нет в выгрузке.
+	pub fn action(&self, info: &DocumentInfo) -> Option<ActionBaseline> {
+		self.actions.get(&info.archive_name).copied()
 	}
 
 	/// Есть ли файл документа в выгрузке.
@@ -166,13 +193,16 @@ impl Store {
 					.sum::<u64>()
 			})
 			.sum();
+		let actions = self.actions.len() as u64;
 
-		if files != self.meta.files || fields != self.meta.fields {
+		if files != self.meta.files || fields != self.meta.fields || actions != self.meta.actions {
 			return Err(DefaultsError::Counts {
 				files,
 				meta_files: self.meta.files,
 				fields,
 				meta_fields: self.meta.fields,
+				actions,
+				meta_actions: self.meta.actions,
 			});
 		}
 
@@ -197,7 +227,7 @@ pub enum DefaultsError {
 
 	/// Число файлов или значений не совпало с метаданными.
 	#[error(
-		"состав выгрузки не совпал с метаданными: файлов {files} из {meta_files}, значений {fields} из {meta_fields}"
+		"состав выгрузки не совпал с метаданными: файлов {files} из {meta_files}, значений {fields} из {meta_fields}, действий {actions} из {meta_actions}"
 	)]
 	Counts {
 		/// Фактическое число файлов.
@@ -208,6 +238,10 @@ pub enum DefaultsError {
 		fields: u64,
 		/// Число значений из метаданных.
 		meta_fields: u64,
+		/// Фактическое число траков с действиями.
+		actions: u64,
+		/// Число траков с действиями из метаданных.
+		meta_actions: u64,
 	},
 }
 

@@ -77,7 +77,7 @@ const WATCH_SUPPRESSION = 1_500
 const LONG_WATCH_SUPPRESSION = 60_000
 
 /** Минимальное время показа окна сохранения: короткая запись не должна мигать. */
-const SAVE_MODAL_MIN_MS = 300
+const SAVE_MODAL_MIN_MS = 500
 
 /** По умолчанию в диалоге сброса включены все области. */
 const DEFAULT_RESET_SCOPE: ResetScope = {
@@ -1227,7 +1227,11 @@ export function EditorPage({
 										onRefresh={refreshTruck}
 									/>
 								)
-								: <Spin className="editor-page-spin" size="large" />}
+								: (
+									<div className="editor-page-loading">
+										<Spin size="large" />
+									</div>
+								)}
 					</DefaultsProvider>
 				</DocumentRefreshProvider>
 			</div>

@@ -28,9 +28,13 @@
 		background: #e7ebf0;
 	}
 
-	&-spin {
-		display: block;
-		margin: 48px auto;
+	/* Загрузка таблицы по центру области, а не у верхнего края. */
+	&-loading {
+		display: flex;
+		box-sizing: border-box;
+		align-items: center;
+		justify-content: center;
+		height: 100%;
 	}
 }
 

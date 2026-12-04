@@ -54,10 +54,18 @@ export function RecoveryConflicts({ plan, onApply, onLater }: RecoveryConflictsP
 		.map((file, index) => ({ file, index }))
 		.filter(({ file }) => file.mode === 'legacy' && file.fields.length > 0)
 
-	const applyCount = plan.files.reduce(
+	// Сводка учитывает решения: поля `apply`, конфликты, оставленные «Моё», и
+	// поля файлов «нет истории», для которых выбрано восстановление.
+	const plannedCount = plan.files.reduce(
 		(sum, file) => sum + file.fields.filter(field => field.state === 'apply').length,
 		0
 	)
+	const mineCount = conflicts.filter(({ file, field }) => fields[fieldKey(file, field)] === 'mine').length
+	const legacyCount = legacyFiles.reduce(
+		(sum, { file, index }) => sum + (legacy[index] === true ? file.fields.length : 0),
+		0
+	)
+	const applyCount = plannedCount + mineCount + legacyCount
 	const actionCount = plan.files.reduce((sum, file) => sum + file.actions, 0)
 	const decided = conflicts.every(({ file, field }) => fields[fieldKey(file, field)] !== undefined)
 		&& legacyFiles.every(({ index }) => legacy[index] !== undefined)

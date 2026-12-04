@@ -359,6 +359,91 @@ describe('окно восстановления', () => {
 		}))
 	})
 
+	it('считает поля «нет истории» в сводке по выбранному решению', async () => {
+		const legacyPlan = plan({
+			files: [
+				{
+					name: 'ank_mk38',
+					kind: 'truck',
+					origin: 'edited',
+					state: 'ready',
+					mode: 'legacy',
+					fields: [
+						{
+							selector: '/Truck/TruckData',
+							label: 'truckData.responsiveness',
+							attribute: 'Responsiveness',
+							mine: '2',
+							game: '1',
+							state: 'legacy'
+						},
+						{
+							selector: '/Truck/TruckData',
+							label: 'truckData.steerSpeed',
+							attribute: 'SteerSpeed',
+							mine: '3',
+							game: '1',
+							state: 'legacy'
+						}
+					],
+					actions: 0,
+					error: null
+				}
+			],
+			conflicts: 0,
+			legacy: 1
+		})
+		const handle = makeClient({ plan: vi.fn().mockResolvedValue(legacyPlan) })
+		const user = await toConflicts(handle)
+
+		expect(screen.getByText('Будет применено полей: 0')).toBeInTheDocument()
+
+		await user.click(screen.getByLabelText('Восстановить поля из старого файла'))
+		expect(screen.getByText('Будет применено полей: 2')).toBeInTheDocument()
+
+		await user.click(screen.getByLabelText('Оставить новое'))
+		expect(screen.getByText('Будет применено полей: 0')).toBeInTheDocument()
+	})
+
+	it('считает поля и конфликты, оставленные «Моё», в сводке', async () => {
+		const mixedPlan = plan({
+			files: [
+				{
+					name: 'ank_mk38',
+					kind: 'truck',
+					origin: 'edited',
+					state: 'ready',
+					mode: 'fields',
+					fields: [
+						{
+							selector: '/Truck/GameData',
+							label: 'gameData.price',
+							attribute: 'Price',
+							mine: '100',
+							game: '50',
+							state: 'apply'
+						},
+						conflict('truckData.responsiveness', '2', '1')
+					],
+					actions: 0,
+					error: null
+				}
+			],
+			conflicts: 1,
+			legacy: 0
+		})
+		const handle = makeClient({ plan: vi.fn().mockResolvedValue(mixedPlan) })
+		const user = await toConflicts(handle)
+
+		expect(screen.getByText('Будет применено полей: 1')).toBeInTheDocument()
+
+		await user.click(screen.getByLabelText('Игры'))
+		expect(screen.getByText('Будет применено полей: 1')).toBeInTheDocument()
+
+		await user.click(screen.getByLabelText('Моё'))
+		expect(screen.getByText('Будет применено полей: 2')).toBeInTheDocument()
+	})
+
 	it('применяет план без конфликтов сразу', async () => {
 		const cleanPlan = plan({
 			files: [

@@ -50,6 +50,7 @@ describe('AddonsContent', () => {
 					docs={[]}
 					gameTexts={null}
 					onOpen={onOpen}
+					reloadKey=""
 				/>
 			</AntApp>
 		)
@@ -75,6 +76,7 @@ describe('AddonsContent', () => {
 					docs={[]}
 					gameTexts={null}
 					onOpen={onOpen}
+					reloadKey=""
 				/>
 			</AntApp>
 		)
@@ -86,6 +88,34 @@ describe('AddonsContent', () => {
 
 		expect((await screen.findAllByTitle('b')).length).toBeGreaterThan(0)
 		expect(screen.queryAllByTitle('a')).toHaveLength(0)
+	})
+
+	it('показывает полосу прогресса, пока грузятся аддоны', async () => {
+		let finish: ((value: AddonFile[]) => void) | undefined
+
+		mocks.loadAddons.mockReturnValue(new Promise<AddonFile[]>(resolve => {
+			finish = resolve
+		}))
+
+		render(
+			<AntApp>
+				<AddonsContent
+					truckName="ank_mk38"
+					modName={null}
+					docs={[]}
+					gameTexts={null}
+					onOpen={vi.fn(async () => {})}
+					reloadKey=""
+				/>
+			</AntApp>
+		)
+
+		fireEvent.click(screen.getByRole('button', { name: 'Загрузить аддоны' }))
+
+		expect(screen.getByRole('progressbar')).toBeInTheDocument()
+
+		finish?.([])
+		await waitFor(() => expect(screen.queryByRole('progressbar')).not.toBeInTheDocument())
 	})
 
 	it('показывает noAddons и не открывает аддон, если устанавливаемых нет', async () => {
@@ -101,6 +131,7 @@ describe('AddonsContent', () => {
 					docs={[]}
 					gameTexts={null}
 					onOpen={onOpen}
+					reloadKey=""
 				/>
 			</AntApp>
 		)
@@ -109,5 +140,42 @@ describe('AddonsContent', () => {
 
 		expect(await screen.findByText('Аддоны не найдены')).toBeInTheDocument()
 		expect(onOpen).not.toHaveBeenCalled()
+	})
+
+	it('перечитывает список при изменении сокетов аддонов', async () => {
+		const onOpen = vi.fn(async () => {})
+
+		mocks.loadAddons.mockResolvedValue([addon('a', true)])
+
+		const view = render(
+			<AntApp>
+				<AddonsContent
+					truckName="ank_mk38"
+					modName={null}
+					docs={[]}
+					gameTexts={null}
+					onOpen={onOpen}
+					reloadKey="socket-a"
+				/>
+			</AntApp>
+		)
+
+		fireEvent.click(screen.getByRole('button', { name: 'Загрузить аддоны' }))
+		await waitFor(() => expect(mocks.loadAddons).toHaveBeenCalledTimes(1))
+
+		view.rerender(
+			<AntApp>
+				<AddonsContent
+					truckName="ank_mk38"
+					modName={null}
+					docs={[]}
+					gameTexts={null}
+					onOpen={onOpen}
+					reloadKey="socket-b"
+				/>
+			</AntApp>
+		)
+
+		await waitFor(() => expect(mocks.loadAddons).toHaveBeenCalledTimes(2))
 	})
 })

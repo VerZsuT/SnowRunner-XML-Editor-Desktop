@@ -166,8 +166,14 @@ function RelatedItem({ session, label, name, children }: RelatedItemProps) {
 	)
 }
 
-/** Название элемента из игровых переводов. */
-function gameName(
+/**
+ * Название элемента из игровых переводов.
+ *
+ * `UiName` мода часто содержит готовое название (`Keny C-500`, `Extreme pow`),
+ * а не ключ перевода: без перевода показываем само значение, подпись группы —
+ * только когда имени нет вовсе.
+ */
+export function gameName(
 	gameData: { uiDesc: BaseUiDesc | null } | null | undefined,
 	gameTexts: GameTexts | null,
 	modName: string | null,
@@ -177,7 +183,7 @@ function gameName(
 		? fieldValue(gameData.uiDesc.uiName)
 		: null
 
-	return translate(gameTexts, key, modName) ?? fallback
+	return translate(gameTexts, key, modName) ?? (key?.trim() ? key : fallback)
 }
 
 /** Двигатели. */

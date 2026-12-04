@@ -1,11 +1,12 @@
-import type { DefaultsReport, VehicleFile } from '@/api/bindings'
+import type { ActionResetReport, DefaultsReport, Truck, VehicleFile } from '@/api/bindings'
 import type { DocumentClient } from '@/api/documents'
 import { ArchiveGuardProvider } from '@/components/archive-guard'
 import { CommandFailure } from '@/api/invoke'
+import type * as AddonsApi from '@/api/addons'
 import * as ModsApi from '@/api/mods'
 import { registerConfig } from '@/config'
 import { ListsPage } from '@/pages/lists'
-import type { VehicleActions } from '@/pages/lists/actions'
+import type { ResetSummary, VehicleActions } from '@/pages/lists/actions'
 import { createVehicleActions } from '@/pages/lists/actions'
 import type { ModsClient } from '@/pages/lists/components/mods-modal'
 import type { ListMode } from '@/pages/lists/components/vehicle-item'
@@ -17,6 +18,14 @@ import { App as AntApp } from 'antd'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const addonsMocks = vi.hoisted(() => ({ loadAddons: vi.fn() }))
+
+vi.mock('@/api/addons', async importOriginal => {
+	const actual = await importOriginal<typeof AddonsApi>()
+
+	return { ...actual, loadAddons: addonsMocks.loadAddons }
+})
 
 vi.mock('@/api/mods', async importOriginal => {
 	const actual = await importOriginal<typeof ModsApi>()
@@ -47,8 +56,20 @@ function file(
 	}
 }
 
-/** Отчёт о сбросе параметров файла к значениям игры. */
-function report(overrides: Partial<DefaultsReport> = {}): DefaultsReport {
+/** Итог сброса файла из списка. */
+function report(overrides: Partial<ResetSummary> = {}): ResetSummary {
+	return {
+		changed: 2,
+		canUnmark: true,
+		hasDefaults: true,
+		actionsChanged: 0,
+		actionsSkipped: 0,
+		...overrides
+	}
+}
+
+/** Отчёт сброса полей одного документа. */
+function defaultsReport(overrides: Partial<DefaultsReport> = {}): DefaultsReport {
 	return {
 		docId: 'doc-1',
 		revision: 1,
@@ -57,6 +78,48 @@ function report(overrides: Partial<DefaultsReport> = {}): DefaultsReport {
 		total: 5,
 		authoritative: true,
 		...overrides
+	}
+}
+
+/** Отчёт сброса действий трака. */
+function actionReport(overrides: Partial<ActionResetReport> = {}): ActionResetReport {
+	return {
+		docId: 'doc-1',
+		revision: 1,
+		dirty: true,
+		changed: 1,
+		skipped: [],
+		hasBaseline: true,
+		...overrides
+	}
+}
+
+/** Трак без сокетов и связанных документов. */
+function truckModel(): Truck {
+	return {
+		fileType: null,
+		truckData: null,
+		gameData: null,
+		physicsModel: null,
+		fuelMass: null,
+		waterMass: null
+	} as unknown as Truck
+}
+
+/** Сведения об открытом документе. */
+function info(kind: 'truck' | 'addon' = 'truck') {
+	return {
+		docId: kind === 'truck' ? 'doc-1' : 'doc-addon',
+		kind,
+		name: kind === 'truck' ? 'ank_mk38' : 'addon',
+		path: kind === 'truck' ? 'ank_mk38.xml' : 'addon.xml',
+		archiveName: kind === 'truck'
+			? '[media]\\classes\\trucks\\ank_mk38.xml'
+			: '[media]\\classes\\trucks\\addons\\addon.xml',
+		dlc: null,
+		modName: null,
+		revision: 0,
+		dirty: false
 	}
 }
 
@@ -73,19 +136,19 @@ function actions(overrides: Partial<VehicleActions> = {}): VehicleActions {
 /** Клиент документов с подставными ответами для действий списка. */
 function client(overrides: Partial<DocumentClient> = {}): DocumentClient {
 	return {
-		open: vi.fn(async () => ({
-			docId: 'doc-1',
-			kind: 'truck' as const,
-			name: 'ank_mk38',
-			path: 'ank_mk38.xml',
-			archiveName: '[media]\\classes\\trucks\\ank_mk38.xml',
-			dlc: null,
-			modName: null,
-			revision: 0,
-			dirty: false
-		})),
-		resetDefaults: vi.fn(async () => report()),
+		open: vi.fn(async () => info()),
+		openAt: vi.fn(async () => info('addon')),
+		readTruck: vi.fn(async () => truckModel()),
+		readEngines: vi.fn(async () => []),
+		readGearboxes: vi.fn(async () => []),
+		readSuspensions: vi.fn(async () => []),
+		readWinches: vi.fn(async () => []),
+		readWheels: vi.fn(async () => ({ tires: [], rims: [] })),
+		readAddon: vi.fn(async () => ({ truckData: null, gameData: null })),
+		resetActions: vi.fn(async () => actionReport()),
+		resetDefaults: vi.fn(async () => defaultsReport()),
 		save: vi.fn(async () => ({ docId: 'doc-1', path: 'ank_mk38.xml', bytes: 10, revision: 1 })),
+		saveAll: vi.fn(async () => []),
 		close: vi.fn(async () => true),
 		...overrides
 	} as unknown as DocumentClient
@@ -594,7 +657,7 @@ describe('ListsPage', () => {
 
 	it('не снимает метку, если значений по умолчанию нет', async () => {
 		const fake = actions({
-			reset: vi.fn(async () => report({ changed: 0, total: 0, authoritative: false }))
+			reset: vi.fn(async () => report({ changed: 0, hasDefaults: false, canUnmark: false }))
 		})
 		const unmark = vi.fn(async () => true)
 
@@ -623,7 +686,7 @@ describe('ListsPage', () => {
 
 	it('предупреждает, что для мода умолчаний нет', async () => {
 		const fake = actions({
-			reset: vi.fn(async () => report({ changed: 0, total: 0, authoritative: false }))
+			reset: vi.fn(async () => report({ changed: 0, hasDefaults: false, canUnmark: false }))
 		})
 		const unmark = vi.fn(async () => true)
 
@@ -707,24 +770,59 @@ describe('ListsPage', () => {
 })
 
 describe('действия сброса', () => {
-	it('сохраняет файл, если поля изменились', async () => {
+	beforeEach(() => {
+		addonsMocks.loadAddons.mockReset()
+		addonsMocks.loadAddons.mockResolvedValue([])
+	})
+
+	it('сбрасывает значения, действия и сохраняет файл', async () => {
 		const fake = client()
 		const session = createVehicleActions(fake)
 
 		const result = await session.reset({ name: 'ank_mk38', kind: 'truck', modName: null })
 
+		expect(fake.readTruck).toHaveBeenCalledWith('doc-1')
+		expect(fake.resetActions).toHaveBeenCalledWith('doc-1')
+		expect(fake.resetDefaults).toHaveBeenCalledWith('doc-1')
 		expect(result.changed).toBe(2)
-		expect(fake.save).toHaveBeenCalledWith('doc-1')
+		expect(result.actionsChanged).toBe(1)
+		expect(result.canUnmark).toBe(true)
+		expect(fake.saveAll).toHaveBeenCalledWith(true)
 		expect(fake.close).toHaveBeenCalledWith('doc-1', true)
 	})
 
-	it('не перезаписывает файл, если поля уже совпадают', async () => {
-		const fake = client({ resetDefaults: vi.fn(async () => report({ changed: 0 })) })
+	it('не сохраняет файл, если ничего не изменилось', async () => {
+		const fake = client({
+			resetActions: vi.fn(async () => actionReport({ changed: 0, dirty: false })),
+			resetDefaults: vi.fn(async () => defaultsReport({ changed: 0, dirty: false }))
+		})
 		const session = createVehicleActions(fake)
 
 		await session.reset({ name: 'ank_mk38', kind: 'truck', modName: null })
 
-		expect(fake.save).not.toHaveBeenCalled()
+		expect(fake.saveAll).not.toHaveBeenCalled()
+	})
+
+	it('сбрасывает установленные аддоны и закрывает их', async () => {
+		addonsMocks.loadAddons.mockResolvedValue([{
+			name: 'addon',
+			path: 'D:\\data\\addon.xml',
+			archiveName: '[media]\\classes\\trucks\\addons\\addon.xml',
+			uiName: null,
+			installType: 'FrameAddon',
+			tuning: false,
+			installed: true,
+			dlc: null,
+			modName: null
+		}])
+		const fake = client()
+		const session = createVehicleActions(fake)
+
+		await session.reset({ name: 'ank_mk38', kind: 'truck', modName: null })
+
+		expect(fake.openAt).toHaveBeenCalledWith('D:\\data\\addon.xml')
+		expect(fake.resetDefaults).toHaveBeenCalledWith('doc-addon')
+		expect(fake.close).toHaveBeenCalledWith('doc-addon', true)
 	})
 })
 

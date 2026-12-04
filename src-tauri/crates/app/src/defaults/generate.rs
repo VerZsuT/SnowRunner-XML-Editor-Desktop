@@ -15,6 +15,7 @@ use sxmle_storage::zip::{ZipArchive, ZipError};
 use thiserror::Error;
 
 use super::{FileDefaults, Meta, SCHEMA_VERSION, Store};
+use crate::action_baselines::ActionBaseline;
 use crate::archive::{ArchiveError, EDITED_MARKER};
 use crate::documents::DocumentKind;
 use crate::editable::rules;
@@ -136,6 +137,7 @@ pub fn build(archive: &Path) -> Result<Build, GenerateError> {
 
 	let fingerprint = integrity::compute(archive)?;
 	let mut files: BTreeMap<String, FileDefaults> = BTreeMap::new();
+	let mut baselines: BTreeMap<String, ActionBaseline> = BTreeMap::new();
 	let mut kinds: BTreeMap<&'static str, KindStats> = BTreeMap::new();
 	let mut usage: BTreeMap<&'static str, Vec<bool>> = KINDS
 		.iter()
@@ -167,6 +169,13 @@ pub fn build(archive: &Path) -> Result<Build, GenerateError> {
 			}
 
 			continue;
+		}
+
+		// Действия трака не выражаются значениями полей: у трака бывает один
+		// кран, оба или ни одного. Базовое состояние запоминается отдельно,
+		// в том числе для файла без редактируемых значений.
+		if kind == DocumentKind::Truck {
+			baselines.insert(entry.name.clone(), crate::actions::baseline(&document));
 		}
 
 		let Some(rules) = rules(kind) else {
@@ -241,10 +250,11 @@ pub fn build(archive: &Path) -> Result<Build, GenerateError> {
 		source_entries: zip.entries().len() as u64,
 		files: files.len() as u64,
 		fields,
+		actions: baselines.len() as u64,
 	};
 
 	Ok(Build {
-		store: Store::new(meta, files),
+		store: Store::new(meta, files, baselines),
 		kinds,
 		skipped_wheels,
 		rules_without_values: unused_rules(&usage),

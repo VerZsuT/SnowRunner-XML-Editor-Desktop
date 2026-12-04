@@ -49,6 +49,13 @@ export function TruckTable({
 	const gameData = truck.gameData
 	const region = gameData?.uiDesc?.defaultRegion ?? gameData?.uiDesc
 	const centerOfMass = truck.physicsModel?.body?.centerOfMassOffset
+	// Сигнатура сокетов аддонов: меняется при добавлении/удалении кранов и прицепов,
+	// поэтому список установленных аддонов перечитывается.
+	const addonSocketsKey = gameData?.addonSockets
+		.map(block => block.sockets
+			.map(socket => fieldValue(socket.names)?.join(',') ?? '')
+			.join('|'))
+		.join('||') ?? ''
 
 	return (
 		<EditorTable>
@@ -166,6 +173,7 @@ export function TruckTable({
 					docs={addons}
 					gameTexts={gameTexts}
 					onOpen={onOpenAddon}
+					reloadKey={addonSocketsKey}
 				/>
 
 				<CranesGroup session={session} truck={truck} onRefresh={onRefresh} />

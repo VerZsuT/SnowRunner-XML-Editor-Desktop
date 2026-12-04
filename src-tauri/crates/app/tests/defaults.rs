@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 
 use sxmle_app::defaults::generate;
 use sxmle_app::defaults::{SCHEMA_VERSION, Store};
+use sxmle_app::documents::{DocumentKind, Documents};
+use sxmle_app::game::{GameDirs, GameFiles};
+use sxmle_domain::game::entities::TruckAddon;
 use sxmle_domain::xml::{parse_bytes, resolve};
 use sxmle_storage::zip::ZipArchive;
 
@@ -68,7 +71,9 @@ fn собирает_выгрузку_из_чистого_архива() {
 	assert!(meta.source_entries > 0);
 	assert!(meta.files > 0);
 	assert!(meta.fields > 0);
+	assert!(meta.actions > 0);
 	assert_eq!(meta.files, built.store.files().len() as u64);
+	assert_eq!(meta.actions, built.store.actions().len() as u64);
 	assert_eq!(
 		meta.fields,
 		built
@@ -130,6 +135,96 @@ fn селекторы_разрешаются_и_совпадают_с_атриб
 }
 
 #[test]
+fn сброс_аддона_из_архива_берёт_базовое_значение() {
+	let Some(path) = archive() else {
+		eprintln!("фикстура initialpak/ отсутствует: тест пропущен");
+
+		return;
+	};
+	let archive = ZipArchive::open(&path).unwrap();
+	let name = r"[media]\classes\trucks\ank_mk38_tuning\ank_mk38_beacon_1.xml";
+	let Some(entry) = archive.entry(name) else {
+		eprintln!("в архиве нет {name}: тест пропущен");
+
+		return;
+	};
+	let source = String::from_utf8(archive.read(entry).unwrap()).unwrap();
+
+	assert!(
+		source.contains("RepairsCapacity=\"2\""),
+		"базовое значение аддона"
+	);
+
+	// В памяти значение изменено: сброс должен вернуть его из выгрузки.
+	let edited = source.replace("RepairsCapacity=\"2\"", "RepairsCapacity=\"5\"");
+	let dir = std::env::temp_dir().join(format!("sxmle-defaults-addon-{}", std::process::id()));
+	let file = dir
+		.join("[media]")
+		.join("classes")
+		.join("trucks")
+		.join("ank_mk38_tuning")
+		.join("ank_mk38_beacon_1.xml");
+
+	let _ = fs::remove_dir_all(&dir);
+	fs::create_dir_all(file.parent().unwrap()).unwrap();
+	fs::write(&file, edited).unwrap();
+
+	let files = GameFiles::new(
+		GameDirs {
+			root: dir.clone(),
+			classes: dir.join("[media]/classes"),
+			templates: dir.join("[media]/_templates"),
+			dlc: dir.join("[media]/_dlc"),
+			mods: dir.join("mods"),
+		},
+		None,
+	);
+	let mut documents = Documents::new();
+	let info = documents
+		.open_at(&files, DocumentKind::Addon, &file)
+		.unwrap();
+	let store = Store::from_gz(&fs::read(asset()).unwrap()).unwrap();
+	let values = store.attributes(&info);
+
+	assert_eq!(
+		values
+			.get("/TruckAddon/TruckData")
+			.and_then(|attributes| attributes.get("RepairsCapacity"))
+			.map(String::as_str),
+		Some("2"),
+		"значение аддона есть в выгрузке"
+	);
+
+	let report = documents
+		.apply_defaults(&info.doc_id, &values, true)
+		.unwrap();
+
+	assert_eq!(report.changed, 1);
+	assert_eq!(
+		resolve(
+			documents.get(&info.doc_id).unwrap().document(),
+			"/TruckAddon/TruckData"
+		)
+		.unwrap()
+		.attr_value("RepairsCapacity")
+		.as_deref(),
+		Some("2")
+	);
+	let view = documents.get(&info.doc_id).unwrap().view();
+	let addon = TruckAddon::from_document(view, None).expect("модель аддона");
+
+	assert_eq!(
+		addon
+			.truck_data
+			.and_then(|data| data.repairs_capacity.value),
+		Some(2),
+		"модель после сброса показывает базовое значение"
+	);
+
+	let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn выгрузка_совпадает_с_закоммиченным_ассетом() {
 	let Some(path) = archive() else {
 		eprintln!("фикстура initialpak/ отсутствует: тест пропущен");
@@ -144,6 +239,11 @@ fn выгрузка_совпадает_с_закоммиченным_ассет�
 		committed.files(),
 		"ассет устарел: перегенерируйте defaults.json.gz"
 	);
+	assert_eq!(
+		built.store.actions(),
+		committed.actions(),
+		"базовые действия в ассете устарели: перегенерируйте defaults.json.gz"
+	);
 
 	let expected = built.store.meta();
 	let actual = committed.meta();
@@ -155,6 +255,7 @@ fn выгрузка_совпадает_с_закоммиченным_ассет�
 	assert_eq!(actual.source_entries, expected.source_entries);
 	assert_eq!(actual.files, expected.files);
 	assert_eq!(actual.fields, expected.fields);
+	assert_eq!(actual.actions, expected.actions);
 }
 
 #[test]
@@ -207,6 +308,7 @@ fn выгрузка_детерминирована_без_учёта_даты() 
 	let second = generate::build(&path).unwrap();
 
 	assert_eq!(first.store.files(), second.store.files());
+	assert_eq!(first.store.actions(), second.store.actions());
 
 	let mut kinds: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
 

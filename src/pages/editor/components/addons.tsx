@@ -6,7 +6,7 @@ import { writeField } from '@/api/fields'
 import { openPath } from '@/api/system'
 import { useConfig } from '@/config'
 import { App, Button, Input, InputNumber, Select, Spin, Typography } from 'antd'
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { DocumentField } from './field'
 import { Group } from './group'
 import { useDocumentRefresh } from './refresh'
@@ -41,6 +41,9 @@ export interface AddonsContentProps {
 
 	/** Открывает аддон. */
 	onOpen(addon: AddonFile): Promise<void>
+
+	/** Сигнатура сокетов аддонов трака: список перечитывается при её изменении. */
+	reloadKey: string
 }
 
 /** Содержимое аддонов: выбор аддона и его запасы. */
@@ -49,7 +52,8 @@ export function AddonsContent({
 	modName,
 	docs,
 	gameTexts,
-	onOpen
+	onOpen,
+	reloadKey
 }: AddonsContentProps) {
 	const { message } = App.useApp()
 	const advanced = useConfig().advancedMode
@@ -57,6 +61,7 @@ export function AddonsContent({
 	const [loading, setLoading] = useState(false)
 	const [filter, setFilter] = useState('')
 	const [selected, setSelected] = useState<string | null>(null)
+	const loadedRef = useRef(false)
 
 	const installed = (items ?? []).filter(addon => addon.installed)
 	const visible = installed.filter(addon => {
@@ -66,14 +71,32 @@ export function AddonsContent({
 	})
 	const doc = docs.find(item => item.addon.path === selected) ?? null
 
+	/** Перечитывает список аддонов, не меняя выбранный аддон. */
+	const refreshItems = useCallback(async () => {
+		const loaded = await loadAddons(truckName, modName)
+
+		loadedRef.current = true
+		setItems(loaded)
+
+		return loaded
+	}, [modName, truckName])
+
+	// Краны и прицепы меняют сокеты трака: список установленных аддонов должен
+	// обновиться, чтобы добавленный кран появился в выборе.
+	useEffect(() => {
+		if (!loadedRef.current) {
+			return
+		}
+
+		void refreshItems().catch(reason => message.error(errorMessage(reason)))
+	}, [message, refreshItems, reloadKey])
+
 	async function load() {
 		setLoading(true)
 
 		try {
-			const loaded = await loadAddons(truckName, modName)
+			const loaded = await refreshItems()
 			const first = loaded.find(addon => addon.installed)
-
-			setItems(loaded)
 
 			if (first) {
 				await onOpen(first)
@@ -115,8 +138,18 @@ export function AddonsContent({
 				? loading
 					? (
 						<div className="editor-addons-loading">
-							<Spin />
-							<Typography.Text>{texts.loadingAddons}</Typography.Text>
+							<div className="editor-addons-loading-text">
+								<Spin />
+								<Typography.Text>{texts.loadingAddons}</Typography.Text>
+							</div>
+							<div
+								className="editor-addons-progress"
+								role="progressbar"
+								aria-busy="true"
+								aria-label={texts.loadingAddons}
+							>
+								<span />
+							</div>
 						</div>
 					)
 					: (
@@ -167,10 +200,10 @@ export function AddonsContent({
 													{doc.model.truckData
 														? (
 															<>
+																<DocumentField session={doc.session} field={doc.model.truckData.wheelRepairsCapacity} />
+																<DocumentField session={doc.session} field={doc.model.truckData.repairsCapacity} />
 																<DocumentField session={doc.session} field={doc.model.truckData.fuelCapacity} />
 																<DocumentField session={doc.session} field={doc.model.truckData.waterCapacity} />
-																<DocumentField session={doc.session} field={doc.model.truckData.repairsCapacity} />
-																<DocumentField session={doc.session} field={doc.model.truckData.wheelRepairsCapacity} />
 															</>
 														)
 														: <AddonDraft key={doc.session.docId} doc={doc} />}
@@ -200,10 +233,10 @@ export function AddonsContent({
 
 /** Поля, которые создают TruckData при первом изменении. */
 const DRAFT_FIELDS = [
-	{ key: 'fuelCapacity', label: 'truckData.fuelCapacity' },
-	{ key: 'waterCapacity', label: 'truckData.waterCapacity' },
+	{ key: 'wheelRepairsCapacity', label: 'truckData.wheelRepairsCapacity' },
 	{ key: 'repairsCapacity', label: 'truckData.repairsCapacity' },
-	{ key: 'wheelRepairsCapacity', label: 'truckData.wheelRepairsCapacity' }
+	{ key: 'fuelCapacity', label: 'truckData.fuelCapacity' },
+	{ key: 'waterCapacity', label: 'truckData.waterCapacity' }
 ] as const
 
 type DraftKey = typeof DRAFT_FIELDS[number]['key']
@@ -213,10 +246,10 @@ function AddonDraft({ doc }: { doc: AddonDocument }) {
 	const { message } = App.useApp()
 	const refresh = useDocumentRefresh()
 	const [values, setValues] = useState<Record<DraftKey, number | null>>({
-		fuelCapacity: null,
-		waterCapacity: null,
+		wheelRepairsCapacity: null,
 		repairsCapacity: null,
-		wheelRepairsCapacity: null
+		fuelCapacity: null,
+		waterCapacity: null
 	})
 	const [busy, setBusy] = useState(false)
 	const busyRef = useRef(false)

@@ -8,6 +8,7 @@
 
 use std::sync::OnceLock;
 
+use sxmle_app::action_baselines::ActionBaseline;
 use sxmle_app::defaults::{FileDefaults, Store};
 use sxmle_app::documents::DocumentInfo;
 
@@ -18,6 +19,11 @@ static STORE: OnceLock<Option<Store>> = OnceLock::new();
 /// Значения по умолчанию открытого документа.
 pub fn values(info: &DocumentInfo) -> Vec<DefaultValue> {
 	store().map(|store| store.values(info)).unwrap_or_default()
+}
+
+/// Базовое состояние действий трака из выгрузки; `None` — файла нет.
+pub fn action(info: &DocumentInfo) -> Option<ActionBaseline> {
+	store().and_then(|store| store.action(info))
 }
 
 /// Значения по умолчанию открытого документа по путям текущей модели.
@@ -62,12 +68,13 @@ mod tests {
 	}
 
 	#[test]
-	fn выгрузка_v2_читается() {
-		let store = store().expect("ассет v2 загружается");
+	fn выгрузка_v3_читается() {
+		let store = store().expect("ассет v3 загружается");
 
-		assert_eq!(store.meta().schema_version, 2);
+		assert_eq!(store.meta().schema_version, 3);
 		assert!(store.meta().files > 0);
 		assert!(store.meta().fields > 0);
+		assert!(store.meta().actions > 0);
 	}
 
 	#[test]
@@ -94,6 +101,17 @@ mod tests {
 		assert!(values(&info).is_empty());
 		assert!(attributes(&info).is_empty());
 		assert!(!authoritative(&info));
+		assert_eq!(action(&info), None);
+	}
+
+	#[test]
+	fn базовые_действия_трака_есть_в_выгрузке() {
+		let info = info(DocumentKind::Truck, r"[media]\classes\trucks\ank_mk38.xml");
+
+		assert!(
+			action(&info).is_some(),
+			"для трака основной игры есть базовые действия"
+		);
 	}
 
 	#[test]

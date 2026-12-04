@@ -77,18 +77,19 @@ pub fn run_after_exit(path: &Path) -> Result<(), SystemError> {
 	{
 		use std::os::windows::process::CommandExt;
 
-		// Флаги из `Win32::System::Threading`: окно консоли не показывается,
-		// процесс не связан с консолью и не остаётся в job текущего процесса,
-		// поэтому переживает выход редактора.
+		// Флаги из `Win32::System::Threading`: `CREATE_NO_WINDOW` даёт консоль
+		// без окна, `CREATE_BREAKAWAY_FROM_JOB` отвязывает процесс от job
+		// редактора, поэтому он переживает выход. `DETACHED_PROCESS` добавлять
+		// нельзя: вместе с ним Windows игнорирует `CREATE_NO_WINDOW`, и `ping`
+		// создаёт себе новую консоль — видимое окно терминала.
 		const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-		const DETACHED_PROCESS: u32 = 0x0000_0008;
 		const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
 
 		Command::new("cmd.exe")
 			// Строка передаётся целиком: `cmd.exe` сам разбирает `/C` и кавычки,
 			// а стандартное экранирование аргументов добавило бы лишние `\"`.
 			.raw_arg(format!("/C {}", delayed_command(path)))
-			.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB)
+			.creation_flags(CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB)
 			.spawn()
 			.map(|_| ())
 			.map_err(|source| SystemError::Spawn {

@@ -180,7 +180,7 @@ UI не парсит `selector`: он передаёт его обратно в 
 | `action_baselines` | снимки пяти переключателей действий в `jsons/action-baselines.json` |
 | `game` | `GameDirs`, `GameFiles`, приоритет DLC → мод → `classes`, списки траков/прицепов/аддонов, `UiDesc/region:default` и `ui_icon` для списков |
 | `documents` | реестр `Documents`, `docId`, `revision`, `dirty`, сохранение/сброс, снимок действий и `reset_actions`, EPF |
-| `defaults` | выгрузка значений по умолчанию: формат v2, проверка метаданных и контрольных сумм, поиск по `archive_name` |
+| `defaults` | выгрузка значений по умолчанию: формат v3 (значения полей и базовые действия траков), проверка метаданных и контрольных сумм, поиск по `archive_name` |
 | `archive` | распаковка по спискам, обновление из каталога, атомарные бэкап и восстановление |
 | `actions` | краны, прицепы, «Банан бандита»: правки сокетов и блокировок, снимок состояния |
 | `epf` | экспорт/импорт `.epf` версии 3.0 |
@@ -195,8 +195,8 @@ UI не парсит `selector`: он передаёт его обратно в 
 
 Генератор выгрузки живёт в `sxmle-app` (`defaults::generate` и `bin/defaults.rs`): читает
 чистый `initial.pak`, классифицирует записи по видам, собирает значения правилами
-`editable::collect` и пишет `defaults.json.gz` формата v2. Бин в поставку не входит;
-команда запуска — в [commands.md](commands.md).
+`editable::collect` и базовые действия траков, пишет `defaults.json.gz` формата v3.
+Бин в поставку не входит; команда запуска — в [commands.md](commands.md).
 
 ### Списки файлов игры
 
@@ -217,9 +217,9 @@ UI не парсит `selector`: он передаёт его обратно в 
 * `apply_defaults(doc_id, defaults, authoritative)` возвращает `DefaultsReport`: `total` —
   значения выгрузки для файла, `changed` — реально записанные; отсутствующие пути
   пропускаются, `revision` и `dirty` меняются только при `changed > 0`;
-* `action_baseline(doc_id)` возвращает текущий снимок пяти переключателей из реального
+* `action_baseline(doc_id)` возвращает текущее состояние пяти переключателей из реального
   дерева (не эффективного вида);
-* `reset_actions(doc_id, baseline)` возвращает действия к снимку и отдаёт
+* `reset_actions(doc_id, baseline)` возвращает действия к базовому состоянию и отдаёт
   `ActionResetReport { doc_id, revision, dirty, changed, skipped, has_baseline }`:
   отличающиеся переключатели правятся существующими `actions::set_*`, `revision` и `dirty`
   меняются один раз при `changed > 0`, `ActionError::SocketNotFound` попадает в `skipped`
@@ -239,10 +239,18 @@ UI не парсит `selector`: он передаёт его обратно в 
 Сам реестр архив не трогает: команды Tauri после записи пересобирают `initial.pak` или `.pak` мода;
 команда `save_all_documents` с `force = true` обновляет архивы и без правок.
 
-### Снимки действий
+### Базовые действия и снимки
 
-`action_baselines` хранит исходное состояние пяти переключателей трака (краны RU/US,
-прицепы скаут/обычный, «Банан бандита») в `jsons/action-baselines.json`. Формат — объект
+Базовое состояние пяти переключателей трака (краны RU/US, прицепы скаут/обычный,
+«Банан бандита») лежит в выгрузке значений по умолчанию (`Store::action`, ключ —
+`archive_name`). Генератор снимает его с чистого архива для каждого трака основной игры
+и DLC: у трака бывает один кран, оба или ни одного, поэтому по значениям полей это
+состояние не восстановить. `reset_actions` сначала берёт запись из выгрузки; снимок
+в `jsons/action-baselines.json` остаётся запасным вариантом для модов и файлов,
+которых в выгрузке нет.
+
+`action_baselines` хранит состояние пяти переключателей **модов** до первой правки
+в 2.0.0. Формат — объект
 `archive_name → ActionBaseline { craneRu, craneUs, trailerScout, trailerTruck, bandit }`;
 `archive_name` — точный путь записи архива, поэтому снимки относятся к версии файлов игры.
 
@@ -261,7 +269,8 @@ UI не парсит `selector`: он передаёт его обратно в 
 
 Снимки очищаются (`AppState::clear_baselines`) после успешных `unpack_initial`,
 `refresh_archive`, `restore_backup` и импорта 1.4.0 (при отмене импорта файлы не менялись,
-снимки остаются): они относятся к прежней версии файлов. Программный сброс
+снимки остаются): они относятся к прежней версии файлов. Базовые действия траков игры
+от этого не теряются — они приходят из выгрузки. Программный сброс
 (`sxmle_app::reset::reset`) удаляет `action-baselines.json` вместе с остальными `jsons`;
 `AppState::reset` после этого перечитывает набор пустым.
 
@@ -280,8 +289,10 @@ UI не парсит `selector`: он передаёт его обратно в 
 ### Отложенный запуск (`system::run_after_exit`)
 
 На Windows файл запускается отдельным `cmd.exe`: команда ждёт ≈2 с (`ping -n 3`) и затем
-выполняет `start "" "<путь>"`; процесс создаётся с флагами `CREATE_NO_WINDOW`,
-`DETACHED_PROCESS` и `CREATE_BREAKAWAY_FROM_JOB`, поэтому переживает выход редактора.
+выполняет `start "" "<путь>"`; процесс создаётся с флагами `CREATE_NO_WINDOW` и
+`CREATE_BREAKAWAY_FROM_JOB`, поэтому переживает выход редактора. `DETACHED_PROCESS`
+не используется: вместе с ним Windows игнорирует `CREATE_NO_WINDOW`, и `ping`
+открывает видимое окно консоли.
 Ошибка запуска возвращается вызывающему, и приложение не закрывается. Вне Windows
 отложенного запуска нет: используется обычный `run_file`.
 
@@ -303,9 +314,9 @@ UI не парсит `selector`: он передаёт его обратно в 
   `notFound`;
 * `error.rs` — `CommandError` и `ErrorCode`, преобразования из доменных ошибок;
 * `defaults.rs` — обёртка над `sxmle-app::defaults`: `include_bytes!` ассета
-  `assets/defaults.json.gz` (формат v2), `OnceLock<Store>`, `values`/`attributes`/
-  `authoritative` по `DocumentInfo`. Битый или отсутствующий ассет — `None`: сброс даёт
-  `total = 0`, интерфейс предупреждает, программа не падает;
+  `assets/defaults.json.gz` (формат v3), `OnceLock<Store>`, `values`/`attributes`/
+  `action`/`authoritative` по `DocumentInfo`. Битый или отсутствующий ассет — `None`:
+  сброс даёт `total = 0`, интерфейс предупреждает, программа не падает;
 * `watcher.rs` — `notify` за файлами открытых документов и событие `documents-changed`;
 * `lib.rs` — `specta_builder()`, регистрация типов, событий и `invoke_handler`;
 * `bin/typegen.rs` — запись `src/api/bindings.ts`.

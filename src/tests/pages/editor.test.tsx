@@ -644,7 +644,7 @@ describe('EditorPage', () => {
 		await waitFor(() => expect(readEngines).toHaveBeenCalledTimes(2))
 	})
 
-	it('оставляет окно сохранения не меньше 300 мс', async () => {
+	it('оставляет окно сохранения не меньше 500 мс', async () => {
 		const setAttr = vi.fn(async () => ({
 			docId: 'doc-1',
 			revision: 1,
@@ -676,8 +676,11 @@ describe('EditorPage', () => {
 
 		expect(screen.getByText('Сборка архива…')).toBeInTheDocument()
 
-		await waitFor(() => expect(screen.queryByText('Сборка архива…')).not.toBeInTheDocument())
-		expect(Date.now() - started).toBeGreaterThanOrEqual(300)
+		await waitFor(
+			() => expect(screen.queryByText('Сборка архива…')).not.toBeInTheDocument(),
+			{ timeout: 3000 }
+		)
+		expect(Date.now() - started).toBeGreaterThanOrEqual(500)
 	})
 
 	it('снимает метку изменённого файла сразу после полного сброса', async () => {

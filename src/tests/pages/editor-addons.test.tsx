@@ -378,7 +378,7 @@ describe('содержимое аддонов', () => {
 		expect(setAttr).toHaveBeenCalledWith(
 			'doc-draft',
 			1,
-			expect.objectContaining({ name: 'FuelCapacity' }),
+			expect.objectContaining({ name: 'WheelRepairsCapacity' }),
 			'5'
 		)
 	})

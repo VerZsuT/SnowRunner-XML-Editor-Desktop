@@ -209,6 +209,21 @@ fn собирает_редактируемые_атрибуты_и_канони�
 	assert_eq!(built.kinds["wheels"].files, 1);
 	assert_eq!(built.kinds["wheels"].fields, 1);
 	assert_eq!(built.store.meta().files, files.len() as u64);
+	assert_eq!(built.store.meta().actions, 2);
+	assert!(
+		built
+			.store
+			.actions()
+			.contains_key(r"[media]\classes\trucks\empty_truck.xml"),
+		"действия записаны и для трака без редактируемых значений"
+	);
+	assert!(
+		!built
+			.store
+			.actions()
+			.contains_key(r"[media]\classes\engines\engines.xml"),
+		"двигатели в базовые действия не попадают"
+	);
 	assert_eq!(
 		built.store.meta().source_size,
 		fs::metadata(&path).unwrap().len()

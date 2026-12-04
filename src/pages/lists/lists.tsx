@@ -340,20 +340,28 @@ export function ListsPage({
 				try {
 					const report = await actions.reset(target(file))
 
-					// Метка снимается только для файла, который есть в актуальной
-					// выгрузке: иначе сброс мог ничего не записать.
-					if (report.authoritative) {
+					// Полный сброс снимает метку: основной файл в выгрузке и
+					// действия вернулись к базовому состоянию.
+					if (report.canUnmark) {
 						await unmark(file.name).catch(() => false)
 					}
 
 					if (report.changed > 0) {
 						message.success(formatString(texts.resetCount, String(report.changed)))
-					} else if (report.total > 0) {
+					} else if (report.hasDefaults) {
 						message.info(texts.resetAlready)
 					} else if (file.modName !== null) {
 						message.warning(texts.resetEmptyMod)
 					} else {
 						message.warning(texts.resetEmpty)
+					}
+
+					if (report.actionsChanged > 0) {
+						message.success(formatString(texts.resetActionsCount, String(report.actionsChanged)))
+					}
+
+					if (report.actionsSkipped > 0) {
+						message.warning(formatString(texts.resetActionsSkipped, String(report.actionsSkipped)))
 					}
 
 					invalidateVehicles(load, category)

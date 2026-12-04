@@ -63,7 +63,10 @@ fn compress(json: &[u8]) -> std::io::Result<Vec<u8>> {
 fn report(build: &Build, gzip: &[u8]) {
 	let meta = build.store.meta();
 
-	println!("файлов: {}, значений: {}", meta.files, meta.fields);
+	println!(
+		"файлов: {}, значений: {}, базовых действий: {}",
+		meta.files, meta.fields, meta.actions
+	);
 	println!(
 		"источник: {} ({} байт, {} записей, CRC32 центрального каталога 0x{:08X})",
 		meta.source_name, meta.source_size, meta.source_entries, meta.source_central_crc

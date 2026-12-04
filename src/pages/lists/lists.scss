@@ -178,6 +178,20 @@
 		color: gold;
 	}
 
+	/* На обложке звезда — в такой же тёмной подложке, как карандаш: иначе значки
+	   выглядят разными по весу и теряются на светлых картинках. */
+	&-card-marks &-mark-favorite {
+		display: inline-flex;
+		box-sizing: border-box;
+		align-items: center;
+		justify-content: center;
+		width: 24px;
+		height: 24px;
+		background: rgba(0, 0, 0, 0.55);
+		border-radius: 50%;
+		filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+	}
+
 	/* Метка «изменён»: белая иконка на тёмной подложке, видна на любой обложке. */
 	&-mark-edited {
 		display: inline-flex;

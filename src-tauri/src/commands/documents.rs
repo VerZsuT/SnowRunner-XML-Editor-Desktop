@@ -336,14 +336,20 @@ pub fn set_bandit_crane(
 	Ok(documents.set_bandit_crane(&doc_id, revision, enabled)?)
 }
 
-/// Общая часть команды сброса действий: снимок и его удаление после успеха.
+/// Общая часть команды сброса действий: базовое состояние и удаление снимка.
+///
+/// Сначала берётся базовое состояние из выгрузки игры: оно описывает исходные
+/// сокеты любого трака основной игры и DLC, даже если пользователь ни разу не
+/// менял действия в 2.0.0. Снимок `action-baselines.json` остаётся запасным
+/// вариантом для модов и файлов, которых в выгрузке нет.
 fn reset_actions_for(state: &AppState, doc_id: &str) -> AppResult<ActionResetReport> {
-	let archive_name = {
+	let (archive_name, info) = {
 		let documents = state.documents();
+		let info = documents.get(doc_id)?.info().clone();
 
-		documents.get(doc_id)?.info().archive_name.clone()
+		(info.archive_name.clone(), info)
 	};
-	let baseline = state.baselines().get(&archive_name);
+	let baseline = defaults::action(&info).or_else(|| state.baselines().get(&archive_name));
 
 	let Some(baseline) = baseline else {
 		let documents = state.documents();
@@ -894,6 +900,45 @@ mod tests {
 		assert_eq!(report.doc_id, info.doc_id);
 		assert_eq!(report.revision, 0);
 		assert!(!report.dirty);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn сброс_берёт_базовые_действия_из_выгрузки() {
+		let dir = temp_dir("reset-export");
+		let state = app_state(&dir);
+		let files = game_files(&dir);
+
+		fs::write(dir.join("[media]/classes/trucks/ank_mk38.xml"), ACTIONS).expect("файл трака");
+
+		let info = state
+			.documents()
+			.open(&files, DocumentKind::Truck, "ank_mk38")
+			.expect("документ открыт");
+		let baseline = defaults::action(&info).expect("трак есть в выгрузке");
+		let target = !baseline.crane_us;
+
+		state
+			.documents()
+			.set_crane(&info.doc_id, 0, Crane::Us, target)
+			.expect("кран изменён");
+
+		let report = reset_actions_for(&state, &info.doc_id).expect("сброс");
+
+		assert!(
+			report.has_baseline,
+			"база взята из выгрузки, а не из снимка"
+		);
+		assert!(
+			report.changed >= 1,
+			"действия вернулись к базовому состоянию"
+		);
+		assert!(report.skipped.is_empty());
+		assert!(
+			state.baselines().get(&info.archive_name).is_none(),
+			"снимок не понадобился"
+		);
 
 		let _ = fs::remove_dir_all(&dir);
 	}
