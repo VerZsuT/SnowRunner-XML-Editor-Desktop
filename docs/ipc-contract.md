@@ -438,8 +438,10 @@ DTO:
 `onArchiveStatusChanged` в [archive.ts](../src/api/archive.ts).
 `watch_documents` заменяет набор наблюдаемых файлов (пустой список выключает watcher);
 событие `documents-changed` приходит после 150 мс тишины, чтобы не дублировать записи
-одного сохранения. Подписка — `events.documentsChanged.listen(...)` в
-[documents.ts](../src/api/documents.ts).
+одного сохранения. В `paths` события — путь файловой системы (`\`), а в `DocumentInfo.path`
+путь собран из имени записи zip и может содержать прямой слэш после `[media]`: интерфейс
+сравнивает их по ключу (`pathKey`), а не по строке. Подписка —
+`events.documentsChanged.listen(...)` в [documents.ts](../src/api/documents.ts).
 События объявляются в `specta_builder().events(collect_events![...])`.
 
 ## Генерация типов

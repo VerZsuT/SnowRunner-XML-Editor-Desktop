@@ -1,4 +1,5 @@
 import type { DocumentClient } from '@/api/documents'
+import type { SaveResult } from '@/api/bindings'
 import { registerConfig } from '@/config'
 import { EditorPage } from '@/pages/editor'
 import type { ExternalChangeFile } from '@/pages/editor/components/external-change'
@@ -72,20 +73,21 @@ const FILES: ExternalChangeFile[] = [
 ]
 
 /** Клиент редактора с подпиской на watcher. */
-function makeClient(dirty: boolean) {
+function makeClient(dirty: boolean, path = 'scout_trailer_flatbed_1.xml') {
 	let emit: ((paths: string[]) => void) | undefined
+	const info = {
+		docId: 'doc-1',
+		kind: 'trailer' as const,
+		name: 'scout_trailer_flatbed_1',
+		path,
+		archiveName: 'scout_trailer_flatbed_1.xml',
+		dlc: null,
+		modName: null,
+		revision: 0,
+		dirty
+	}
 	const base = {
-		open: vi.fn(async () => ({
-			docId: 'doc-1',
-			kind: 'trailer' as const,
-			name: 'scout_trailer_flatbed_1',
-			path: 'scout_trailer_flatbed_1.xml',
-			archiveName: 'scout_trailer_flatbed_1.xml',
-			dlc: null,
-			modName: null,
-			revision: 0,
-			dirty
-		})),
+		open: vi.fn(async () => info),
 		openAt: vi.fn(),
 		info: vi.fn(),
 		list: vi.fn(async () => []),
@@ -108,17 +110,7 @@ function makeClient(dirty: boolean) {
 		moveElement: vi.fn(),
 		save: vi.fn(),
 		saveAll: vi.fn(async () => []),
-		reset: vi.fn(async () => ({
-			docId: 'doc-1',
-			kind: 'trailer' as const,
-			name: 'scout_trailer_flatbed_1',
-			path: 'scout_trailer_flatbed_1.xml',
-			archiveName: 'scout_trailer_flatbed_1.xml',
-			dlc: null,
-			modName: null,
-			revision: 1,
-			dirty: false
-		})),
+		reset: vi.fn(async () => ({ ...info, revision: 1, dirty: false })),
 		watch: vi.fn(async (_paths: string[], onChange: (paths: string[]) => void) => {
 			emit = onChange
 
@@ -137,8 +129,8 @@ function makeClient(dirty: boolean) {
 }
 
 /** Открывает редактор и ждёт подписку на watcher. */
-async function openEditor(dirty: boolean) {
-	const handle = makeClient(dirty)
+async function openEditor(dirty: boolean, path?: string) {
+	const handle = makeClient(dirty, path)
 
 	render(
 		<AntApp>
@@ -200,6 +192,17 @@ describe('EditorPage: внешнее изменение', () => {
 		expect(screen.queryByText('Файл изменён вне редактора')).not.toBeInTheDocument()
 	})
 
+	// Rust собирает путь документа из имени записи zip, поэтому после `[media]`
+	// у него прямой слэш, а watcher присылает путь файловой системы — с обратными.
+	it('перечитывает документ, если watcher прислал путь с обратными слэшами', async () => {
+		const handle = await openEditor(false, 'C:\\data\\mainTemp\\[media]/classes\\trucks\\azov_5319.xml')
+
+		act(() => handle.emit(['C:\\data\\mainTemp\\[media]\\classes\\trucks\\azov_5319.xml']))
+
+		await waitFor(() => expect(handle.client.reset).toHaveBeenCalledWith('doc-1'))
+		expect(handle.client.saveAll).not.toHaveBeenCalled()
+	})
+
 	it('разрешает сохранение после перечитывания по выбору пользователя', async () => {
 		const handle = await openEditor(true)
 
@@ -212,8 +215,8 @@ describe('EditorPage: внешнее изменение', () => {
 		await waitFor(() => expect(screen.getByRole('button', { name: 'save' })).toBeEnabled())
 	})
 
-	// Последний: сохранение подавляет события watcher на минуту, и следующие
-	// тесты файла не увидели бы внешнее изменение.
+	// Дальше файл не перечитывается сразу: сохранение ставит паузу watcher,
+	// поэтому проверки ждут её окончания явным таймаутом.
 	it('разрешает сохранение после перечитывания чистого документа', async () => {
 		const handle = await openEditor(false)
 
@@ -229,6 +232,60 @@ describe('EditorPage: внешнее изменение', () => {
 
 		// Правок в памяти нет, поэтому документы не пишутся: force пересобирает архив.
 		await waitFor(() => expect(handle.client.saveAll).toHaveBeenCalledWith(true))
+	})
+
+	it('подхватывает внешнюю правку, пришедшую во время сохранения', async () => {
+		const handle = await openEditor(false)
+
+		act(() => handle.emit(['scout_trailer_flatbed_1.xml']))
+		await waitFor(() => expect(handle.client.reset).toHaveBeenCalledTimes(1), { timeout: 5000 })
+
+		let finish: ((value: SaveResult[]) => void) | undefined
+
+		vi.mocked(handle.client.saveAll).mockImplementationOnce(() => new Promise(resolve => {
+			finish = resolve
+		}))
+
+		await userEvent.click(screen.getByRole('button', { name: 'save' }))
+		await waitFor(() => expect(handle.client.saveAll).toHaveBeenCalledWith(true))
+
+		// Файл изменили ещё раз, пока шла запись: событие не должно потеряться.
+		act(() => handle.emit(['scout_trailer_flatbed_1.xml']))
+		await act(async () => finish?.([]))
+
+		await waitFor(() => expect(handle.client.reset).toHaveBeenCalledTimes(2), { timeout: 5000 })
+	})
+
+	it('не перечитывает файл, записанный своим сохранением', async () => {
+		const handle = await openEditor(false)
+
+		act(() => handle.emit(['scout_trailer_flatbed_1.xml']))
+		await waitFor(() => expect(handle.client.reset).toHaveBeenCalledTimes(1), { timeout: 5000 })
+
+		let finish: ((value: SaveResult[]) => void) | undefined
+
+		vi.mocked(handle.client.saveAll).mockImplementationOnce(() => new Promise(resolve => {
+			finish = resolve
+		}))
+
+		await userEvent.click(screen.getByRole('button', { name: 'save' }))
+		await waitFor(() => expect(handle.client.saveAll).toHaveBeenCalledWith(true))
+
+		act(() => handle.emit(['scout_trailer_flatbed_1.xml']))
+		await act(async () => finish?.([{
+			docId: 'doc-1',
+			path: 'scout_trailer_flatbed_1.xml',
+			bytes: 10,
+			revision: 7
+		}]))
+
+		// Отложенная проверка после паузы: событие своей записи документ не перечитывает.
+		await act(async () => {
+			await new Promise(resolve => setTimeout(resolve, 2_500))
+		})
+
+		expect(handle.client.reset).toHaveBeenCalledTimes(1)
+		expect(screen.queryByText('Файл изменён вне редактора')).not.toBeInTheDocument()
 	})
 })
 
