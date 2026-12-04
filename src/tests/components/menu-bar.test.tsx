@@ -64,7 +64,7 @@ function client(overrides: Partial<MenuBarClient> = {}): MenuBarClient {
 		backup: vi.fn(),
 		refresh: vi.fn(),
 		update: vi.fn(),
-		openPath: vi.fn(),
+		openFolder: vi.fn(),
 		openUrl: vi.fn(),
 		reset: vi.fn(),
 		uninstall: vi.fn(),

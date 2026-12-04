@@ -383,8 +383,21 @@ impl From<sxmle_app::system::SystemError> for CommandError {
 
 		match error {
 			SystemError::InvalidUrl(error) => Self::invalid_argument(error),
+			SystemError::NotFound(path) => {
+				Self::not_found(format!("путь не найден: {}", path.display()))
+					.with_path(path.display().to_string())
+			}
+			SystemError::Create { path, source } => Self::io(format!(
+				"не удалось создать каталог {}: {source}",
+				path.display()
+			))
+			.with_path(path.display().to_string()),
 			SystemError::Spawn { path, source } => {
 				Self::io(source).with_path(path.display().to_string())
+			}
+			SystemError::Shell { path, reason } => {
+				Self::io(format!("не удалось открыть {}: {reason}", path.display()))
+					.with_path(path.display().to_string())
 			}
 		}
 	}

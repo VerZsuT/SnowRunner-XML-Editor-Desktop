@@ -212,6 +212,8 @@ export const commands = {
 	openUrl: (url: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("open_url", { url }, options)),
 	/**  Открывает файл или каталог программой по умолчанию. */
 	openPath: (path: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("open_path", { path }, options)),
+	/**  Открывает каталог в проводнике, создавая его при необходимости. */
+	openFolder: (path: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("open_folder", { path }, options)),
 	/**  Наблюдает за файлами открытых документов. */
 	watchDocuments: (paths: string[], options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("watch_documents", { paths }, options)),
 	/**

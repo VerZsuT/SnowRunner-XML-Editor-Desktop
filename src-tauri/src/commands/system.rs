@@ -19,3 +19,10 @@ pub fn open_url(url: String) -> AppResult<()> {
 pub fn open_path(path: String) -> AppResult<()> {
 	system::open_path(&PathBuf::from(path)).map_err(Into::into)
 }
+
+/// Открывает каталог в проводнике, создавая его при необходимости.
+#[tauri::command]
+#[specta::specta]
+pub fn open_folder(path: String) -> AppResult<()> {
+	system::open_folder(&PathBuf::from(path)).map_err(Into::into)
+}

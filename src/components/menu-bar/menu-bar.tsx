@@ -8,7 +8,7 @@ import {
 } from '@/api/archive'
 import { cancelOperation, describeProgress } from '@/api/operations'
 import { loadPaths } from '@/api/settings'
-import { openPath, openUrl, quitApp, resetToDefaults, uninstallApp } from '@/api/system'
+import { openFolder, openUrl, quitApp, resetToDefaults, uninstallApp } from '@/api/system'
 import { useArchiveGuard } from '@/components/archive-guard'
 import type { BackupsClient } from '@/components/backups'
 import { BackupsModal } from '@/components/backups'
@@ -52,8 +52,8 @@ export interface MenuBarClient {
 	/** Обновляет архив; возвращает число записей. */
 	update(archivePath: string): Promise<number>
 
-	/** Открывает каталог программой по умолчанию. */
-	openPath(path: string): Promise<void>
+	/** Открывает каталог в проводнике, создавая его при необходимости. */
+	openFolder(path: string): Promise<void>
 
 	/** Открывает ссылку в браузере. */
 	openUrl(url: string): Promise<void>
@@ -77,7 +77,7 @@ export const menuBarClient: MenuBarClient = {
 	backup: backupArchive,
 	refresh: () => refreshArchive().then(result => result.files),
 	update: path => updateArchive(path, null),
-	openPath,
+	openFolder,
 	openUrl,
 	reset: resetToDefaults,
 	uninstall: uninstallApp,
@@ -269,7 +269,7 @@ export function MenuBar({
 		try {
 			const paths = await client.paths()
 
-			await client.openPath(kind === 'files' ? paths.mainTemp : paths.backupFolder)
+			await client.openFolder(kind === 'files' ? paths.mainTemp : paths.backupFolder)
 		} catch (reason) {
 			message.error(toMessage(reason))
 		}

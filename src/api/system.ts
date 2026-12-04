@@ -11,6 +11,10 @@ export async function openPath(path: string): Promise<void> {
 	await call(commands.openPath(path))
 }
 
+/** Открывает каталог в проводнике, создавая его при необходимости. */
+export async function openFolder(path: string): Promise<void> {
+	await call(commands.openFolder(path))
+}
 
 /** Закрывает программу. */
 export async function quitApp(): Promise<void> {

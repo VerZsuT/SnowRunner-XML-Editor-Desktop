@@ -1,4 +1,4 @@
-//! Тесты модуля `system`: командная строка отложенного запуска.
+//! Тесты модуля `system`: открытие путей и командная строка отложенного запуска.
 
 use std::path::Path;
 
@@ -44,4 +44,51 @@ fn запуск_отложен_после_выхода() {
 		command.contains("start \"\""),
 		"затем отдельный запуск: {command}"
 	);
+}
+
+#[test]
+fn отсутствующий_путь_не_открывается() {
+	let dir = crate::test_support::temp_dir("system");
+	let missing = dir.join("нет-файла.xml");
+
+	assert!(
+		matches!(open_path(&missing), Err(SystemError::NotFound(path)) if path == missing),
+		"отсутствующий файл — ошибка, а не открытие «Документов»"
+	);
+}
+
+#[test]
+fn открываемый_каталог_создаётся() {
+	let dir = crate::test_support::temp_dir("system");
+	let folder = dir.join("backups").join("nested");
+
+	create_folder(&folder).expect("каталог создан");
+
+	assert!(folder.is_dir());
+}
+
+#[cfg(windows)]
+#[test]
+fn прямые_слэши_заменяются_на_обратные() {
+	// Так выглядит путь документа, собранный из имён записей zip.
+	let path = Path::new(r"C:\AppData\mainTemp\[media]/classes/trucks/ank_mk38.xml");
+	let normalized = windows_path(path);
+
+	assert_eq!(
+		normalized.to_string_lossy(),
+		r"C:\AppData\mainTemp\[media]\classes\trucks\ank_mk38.xml"
+	);
+}
+
+#[cfg(windows)]
+#[test]
+fn причины_отказа_оболочки_различаются() {
+	assert_eq!(shell_reason(2), "файл не найден");
+	assert_eq!(shell_reason(5), "доступ запрещён");
+	assert_eq!(
+		shell_reason(31),
+		"для этого типа файлов нет программы по умолчанию"
+	);
+	assert_eq!(shell_reason(0), "не хватает памяти");
+	assert!(!shell_reason(1234).is_empty());
 }

@@ -1,5 +1,6 @@
 //! Системные операции: открытие ссылок, файлов и проводника.
 
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,6 +20,21 @@ pub enum SystemError {
 	#[error("неподдерживаемый адрес: {0}")]
 	InvalidUrl(String),
 
+	/// Путь не существует: открывать нечего.
+	#[error("путь не найден: {0}")]
+	NotFound(PathBuf),
+
+	/// Каталог данных не создан.
+	#[error("не удалось создать каталог {path}: {source}")]
+	Create {
+		/// Путь, который создавали.
+		path: PathBuf,
+
+		/// Ошибка файловой системы.
+		#[source]
+		source: io::Error,
+	},
+
 	/// Программа или файл не запущены.
 	#[error("не удалось открыть {path}: {source}")]
 	Spawn {
@@ -28,6 +44,16 @@ pub enum SystemError {
 		/// Ошибка запуска.
 		#[source]
 		source: io::Error,
+	},
+
+	/// Оболочка Windows не открыла путь.
+	#[error("не удалось открыть {path}: {reason}")]
+	Shell {
+		/// Путь, который открывали.
+		path: PathBuf,
+
+		/// Причина отказа оболочки.
+		reason: &'static str,
 	},
 }
 
@@ -41,10 +67,35 @@ pub fn open_url(url: &str) -> Result<(), SystemError> {
 }
 
 /// Открывает файл или каталог программой по умолчанию.
+///
+/// Файл открывает приложение, назначенное в системе, каталог — проводник.
+/// Путь передаётся оболочке Windows (`ShellExecuteW`): `explorer.exe` с путём
+/// в аргументах принимает часть пути после прямого слэша за свой ключ
+/// и вместо файла показывает «Документы».
 pub fn open_path(path: &Path) -> Result<(), SystemError> {
-	let value = path.to_string_lossy();
+	if !path.exists() {
+		return Err(SystemError::NotFound(path.to_path_buf()));
+	}
 
-	spawn("explorer.exe", &[value.as_ref()], path)
+	shell_open(path)
+}
+
+/// Открывает каталог в проводнике, создавая его при необходимости.
+///
+/// В первоначальной настройке каталогов `mainTemp` и `backups` ещё нет:
+/// без создания проводник вместо них открыл бы «Документы».
+pub fn open_folder(path: &Path) -> Result<(), SystemError> {
+	create_folder(path)?;
+
+	open_path(path)
+}
+
+/// Создаёт каталог вместе с родительскими.
+fn create_folder(path: &Path) -> Result<(), SystemError> {
+	fs::create_dir_all(path).map_err(|source| SystemError::Create {
+		path: path.to_path_buf(),
+		source,
+	})
 }
 
 /// Показывает файл в проводнике.
@@ -54,6 +105,76 @@ pub fn show_in_folder(path: &Path) -> Result<(), SystemError> {
 	let argument = format!("/select,\"{}\"", path.display());
 
 	spawn("explorer.exe", &[argument.as_str()], path)
+}
+
+/// Открывает путь оболочкой Windows программой по умолчанию.
+#[cfg(windows)]
+fn shell_open(path: &Path) -> Result<(), SystemError> {
+	use std::os::windows::ffi::OsStrExt;
+	use std::ptr;
+	use windows_sys::Win32::UI::Shell::ShellExecuteW;
+	use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+	let path = windows_path(path);
+	let file: Vec<u16> = path
+		.as_os_str()
+		.encode_wide()
+		.chain(std::iter::once(0))
+		.collect();
+	let operation: Vec<u16> = "open\0".encode_utf16().collect();
+	// SAFETY: строки завершены нулём и живут до вызова; окна у программы нет,
+	// поэтому родительское окно не передаётся.
+	let result = unsafe {
+		ShellExecuteW(
+			ptr::null_mut(),
+			operation.as_ptr(),
+			file.as_ptr(),
+			ptr::null(),
+			ptr::null(),
+			SW_SHOWNORMAL,
+		)
+	};
+	let code = result as isize;
+
+	if code <= 32 {
+		return Err(SystemError::Shell {
+			path,
+			reason: shell_reason(code),
+		});
+	}
+
+	Ok(())
+}
+
+/// Открывает путь программой по умолчанию на остальных системах.
+#[cfg(not(windows))]
+fn shell_open(path: &Path) -> Result<(), SystemError> {
+	let value = path.to_string_lossy();
+
+	spawn("xdg-open", &[value.as_ref()], path)
+}
+
+/// Путь с разделителями Windows.
+///
+/// Пути документов собираются из имён записей zip (`[media]/classes`,
+/// `trucks/trailers`) и потому содержат прямые слэши: файловая система их
+/// принимает, оболочка — нет.
+#[cfg(windows)]
+fn windows_path(path: &Path) -> PathBuf {
+	PathBuf::from(path.to_string_lossy().replace('/', "\\"))
+}
+
+/// Понятная причина отказа оболочки Windows по коду `ShellExecuteW`.
+#[cfg(windows)]
+fn shell_reason(code: isize) -> &'static str {
+	match code {
+		0 | 8 => "не хватает памяти",
+		2 => "файл не найден",
+		3 => "путь не найден",
+		5 => "доступ запрещён",
+		31 => "для этого типа файлов нет программы по умолчанию",
+		_ => "оболочка Windows отказала в запуске",
+	}
 }
 
 /// Запускает исполняемый файл.

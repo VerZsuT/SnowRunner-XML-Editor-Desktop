@@ -107,6 +107,7 @@ pub fn collect() -> Commands<Wry> {
 		epf::import_epf,
 		system::open_url,
 		system::open_path,
+		system::open_folder,
 		crate::watcher::watch_documents,
 		update::check_update,
 		update::download_update,

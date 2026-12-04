@@ -22,3 +22,10 @@ serde_json = { workspace = true }
 sys-locale = "0.3.2"
 thiserror = { workspace = true }
 ureq = { workspace = true }
+
+# Оболочка Windows открывает файл или каталог программой по умолчанию.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+	"Win32_UI_Shell",
+	"Win32_UI_WindowsAndMessaging",
+] }
