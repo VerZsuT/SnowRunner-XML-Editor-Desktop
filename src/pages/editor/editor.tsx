@@ -756,7 +756,7 @@ export function EditorPage({
 		setBusy(false)
 	}
 
-	/** Импортирует параметры в трак и перечитывает модель. */
+	/** Импортирует параметры в трак и перечитывает модель; файл пишется сохранением. */
 	async function importEpf() {
 		if (!data) {
 			return
@@ -778,45 +778,23 @@ export function EditorPage({
 			return
 		}
 
-		suppressWatcher(LONG_WATCH_SUPPRESSION)
-		setIgnoredPaths(new Set())
-		setExternal(null)
 		setBusy(true)
-		setSaving(true)
-		saveProgress.reset()
 
 		try {
+			// Импорт меняет только память: на диск файл попадает обычным сохранением.
 			const report = await data.session.importEpf(path)
 
-			// Импорт сразу переносится в исходный архив, как и обычное сохранение.
-			const saved = await client.saveAll(true)
-
-			for (const session of sessions) {
-				const item = saved.find(entry => entry.docId === session.docId)
-
-				if (item) {
-					session.markSaved(item.revision)
-				}
-			}
-
-			await closeHiddenAddons()
-			suppressWatcher()
 			await refreshAll()
-			message.success(formatString(texts.imported, String(report.attributes)))
-			onSaved?.()
+			message.success(formatString(
+				report.dirty ? texts.importedUnsaved : texts.imported,
+				String(report.attributes)
+			))
 		} catch (reason) {
-			if (isArchiveChanged(reason)) {
-				void closeHiddenAddons()
-				reportChanged()
-			} else if (isConflict(reason)) {
-				message.warning(operations.busy)
-			} else {
-				message.error(toMessage(reason))
-			}
+			message.error(toMessage(reason))
 		}
 
 		setBusy(false)
-		setSaving(false)
+		forceRender()
 	}
 
 	/** Оставляет правки: события этих путей игнорируются до сохранения. */

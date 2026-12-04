@@ -6,7 +6,7 @@ import type * as AddonsApi from '@/api/addons'
 import * as ModsApi from '@/api/mods'
 import { registerConfig } from '@/config'
 import { ListsPage } from '@/pages/lists'
-import type { ResetSummary, VehicleActions } from '@/pages/lists/actions'
+import type { ResetSummary, VehicleActions, VehicleTarget } from '@/pages/lists/actions'
 import { createVehicleActions } from '@/pages/lists/actions'
 import type { ModsClient } from '@/pages/lists/components/mods-modal'
 import type { ListMode } from '@/pages/lists/components/vehicle-item'
@@ -14,6 +14,7 @@ import { VehicleItem } from '@/pages/lists/components/vehicle-item'
 import { invalidateModPreviews } from '@/pages/lists/mod-preview'
 import { filterVehicles, sortVehicles, vehicleSource } from '@/pages/lists/utilities'
 import { Lang, LOCALES } from '@/utilities/localization'
+import { open } from '@tauri-apps/plugin-dialog'
 import { App as AntApp } from 'antd'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -26,6 +27,11 @@ vi.mock('@/api/addons', async importOriginal => {
 
 	return { ...actual, loadAddons: addonsMocks.loadAddons }
 })
+
+vi.mock('@tauri-apps/plugin-dialog', () => ({
+	open: vi.fn(),
+	save: vi.fn()
+}))
 
 vi.mock('@/api/mods', async importOriginal => {
 	const actual = await importOriginal<typeof ModsApi>()
@@ -600,6 +606,43 @@ describe('ListsPage', () => {
 		expect(await screen.findByText('Экспортировано атрибутов: 3')).toBeInTheDocument()
 	})
 
+	it('показывает окно импорта, пока файл записывается', async () => {
+		let done: (count: number) => void = () => {}
+
+		const fake = actions({
+			import: vi.fn((_target: VehicleTarget, onStart?: () => void) => {
+				onStart?.()
+
+				return new Promise<number | null>(resolve => {
+					done = resolve
+				})
+			})
+		})
+
+		render(
+			<AntApp>
+				<ListsPage
+					lists={async () => ({ favorites: [], edited: [] })}
+					load={async () => [file('ank_mk38')]}
+					actions={fake}
+					onOpen={() => {}}
+				/>
+			</AntApp>
+		)
+
+		fireEvent.contextMenu(await screen.findByText('ANK MK38'))
+		await userEvent.click(await screen.findByText('Импорт'))
+
+		expect(await screen.findByText('Сборка архива…')).toBeInTheDocument()
+
+		await act(async () => {
+			done(2)
+		})
+
+		expect(await screen.findByText('Импортировано атрибутов: 2')).toBeInTheDocument()
+		await waitFor(() => expect(screen.queryByText('Сборка архива…')).not.toBeInTheDocument())
+	})
+
 	it('сбрасывает файл и показывает число полей', async () => {
 		const fake = actions()
 		const unmark = vi.fn(async () => true)
@@ -766,6 +809,50 @@ describe('ListsPage', () => {
 
 		expect(await screen.findByText('Архив изменился')).toBeInTheDocument()
 		expect(unmark).not.toHaveBeenCalled()
+	})
+})
+
+describe('действия импорта', () => {
+	beforeEach(() => {
+		vi.mocked(open).mockReset()
+	})
+
+	it('сохраняет документ и сообщает о начале записи после выбора файла', async () => {
+		const importEpf = vi.fn(async () => ({
+			path: 'ank_mk38.epf',
+			attributes: 4,
+			actions: 1,
+			skipped: 0,
+			revision: 1,
+			dirty: true
+		}))
+		const fake = client({ importEpf })
+		const session = createVehicleActions(fake)
+		const onStart = vi.fn()
+
+		vi.mocked(open).mockResolvedValue('ank_mk38.epf')
+
+		const count = await session.import({ name: 'ank_mk38', kind: 'truck', modName: null }, onStart)
+
+		expect(onStart).toHaveBeenCalledTimes(1)
+		expect(importEpf).toHaveBeenCalledWith('doc-1', 'ank_mk38.epf')
+		expect(fake.save).toHaveBeenCalled()
+		expect(count).toBe(4)
+		expect(fake.close).toHaveBeenCalledWith('doc-1', true)
+	})
+
+	it('не начинает запись, если файл не выбран', async () => {
+		const fake = client()
+		const session = createVehicleActions(fake)
+		const onStart = vi.fn()
+
+		vi.mocked(open).mockResolvedValue(null)
+
+		const count = await session.import({ name: 'ank_mk38', kind: 'truck', modName: null }, onStart)
+
+		expect(count).toBeNull()
+		expect(onStart).not.toHaveBeenCalled()
+		expect(fake.save).not.toHaveBeenCalled()
 	})
 })
 

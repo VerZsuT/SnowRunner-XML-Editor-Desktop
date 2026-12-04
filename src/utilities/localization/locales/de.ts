@@ -299,6 +299,7 @@ export const de: Locale = {
 		importEpf: 'Parameter importieren',
 		exported: 'Exportierte Attribute: {}',
 		imported: 'Importierte Attribute: {}',
+		importedUnsaved: 'Importierte Attribute: {}. Änderungen nicht vergessen zu speichern',
 		unsaved: 'Es gibt nicht gespeicherte Änderungen',
 		name: 'Name',
 		files: 'Dateien',

@@ -442,7 +442,7 @@ describe('EditorPage', () => {
 		expect(await screen.findByText('Экспортировано атрибутов: 2')).toBeInTheDocument()
 	})
 
-	it('импортирует параметры из .epf', async () => {
+	it('импортирует параметры из .epf без сохранения', async () => {
 		const importEpf = vi.fn(async () => ({ path: 'ank_mk38.epf', attributes: 2, actions: 1, skipped: 0, revision: 1, dirty: true }))
 		const document = { ...client(), importEpf } as unknown as DocumentClient
 
@@ -459,8 +459,10 @@ describe('EditorPage', () => {
 		await userEvent.click(await screen.findByText('Импорт параметров'))
 
 		await waitFor(() => expect(importEpf).toHaveBeenCalledWith('doc-1', 'ank_mk38.epf'))
-		expect(document.saveAll).toHaveBeenCalled()
-		expect(await screen.findByText('Импортировано атрибутов: 2')).toBeInTheDocument()
+		expect(document.saveAll).not.toHaveBeenCalled()
+		expect(await screen.findByLabelText('unsaved')).toBeInTheDocument()
+		expect(await screen.findByText('Импортировано атрибутов: 2. Не забудьте сохранить изменения'))
+			.toBeInTheDocument()
 	})
 
 	it('сбрасывает документ и показывает число полей', async () => {

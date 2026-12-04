@@ -42,7 +42,7 @@ export interface VehicleActions {
 	export(target: VehicleTarget): Promise<number | null>
 
 	/** Импортирует параметры из `.epf` и записывает файл; `null` — отмена. */
-	import(target: VehicleTarget): Promise<number | null>
+	import(target: VehicleTarget, onStart?: () => void): Promise<number | null>
 
 	/** Сбрасывает параметры файла, связанные документы, аддоны и действия и записывает их. */
 	reset(target: VehicleTarget): Promise<ResetSummary>
@@ -80,7 +80,7 @@ export function createVehicleActions(client: DocumentClient = documentClient): V
 			}
 		},
 
-		async import(target) {
+		async import(target, onStart) {
 			const path = await openDialog({
 				multiple: false,
 				directory: false,
@@ -90,6 +90,9 @@ export function createVehicleActions(client: DocumentClient = documentClient): V
 			if (typeof path !== 'string') {
 				return null
 			}
+
+			// Диалог выбора закрыт: можно показывать ход записи.
+			onStart?.()
 
 			const session = await open(target, client)
 

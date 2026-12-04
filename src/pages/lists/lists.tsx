@@ -4,6 +4,7 @@ import { isArchiveChanged, isConflict, unpackInitial } from '@/api/archive'
 import type { GameTexts, VehicleFile } from '@/api/bindings'
 import type { UserLists } from '@/api/lists'
 import { loadUserLists, toggleFavorite as toggleFavoriteFile, unmarkEdited } from '@/api/lists'
+import { describeProgress } from '@/api/operations'
 import { loadConfig, saveConfig } from '@/api/settings'
 import { invalidateGameTexts, loadGameTexts, translate } from '@/api/texts'
 import { applyConfig, fromConfigDto, useConfig } from '@/config'
@@ -11,8 +12,10 @@ import type { VehicleCategory } from '@/api/vehicles'
 import { listVehicles } from '@/api/vehicles'
 import { useArchiveGuard } from '@/components/archive-guard'
 import { Header } from '@/components/header'
+import { OperationProgressModal, useOperationProgress } from '@/components/operation-progress'
 import { open } from '@tauri-apps/plugin-dialog'
 import { formatString, prettyString } from '@/utilities/strings'
+import { waitMinimum } from '@/utilities/timing'
 import { App as AntApp, Button, Empty, Input, Select, Tooltip } from 'antd'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { VehicleActions, VehicleTarget } from './actions'
@@ -27,6 +30,9 @@ import { invalidateModPreviews } from './mod-preview'
 import type { VehicleSource } from './utilities'
 import { filterVehicles, sortVehicles } from './utilities'
 import './lists.scss'
+
+/** Минимальное время показа окна импорта: короткая запись не должна мигать. */
+const IMPORT_MODAL_MIN_MS = 500
 
 /** Параметры страницы списков. */
 export interface ListsPageProps {
@@ -80,6 +86,11 @@ export function ListsPage({
 	// Тексты читаются из состояния: смена языка видна без перезагрузки окна.
 	const texts = LOCALES[ui.lang].lists
 	const modsTexts = LOCALES[ui.lang].setup
+	const operations = LOCALES[ui.lang].operations
+	const importProgress = useOperationProgress(['saveDocuments'])
+	const [importing, setImporting] = useState(false)
+	// Время начала записи: до выбора файла в диалоге окно импорта не показывается.
+	const importStarted = useRef(0)
 	const [category, setCategory] = useState<VehicleCategory>('trucks')
 	const [source, setSource] = useState<VehicleSource>('all')
 	const [truckType, setTruckType] = useState('')
@@ -316,8 +327,14 @@ export function ListsPage({
 	}
 
 	async function importFile(file: VehicleFile) {
+		importStarted.current = 0
+
 		try {
-			const count = await actions.import(target(file))
+			const count = await actions.import(target(file), () => {
+				importStarted.current = Date.now()
+				importProgress.reset()
+				setImporting(true)
+			})
 
 			if (count !== null) {
 				message.success(formatString(texts.imported, String(count)))
@@ -325,7 +342,22 @@ export function ListsPage({
 				setReload(value => value + 1)
 			}
 		} catch (reason) {
-			message.error(toMessage(reason))
+			if (isArchiveChanged(reason)) {
+				reportChanged()
+			} else if (isConflict(reason)) {
+				message.warning(operations.busy)
+			} else {
+				message.error(toMessage(reason))
+			}
+		} finally {
+			const started = importStarted.current
+
+			importStarted.current = 0
+
+			if (started > 0) {
+				await waitMinimum(started, IMPORT_MODAL_MIN_MS)
+				setImporting(false)
+			}
 		}
 	}
 
@@ -507,6 +539,19 @@ export function ListsPage({
 							</div>
 						)}
 			</div>
+			{importing && (
+				<OperationProgressModal
+					open
+					title={texts.import}
+					progress={importProgress.progress}
+					cancellable={false}
+					cancelText={operations.cancel}
+					onCancel={() => {}}
+					text={importProgress.progress
+						? describeProgress(importProgress.progress, operations)
+						: operations.archive}
+				/>
+			)}
 			<ModsModal
 				open={modsOpen}
 				texts={modsTexts}

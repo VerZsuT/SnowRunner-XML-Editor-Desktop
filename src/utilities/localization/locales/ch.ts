@@ -299,6 +299,7 @@ export const ch: Locale = {
 		importEpf: '导入参数',
 		exported: '已导出属性：{}',
 		imported: '已导入属性：{}',
+		importedUnsaved: '已导入属性：{}。请不要忘记保存更改',
 		unsaved: '有未保存的更改',
 		name: '名称',
 		files: '文件',
