@@ -1,9 +1,11 @@
 import type { ArchiveState, ArchiveStatusDto, RefreshResultDto } from '@/api/archive'
 import { archiveStatus, onArchiveStatusChanged, refreshArchive } from '@/api/archive'
 import { errorMessage } from '@/api/errors'
+import { cancelOperation, describeProgress } from '@/api/operations'
+import { OperationProgressModal, useOperationProgress } from '@/components/operation-progress'
 import { useConfig } from '@/config'
 import { LOCALES } from '@/utilities/localization'
-import { Alert, Button, Modal, Space } from 'antd'
+import { Alert, App as AntApp, Button, Modal, Space } from 'antd'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 
@@ -91,7 +93,12 @@ export function ArchiveGuardProvider({
 	ready = true
 }: ArchiveGuardProviderProps) {
 	const config = useConfig()
+	const { message } = AntApp.useApp()
 	const texts = LOCALES[config.lang].archive
+	const operations = LOCALES[config.lang].operations
+	// Перечитывание может идти минутами: окно прогресса показывает счётчик файлов,
+	// иначе остаётся только крутилка на кнопке.
+	const progress = useOperationProgress(['refresh'])
 	const initialPath = config.initialPath
 	const [state, setState] = useState<ArchiveState | null>(null)
 	const [status, setStatus] = useState<ArchiveStatusDto | null>(null)
@@ -162,10 +169,18 @@ export function ArchiveGuardProvider({
 	async function refresh() {
 		setRefreshing(true)
 		setError(null)
+		progress.reset()
 
 		try {
-			await client.refresh()
-			client.reload()
+			const result = await client.refresh()
+
+			// Отмена оставляет архив прежним: перезагружать окно незачем,
+			// но пользователь должен увидеть, что операция прервана.
+			if (result.cancelled) {
+				message.info(operations.cancelled)
+			} else {
+				client.reload()
+			}
 		} catch (reason) {
 			setError(errorMessage(reason))
 		}
@@ -196,7 +211,7 @@ export function ArchiveGuardProvider({
 					mask={{ closable: false }}
 					footer={(
 						<Space>
-							<Button onClick={() => setDismissed(true)}>{texts.cancel}</Button>
+							<Button disabled={refreshing} onClick={() => setDismissed(true)}>{texts.cancel}</Button>
 							<Button type="primary" loading={refreshing} onClick={() => void refresh()}>
 								{texts.refresh}
 							</Button>
@@ -214,6 +229,19 @@ export function ArchiveGuardProvider({
 					)}
 					{error && <Alert type="error" showIcon title={error} />}
 				</Modal>
+			)}
+			{refreshing && (
+				<OperationProgressModal
+					open
+					title={operations.refresh}
+					progress={progress.progress}
+					cancellable
+					cancelText={operations.cancel}
+					onCancel={() => void cancelOperation().catch(() => false)}
+					text={progress.progress
+						? describeProgress(progress.progress, operations)
+						: undefined}
+				/>
 			)}
 		</ArchiveGuardContext.Provider>
 	)

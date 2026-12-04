@@ -1,4 +1,4 @@
-import type { ActionResetReport, DefaultsReport, Truck, VehicleFile } from '@/api/bindings'
+import type { ActionResetReport, DefaultsReport, GameTexts, Truck, VehicleFile } from '@/api/bindings'
 import type { DocumentClient } from '@/api/documents'
 import { ArchiveGuardProvider } from '@/components/archive-guard'
 import { CommandFailure } from '@/api/invoke'
@@ -12,7 +12,7 @@ import type { ModsClient } from '@/pages/lists/components/mods-modal'
 import type { ListMode } from '@/pages/lists/components/vehicle-item'
 import { VehicleItem } from '@/pages/lists/components/vehicle-item'
 import { invalidateModPreviews } from '@/pages/lists/mod-preview'
-import { filterVehicles, sortVehicles, vehicleSource } from '@/pages/lists/utilities'
+import { filterVehicles, sortVehicles, vehicleName, vehicleSource } from '@/pages/lists/utilities'
 import { Lang, LOCALES } from '@/utilities/localization'
 import { open } from '@tauri-apps/plugin-dialog'
 import { App as AntApp } from 'antd'
@@ -585,6 +585,32 @@ describe('ListsPage', () => {
 		expect(container.querySelector('.lists-match')?.textContent).toBe('MK3')
 	})
 
+	it('находит трак по названию с пробелом', async () => {
+		const { container } = render(
+			<AntApp>
+				<ListsPage
+					lists={async () => ({ favorites: [], edited: [] })}
+					load={async () => [
+						file('western_star_6900xd', { uiName: 'UI_WESTERN_STAR' }),
+						file('ank_mk38', { uiName: 'UI_ANK' })
+					]}
+					texts={async () => ({
+						main: { UI_WESTERN_STAR: 'Western Star 6900XD', UI_ANK: 'ANK MK38' },
+						mods: {}
+					})}
+					onOpen={() => {}}
+				/>
+			</AntApp>
+		)
+
+		expect(await screen.findByText('Western Star 6900XD')).toBeInTheDocument()
+
+		await userEvent.type(screen.getByPlaceholderText('Поиск по имени'), 'western star')
+
+		expect(container.querySelector('[data-vehicle="western_star_6900xd"]')).toBeInTheDocument()
+		expect(container.querySelector('[data-vehicle="ank_mk38"]')).not.toBeInTheDocument()
+	})
+
 	it('экспортирует файл из контекстного меню', async () => {
 		const fake = actions()
 
@@ -930,6 +956,49 @@ describe('фильтры списка', () => {
 		expect(filterVehicles(files, { source: 'all', truckType: '', search: 'ANk' })).toEqual([files[0]])
 	})
 
+	it('находит файл по названию с пробелом и по имени с `_`', () => {
+		const named = [
+			file('western_star_6900xd', { uiName: 'UI_WESTERN_STAR' }),
+			file('ank_mk38', { uiName: 'UI_ANK' })
+		]
+		const texts: GameTexts = {
+			main: { UI_WESTERN_STAR: 'Western Star 6900XD', UI_ANK: 'ANK MK38' },
+			mods: {}
+		}
+		const label = (item: VehicleFile) => vehicleName(item, texts)
+
+		expect(filterVehicles(named, {
+			source: 'all',
+			truckType: '',
+			search: 'western star',
+			label
+		})).toEqual([named[0]])
+		expect(filterVehicles(named, {
+			source: 'all',
+			truckType: '',
+			search: 'western_star',
+			label
+		})).toEqual([named[0]])
+		expect(filterVehicles(named, {
+			source: 'all',
+			truckType: '',
+			search: 'star 6900',
+			label
+		})).toEqual([named[0]])
+		expect(filterVehicles(named, {
+			source: 'all',
+			truckType: '',
+			search: 'mk38',
+			label
+		})).toEqual([named[1]])
+	})
+
+	it('не путает слова запроса с разными названиями', () => {
+		const named = [file('ank_mk38'), file('kenworth_963')]
+
+		expect(filterVehicles(named, { source: 'all', truckType: '', search: 'ank 963' })).toEqual([])
+	})
+
 	it('фильтрует по избранному и изменённым', () => {
 		expect(filterVehicles(files, {
 			source: 'favorites',
@@ -948,6 +1017,24 @@ describe('фильтры списка', () => {
 	it('сортирует по источнику и имени', () => {
 		expect(sortVehicles([files[2], files[1], files[0]]).map(item => item.name))
 			.toEqual(['ank_mk38', 'kenworth_963', 'mod_truck'])
+	})
+})
+
+describe('название автомобиля', () => {
+	const texts: GameTexts = {
+		main: { UI_ANK: 'Анк МК38' },
+		mods: { my_mod: { UI_ANK: 'Анк из мода' } }
+	}
+
+	it('берёт перевод игры и мода', () => {
+		expect(vehicleName(file('ank_mk38', { uiName: 'UI_ANK' }), texts)).toBe('Анк МК38')
+		expect(vehicleName(file('ank_mk38', { uiName: 'UI_ANK', modName: 'my_mod' }), texts))
+			.toBe('Анк из мода')
+	})
+
+	it('оставляет ключ без перевода и имя файла без `UiName`', () => {
+		expect(vehicleName(file('ank_mk38', { uiName: 'UI_UNKNOWN' }), texts)).toBe('UI_UNKNOWN')
+		expect(vehicleName(file('ank_mk38'), texts)).toBe('ANK MK38')
 	})
 })
 

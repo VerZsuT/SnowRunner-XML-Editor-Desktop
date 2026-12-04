@@ -1,19 +1,38 @@
-import type { ArchiveState } from '@/api/archive'
+import type { ArchiveState, RefreshResultDto } from '@/api/archive'
 import type { ArchiveGuardClient } from '@/components/archive-guard'
 import { ArchiveGuardProvider, useArchiveGuard } from '@/components/archive-guard'
 import { registerConfig } from '@/config'
+import { Lang, LOCALES } from '@/utilities/localization'
+import { App as AntApp } from 'antd'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /** Путь к архиву игры. */
 const ARCHIVE = 'D:/Games/SnowRunner/en_us/preload/paks/client/initial.pak'
+
+/** Тексты операций русского интерфейса. */
+const operations = LOCALES[Lang.ru].operations
 
 /** Показывает состояние защиты для проверки режима чтения. */
 function Probe() {
 	const { state, readOnly } = useArchiveGuard()
 
 	return <span data-testid="probe">{`${state}:${readOnly}`}</span>
+}
+
+/** Отчёт о перечитывании архива. */
+function refreshResult(overrides: Partial<RefreshResultDto> = {}): RefreshResultDto {
+	return {
+		files: 3,
+		bytes: 100,
+		durationMs: 1,
+		previousInitial: true,
+		leftover: null,
+		cancelled: false,
+		...overrides
+	}
 }
 
 /** Клиент защиты архива с подставными ответами. */
@@ -26,13 +45,7 @@ function client(overrides: Partial<ArchiveGuardClient> = {}): ArchiveGuardClient
 			editedCount: 0,
 			markerPresent: false
 		}),
-		refresh: vi.fn().mockResolvedValue({
-			files: 3,
-			bytes: 100,
-			durationMs: 1,
-			previousInitial: true,
-			leftover: null
-		}),
+		refresh: vi.fn().mockResolvedValue(refreshResult()),
 		subscribe: vi.fn().mockResolvedValue(() => {}),
 		reload: vi.fn(),
 		...overrides
@@ -62,6 +75,22 @@ function StatusProbe() {
 	)
 }
 
+/** Рисует провайдер внутри antd App: сообщения показываются через него. */
+function renderGuard(
+	fake: ArchiveGuardClient,
+	options: { ready?: boolean, children?: ReactNode } = {}
+) {
+	const { ready = true, children } = options
+
+	return render(
+		<AntApp>
+			<ArchiveGuardProvider ready={ready} client={fake}>
+				{children ?? <Probe />}
+			</ArchiveGuardProvider>
+		</AntApp>
+	)
+}
+
 describe('ArchiveGuardProvider', () => {
 	beforeEach(() => {
 		registerConfig({ initialPath: ARCHIVE })
@@ -70,11 +99,7 @@ describe('ArchiveGuardProvider', () => {
 	it('не проверяет архив до готовности файлов игры', async () => {
 		const fake = client()
 
-		render(
-			<ArchiveGuardProvider ready={false} client={fake}>
-				<Probe />
-			</ArchiveGuardProvider>
-		)
+		renderGuard(fake, { ready: false })
 
 		await act(async () => {})
 
@@ -83,11 +108,7 @@ describe('ArchiveGuardProvider', () => {
 	})
 
 	it('показывает окно при изменившемся архиве', async () => {
-		render(
-			<ArchiveGuardProvider client={client()}>
-				<Probe />
-			</ArchiveGuardProvider>
-		)
+		renderGuard(client())
 
 		expect(await screen.findByText('Архив изменился')).toBeInTheDocument()
 		expect(screen.getByTestId('probe')).toHaveTextContent('changed:true')
@@ -96,11 +117,7 @@ describe('ArchiveGuardProvider', () => {
 	it('перечитывает архив и перезагружает окно', async () => {
 		const fake = client()
 
-		render(
-			<ArchiveGuardProvider client={fake}>
-				<Probe />
-			</ArchiveGuardProvider>
-		)
+		renderGuard(fake)
 
 		await userEvent.click(await screen.findByRole('button', { name: 'Перечитать архив' }))
 
@@ -108,14 +125,44 @@ describe('ArchiveGuardProvider', () => {
 		expect(fake.reload).toHaveBeenCalledTimes(1)
 	})
 
+	it('показывает окно прогресса, пока архив перечитывается', async () => {
+		let finish: ((result: RefreshResultDto) => void) | undefined
+		const fake = client({
+			refresh: vi.fn(() => new Promise<RefreshResultDto>(resolve => {
+				finish = resolve
+			}))
+		})
+
+		renderGuard(fake)
+
+		await userEvent.click(await screen.findByRole('button', { name: 'Перечитать архив' }))
+
+		expect(await screen.findByText('Перечитывание архива')).toBeInTheDocument()
+
+		await act(async () => finish?.(refreshResult()))
+
+		await waitFor(() => expect(screen.queryByText('Перечитывание архива')).not.toBeInTheDocument())
+		expect(fake.reload).toHaveBeenCalledTimes(1)
+	})
+
+	it('сообщает об отмене перечитывания и не перезагружает окно', async () => {
+		const fake = client({
+			refresh: vi.fn().mockResolvedValue(refreshResult({ files: 0, cancelled: true }))
+		})
+
+		renderGuard(fake)
+
+		await userEvent.click(await screen.findByRole('button', { name: 'Перечитать архив' }))
+
+		expect(await screen.findByText(operations.cancelled)).toBeInTheDocument()
+		expect(fake.reload).not.toHaveBeenCalled()
+		expect(screen.getByText('Архив изменился')).toBeInTheDocument()
+	})
+
 	it('прячет окно по отмене, оставляя режим чтения', async () => {
 		const fake = client()
 
-		render(
-			<ArchiveGuardProvider client={fake}>
-				<Probe />
-			</ArchiveGuardProvider>
-		)
+		renderGuard(fake)
 
 		await userEvent.click(await screen.findByRole('button', { name: 'Отмена' }))
 
@@ -135,11 +182,7 @@ describe('ArchiveGuardProvider', () => {
 			})
 		})
 
-		render(
-			<ArchiveGuardProvider client={fake}>
-				<Probe />
-			</ArchiveGuardProvider>
-		)
+		renderGuard(fake)
 
 		await waitFor(() => expect(screen.getByTestId('probe')).toHaveTextContent('ok:false'))
 
@@ -151,11 +194,7 @@ describe('ArchiveGuardProvider', () => {
 	it('показывает окно для неизвестного состояния', async () => {
 		const fake = client({ status: vi.fn().mockResolvedValue(status('unknown')) })
 
-		render(
-			<ArchiveGuardProvider client={fake}>
-				<Probe />
-			</ArchiveGuardProvider>
-		)
+		renderGuard(fake)
 
 		expect(await screen.findByText('Архив не проверен')).toBeInTheDocument()
 		expect(screen.getByTestId('probe')).toHaveTextContent('unknown:true')
@@ -164,11 +203,7 @@ describe('ArchiveGuardProvider', () => {
 	it('предупреждает о замене копии previous_initial', async () => {
 		const fake = client({ status: vi.fn().mockResolvedValue(status('changed', true)) })
 
-		render(
-			<ArchiveGuardProvider client={fake}>
-				<Probe />
-			</ArchiveGuardProvider>
-		)
+		renderGuard(fake)
 
 		expect(await screen.findByText('Архив изменился')).toBeInTheDocument()
 		expect(
@@ -183,11 +218,7 @@ describe('ArchiveGuardProvider', () => {
 				.mockResolvedValue(status('changed', true))
 		})
 
-		render(
-			<ArchiveGuardProvider client={fake}>
-				<StatusProbe />
-			</ArchiveGuardProvider>
-		)
+		renderGuard(fake, { children: <StatusProbe /> })
 
 		await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('ok'))
 		expect(screen.queryByText('Архив изменился')).not.toBeInTheDocument()

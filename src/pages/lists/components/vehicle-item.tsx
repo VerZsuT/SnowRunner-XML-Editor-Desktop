@@ -209,8 +209,9 @@ export function VehicleItem({
 
 /** Имя с подсветкой совпадения поиска. */
 function Highlight({ text, search }: { text: string, search: string }) {
-	const query = search.trim()
-	const index = query ? text.toLowerCase().indexOf(query.toLowerCase()) : -1
+	// Пробел и `_` считаются одним разделителем — как в фильтре списка.
+	const query = search.trim().toLowerCase().replaceAll('_', ' ')
+	const index = query ? text.toLowerCase().replaceAll('_', ' ').indexOf(query) : -1
 
 	if (index < 0) {
 		return <>{text}</>

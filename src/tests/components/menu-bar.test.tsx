@@ -1,6 +1,7 @@
 import type { MenuProps } from 'antd'
+import type { RefreshResultDto } from '@/api/archive'
 import { applyConfig, registerConfig } from '@/config'
-import { Lang } from '@/utilities/localization'
+import { Lang, LOCALES } from '@/utilities/localization'
 import { MenuBar } from '@/components/menu-bar'
 import type { MenuBarClient, MenuBarHandlers } from '@/components/menu-bar'
 import { buildMenuItems } from '@/components/menu-bar'
@@ -11,6 +12,22 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /** Путь к архиву игры. */
 const ARCHIVE = 'D:/Games/SnowRunner/en_us/preload/paks/client/initial.pak'
+
+/** Тексты операций русского интерфейса. */
+const operations = LOCALES[Lang.ru].operations
+
+/** Отчёт о перечитывании архива. */
+function refreshResult(overrides: Partial<RefreshResultDto> = {}): RefreshResultDto {
+	return {
+		files: 3,
+		bytes: 100,
+		durationMs: 1,
+		previousInitial: true,
+		leftover: null,
+		cancelled: false,
+		...overrides
+	}
+}
 
 /** Пункт меню с обработчиком. */
 interface ClickableItem {
@@ -225,7 +242,7 @@ describe('MenuBar', () => {
 	it('делает бэкап, перечитывает архив и перезагружает окно', async () => {
 		const fake = client({
 			backup: vi.fn().mockResolvedValue('backups/initial.pak'),
-			refresh: vi.fn().mockResolvedValue(3)
+			refresh: vi.fn().mockResolvedValue(refreshResult())
 		})
 		const user = userEvent.setup()
 
@@ -241,6 +258,26 @@ describe('MenuBar', () => {
 		await waitFor(() => expect(fake.refresh).toHaveBeenCalledWith(ARCHIVE))
 		expect(fake.backup).toHaveBeenCalledWith(ARCHIVE)
 		expect(fake.reload).toHaveBeenCalledTimes(1)
+	})
+
+	it('сообщает об отмене распаковки и не перезагружает окно', async () => {
+		const fake = client({
+			backup: vi.fn().mockResolvedValue('backups/initial.pak'),
+			refresh: vi.fn().mockResolvedValue(refreshResult({ files: 0, cancelled: true }))
+		})
+		const user = userEvent.setup()
+
+		render(
+			<AntApp>
+				<MenuBar client={fake} />
+			</AntApp>
+		)
+
+		await user.click(screen.getByText('Файл'))
+		await user.click(await screen.findByText('Распаковать архив'))
+
+		expect(await screen.findByText(operations.cancelled)).toBeInTheDocument()
+		expect(fake.reload).not.toHaveBeenCalled()
 	})
 
 })

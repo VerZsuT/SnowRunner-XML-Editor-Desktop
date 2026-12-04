@@ -138,6 +138,10 @@ export function EditorPage({
 	const [busy, setBusy] = useState(false)
 	const [saving, setSaving] = useState(false)
 	const [external, setExternal] = useState<{ files: ExternalChangeFile[], paths: string[] } | null>(null)
+	// Файл перечитан после правки извне: память совпала с диском, но архив ещё не
+	// пересобран. Это не `dirty` документа, поэтому флаг ведётся отдельно: сохранение
+	// должно быть доступно, иначе внешняя правка не попадёт в `.pak`.
+	const [externalDirty, setExternalDirty] = useState(false)
 	// Файлы, изменения которых пользователь решил не перечитывать: события watcher
 	// по ним игнорируются до сохранения, перечитывания или закрытия редактора.
 	const [ignoredPaths, setIgnoredPaths] = useState<Set<string>>(() => new Set())
@@ -246,6 +250,7 @@ export function EditorPage({
 				// Другой документ: решения по прежнему изменению больше не действуют.
 				setIgnoredPaths(new Set())
 				setExternal(null)
+				setExternalDirty(false)
 				setData(previous => ({
 					session: current,
 					truck,
@@ -413,6 +418,9 @@ export function EditorPage({
 
 			try {
 				await reloadPaths(current, clean)
+				// Перечитывание сбрасывает dirty, но на диске файл уже другой:
+				// без флага кнопка сохранения осталась бы заблокированной.
+				setExternalDirty(true)
 			} catch (reason) {
 				message.error(toMessage(reason))
 			}
@@ -490,7 +498,7 @@ export function EditorPage({
 		}
 	}, [loadTexts])
 
-	const dirty = sessions.some(session => session.dirty)
+	const dirty = externalDirty || sessions.some(session => session.dirty)
 	const title = getTitle(data, name, gameTexts)
 
 	/** Открывает аддон трака; повторный выбор возвращает уже открытый. */
@@ -685,6 +693,9 @@ export function EditorPage({
 				}
 			}
 
+			// Архив пересобран: внешняя правка, перечитанная с диска, в нём.
+			setExternalDirty(false)
+
 			// Скрытые аддоны уже в архиве: держать их открытыми незачем.
 			await closeHiddenAddons()
 
@@ -822,7 +833,10 @@ export function EditorPage({
 			return
 		}
 
-		void reloadPaths(current, paths).catch(reason => message.error(toMessage(reason)))
+		void reloadPaths(current, paths).then(
+			() => setExternalDirty(true),
+			(reason: unknown) => message.error(toMessage(reason))
+		)
 	}
 
 	async function close() {

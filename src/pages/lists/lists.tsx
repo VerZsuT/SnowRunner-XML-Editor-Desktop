@@ -6,7 +6,7 @@ import type { UserLists } from '@/api/lists'
 import { loadUserLists, toggleFavorite as toggleFavoriteFile, unmarkEdited } from '@/api/lists'
 import { describeProgress } from '@/api/operations'
 import { loadConfig, saveConfig } from '@/api/settings'
-import { invalidateGameTexts, loadGameTexts, translate } from '@/api/texts'
+import { invalidateGameTexts, loadGameTexts } from '@/api/texts'
 import { applyConfig, fromConfigDto, useConfig } from '@/config'
 import type { VehicleCategory } from '@/api/vehicles'
 import { listVehicles } from '@/api/vehicles'
@@ -14,7 +14,7 @@ import { useArchiveGuard } from '@/components/archive-guard'
 import { Header } from '@/components/header'
 import { OperationProgressModal, useOperationProgress } from '@/components/operation-progress'
 import { open } from '@tauri-apps/plugin-dialog'
-import { formatString, prettyString } from '@/utilities/strings'
+import { formatString } from '@/utilities/strings'
 import { waitMinimum } from '@/utilities/timing'
 import { App as AntApp, Button, Empty, Input, Select, Tooltip } from 'antd'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -28,7 +28,7 @@ import type { ListMode } from './components/vehicle-item'
 import { VehicleItem } from './components/vehicle-item'
 import { invalidateModPreviews } from './mod-preview'
 import type { VehicleSource } from './utilities'
-import { filterVehicles, sortVehicles } from './utilities'
+import { filterVehicles, sortVehicles, vehicleName } from './utilities'
 import './lists.scss'
 
 /** Минимальное время показа окна импорта: короткая запись не должна мигать. */
@@ -193,8 +193,15 @@ export function ListsPage({
 	const favorites = useMemo(() => new Set(userLists.favorites), [userLists.favorites])
 	const edited = useMemo(() => new Set(userLists.edited), [userLists.edited])
 	const visible = useMemo(
-		() => filterVehicles(files ?? [], { source, truckType, search, favorites, edited }),
-		[edited, favorites, files, search, source, truckType]
+		() => filterVehicles(files ?? [], {
+			source,
+			truckType,
+			search,
+			favorites,
+			edited,
+			label: file => vehicleName(file, gameTexts)
+		}),
+		[edited, favorites, files, gameTexts, search, source, truckType]
 	)
 	const hasMods = files?.some(file => file.modName !== null) ?? false
 
@@ -521,9 +528,7 @@ export function ListsPage({
 										file={file}
 										category={category}
 										mode={mode}
-										name={translate(gameTexts, file.uiName, file.modName)
-											?? file.uiName?.trim()
-											?? prettyString(file.name).toUpperCase()}
+										name={vehicleName(file, gameTexts)}
 										typeLabel={typeLabel(file.truckType)}
 										favorite={favorites.has(file.name)}
 										edited={edited.has(file.name)}

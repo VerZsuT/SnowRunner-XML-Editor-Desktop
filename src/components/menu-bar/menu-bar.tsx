@@ -1,4 +1,5 @@
 import type { PathsDto } from '@/api/bindings'
+import type { RefreshResultDto } from '@/api/archive'
 import {
 	backupArchive,
 	isArchiveChanged,
@@ -46,8 +47,8 @@ export interface MenuBarClient {
 	/** Делает бэкап архива; возвращает путь копии. */
 	backup(archivePath: string): Promise<string>
 
-	/** Перечитывает архив; возвращает число файлов. */
-	refresh(archivePath: string): Promise<number>
+	/** Перечитывает архив; отчёт несёт число файлов и признак отмены. */
+	refresh(archivePath: string): Promise<RefreshResultDto>
 
 	/** Обновляет архив; возвращает число записей. */
 	update(archivePath: string): Promise<number>
@@ -75,7 +76,7 @@ export interface MenuBarClient {
 export const menuBarClient: MenuBarClient = {
 	paths: loadPaths,
 	backup: backupArchive,
-	refresh: () => refreshArchive().then(result => result.files),
+	refresh: () => refreshArchive(),
 	update: path => updateArchive(path, null),
 	openFolder,
 	openUrl,
@@ -305,8 +306,17 @@ export function MenuBar({
 				message.success(formatString(setupTexts.updated, String(await client.update(initialPath))))
 			} else {
 				await client.backup(initialPath)
-				message.success(formatString(setupTexts.unpacked, String(await client.refresh(initialPath))))
-				client.reload()
+
+				const result = await client.refresh(initialPath)
+
+				// Отмена оставляет архив прежним: сообщение важнее перезагрузки
+				// и «распаковано файлов: 0».
+				if (result.cancelled) {
+					message.info(operations.cancelled)
+				} else {
+					message.success(formatString(setupTexts.unpacked, String(result.files)))
+					client.reload()
+				}
 			}
 		} catch (reason) {
 			if (isArchiveChanged(reason)) {

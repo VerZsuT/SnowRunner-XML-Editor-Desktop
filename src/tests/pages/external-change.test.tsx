@@ -199,6 +199,37 @@ describe('EditorPage: внешнее изменение', () => {
 		await waitFor(() => expect(handle.client.reset).toHaveBeenCalledWith('doc-1'))
 		expect(screen.queryByText('Файл изменён вне редактора')).not.toBeInTheDocument()
 	})
+
+	it('разрешает сохранение после перечитывания по выбору пользователя', async () => {
+		const handle = await openEditor(true)
+
+		act(() => handle.emit(['scout_trailer_flatbed_1.xml']))
+		await screen.findByText('Файл изменён вне редактора')
+
+		await userEvent.click(screen.getByRole('button', { name: 'Перечитать с диска' }))
+
+		await waitFor(() => expect(handle.client.reset).toHaveBeenCalledWith('doc-1'))
+		await waitFor(() => expect(screen.getByRole('button', { name: 'save' })).toBeEnabled())
+	})
+
+	// Последний: сохранение подавляет события watcher на минуту, и следующие
+	// тесты файла не увидели бы внешнее изменение.
+	it('разрешает сохранение после перечитывания чистого документа', async () => {
+		const handle = await openEditor(false)
+
+		act(() => handle.emit(['scout_trailer_flatbed_1.xml']))
+
+		await waitFor(() => expect(handle.client.reset).toHaveBeenCalledWith('doc-1'))
+
+		const save = screen.getByRole('button', { name: 'save' })
+
+		await waitFor(() => expect(save).toBeEnabled())
+
+		await userEvent.click(save)
+
+		// Правок в памяти нет, поэтому документы не пишутся: force пересобирает архив.
+		await waitFor(() => expect(handle.client.saveAll).toHaveBeenCalledWith(true))
+	})
 })
 
 describe('ExternalChangeDialog', () => {
