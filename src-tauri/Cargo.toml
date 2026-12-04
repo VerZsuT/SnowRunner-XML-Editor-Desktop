@@ -3,7 +3,7 @@ name = "sxmle"
 version = "2.0.0"
 description = "SnowRunner XML Editor"
 edition = "2024"
-rust-version = "1.91"
+rust-version = "1.94"
 publish = false
 
 [lib]
@@ -21,14 +21,14 @@ path = "src/bin/typegen.rs"
 required-features = ["typegen"]
 
 [build-dependencies]
-tauri-build = { version = "2.7", features = [] }
+tauri-build = { version = "2.8", features = [] }
 
 [dependencies]
 sxmle-app = { workspace = true }
 sxmle-domain = { workspace = true }
 sxmle-storage = { workspace = true }
-tauri = { version = "2.12", features = [] }
-tauri-plugin-dialog = "2.8.4"
+tauri = { version = "2.13", features = [] }
+tauri-plugin-dialog = "2.9.0"
 tauri-plugin-single-instance = "2"
 notify = "9"
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
@@ -36,7 +36,7 @@ specta = { workspace = true }
 specta-typescript = "0.0.15"
 serde = { workspace = true }
 serde_json = { workspace = true }
-base64 = "0.22"
+base64 = "0.23"
 flate2 = { workspace = true }
 thiserror = { workspace = true }
 winreg = "0.56"
@@ -63,7 +63,7 @@ opt-level = "s"
 [workspace.package]
 version = "2.0.0"
 edition = "2024"
-rust-version = "1.91"
+rust-version = "1.94"
 license = "MIT"
 publish = false
 

@@ -4,6 +4,19 @@
 Версии 1.x (Vue + Electron) здесь не описываются; это другая линия развития.
 Даты — по тегам и коммитам репозитория.
 
+## Зависимости и rust-version 1.94 — 2026-12-04
+
+**npm.** vite 8.4.1, oxlint 1.96, `@vitejs/plugin-react` 6.3.1, `@testing-library/user-event`
+14.6.14; Tauri JS-стек поднят до `@tauri-apps/api`/`cli` 2.13 и `@tauri-apps/plugin-dialog`
+2.9 вместе с крейтами. `oxc-transform-react` остаётся на ~0.156.0: peer-диапазон
+`@vitejs/plugin-react` 6.3.1 — `>=0.152.0 <0.157.0`, 0.158 официально не поддерживается.
+
+**Rust.** `tauri` 2.13, `tauri-build` 2.8, `tauri-plugin-dialog` 2.9 (тянет `tauri-plugin`
+2.8 и `tauri-utils` 2.11 — конфликт `tauri-utils`, из-за которого в прошлый раз оставались
+на 2.12, снят), `base64` 0.23, `windows-sys` 0.101. `rust-version` поднят до 1.94: столько
+требуют `tauri` 2.13 (1.92) и `tauri-plugin-dialog` 2.9 (1.94). `specta`/`tauri-specta`
+по-прежнему на последних rc (28/29) и закреплены точно.
+
 ## Открытие файлов и каталогов — 2026-12-04
 
 **Клик по имени файла.** Продвинутый режим открывал «Документы» вместо файла: путь

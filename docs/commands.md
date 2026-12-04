@@ -8,7 +8,7 @@
 | Компонент | Версия / примечание |
 |---|---|
 | Node.js | 24.x (как в CI); поддерживается актуальный LTS |
-| Rust | stable, `rust-version = 1.91` |
+| Rust | stable, `rust-version = 1.94` |
 | Tauri CLI | ставится как devDependency, отдельно не нужен |
 | Windows | 10/11 x64, WebView2 |
 | MSVC | Build Tools для Rust/Tauri |

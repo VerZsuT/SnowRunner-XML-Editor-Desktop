@@ -153,7 +153,7 @@
 | Нет delta-обновлений | Скачивается полный установщик/архив |
 | Проверка версии — один JSON | Ошибка/404 на сайте отключает предложение обновления |
 | Релиз публикуется вручную | Файлы должны быть загружены до обновления `version-info.json` |
-| `tokio` в поставке — рантайм Tauri | Убрать нельзя: `tauri` 2.12 зависит от него безусловно, наши крейты его не объявляют, но async-команды и `tauri::async_runtime::spawn_blocking` исполняются на нём. Замена `reqwest` на `ureq` убрала из Windows-графа только async-HTTP-стек (`hyper`, `hyper-util`, `tower`, `hyper-tls`, `tokio-native-tls`), не `tokio` |
+| `tokio` в поставке — рантайм Tauri | Убрать нельзя: `tauri` 2.13 зависит от него безусловно, наши крейты его не объявляют, но async-команды и `tauri::async_runtime::spawn_blocking` исполняются на нём. Замена `reqwest` на `ureq` убрала из Windows-графа только async-HTTP-стек (`hyper`, `hyper-util`, `tower`, `hyper-tls`, `tokio-native-tls`), не `tokio` |
 | Сеть синхронная (`ureq` + `native-tls`) | Проверка версии, скачивание обновления и запросы блокирующие и идут под `spawn_blocking`, а не как async-задачи; TLS — системный (schannel), корневые сертификаты берутся из хранилища Windows |
 
 ## Тесты и CI
