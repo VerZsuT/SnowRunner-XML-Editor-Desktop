@@ -84,8 +84,9 @@ pub enum ActionError {
 }
 
 const BANDIT_CRANE: &str = "CraneKrs58Bandit";
-const BANDIT_TRUNK: &str = "ziks605rTrunk";
+const BANDIT_TRUNK: &str = "zikz605rTrunk";
 const BANDIT_FRAME: &str = "ZikzFrameAddon";
+const BANDIT_OFFSET: &str = "(-0.5; 0; 0)";
 const BANDIT_NAMES_BLOCK: &str = "ZikzLogLift, ZikzBigCrane, FrameAddonKungZikz, FrameAddonSeismicVibratorZikz, FrameAddonTankZikz, FrameAddonLogShortZikz";
 
 /// Добавляет или убирает кран.
@@ -194,6 +195,11 @@ pub fn set_trailer(
 }
 
 /// Добавляет или убирает кран «Банан бандита» для трака Zikz 605R.
+///
+/// Секция с сокетом крана вставляется сразу после секции кадровых аддонов:
+/// так её ставила 1.4.0 и ручной рецепт, а не в конец `GameData`. Повторное
+/// добавление на файл, уже правленный 1.4.0, не дублирует ни имя в блокировке
+/// багажника, ни сдвиг кадра, ни секцию.
 pub fn set_bandit_crane(document: &mut XmlDocument, enabled: bool) -> Result<bool, ActionError> {
 	let game_data = game_data_mut(document)?;
 	let present = sockets(game_data)
@@ -205,12 +211,16 @@ pub fn set_bandit_crane(document: &mut XmlDocument, enabled: bool) -> Result<boo
 	}
 
 	if enabled {
+		// Пустая секция ничего не значит: чистим следы прежних версий и повторных правок.
+		drop_empty_socket_blocks(game_data);
+
 		{
 			let mut sockets = sockets_mut(game_data);
 
 			if let Some(index) = sockets
 				.iter()
 				.position(|socket| contains_name(socket, "Names", BANDIT_TRUNK))
+				&& !contains_name(&*sockets[index], "NamesBlock", BANDIT_CRANE)
 			{
 				let mut values = names(sockets[index], "NamesBlock");
 				values.insert(0, BANDIT_CRANE.to_owned());
@@ -221,19 +231,15 @@ pub fn set_bandit_crane(document: &mut XmlDocument, enabled: bool) -> Result<boo
 				.iter()
 				.position(|socket| contains_name(socket, "Names", BANDIT_FRAME))
 			{
-				sockets[index].append_child(addon_shift(BANDIT_CRANE, Some("(-0.5; 0; 0)")));
+				let shift = addon_shift(BANDIT_CRANE, Some(BANDIT_OFFSET));
+
+				if !has_same_shift(&*sockets[index], &shift) {
+					sockets[index].append_child(shift);
+				}
 			}
 		}
 
-		let mut block = Element::new("AddonSockets");
-		let mut socket = Element::new("Socket");
-		socket.set_attr_value("Names", BANDIT_CRANE);
-		socket.set_attr_value("Offset", "(-1.25; 0; 0)");
-		socket.set_attr_value("NamesBlock", BANDIT_NAMES_BLOCK);
-		socket.set_attr_value("ParentFrame", "BoneAddonAttachment_cdt");
-		socket.self_closing = true;
-		block.append_child(socket);
-		game_data.append_child(block);
+		insert_bandit_block(game_data);
 	} else {
 		for node in &mut game_data.children {
 			let Node::Element(block) = node else {
@@ -264,9 +270,65 @@ pub fn set_bandit_crane(document: &mut XmlDocument, enabled: bool) -> Result<boo
 			remove_name(socket, "NamesBlock", BANDIT_CRANE);
 			remove_shifts(socket, BANDIT_CRANE);
 		}
+
+		// Снятый кран не должен оставлять пустую секцию.
+		drop_empty_socket_blocks(game_data);
 	}
 
 	Ok(true)
+}
+
+/// Вставляет секцию с сокетом «Банан бандита»: сразу после секции с кадровым
+/// аддоном, затем после первой секции `AddonSockets`, в крайнем случае — в конец.
+fn insert_bandit_block(game_data: &mut Element) {
+	let mut block = Element::new("AddonSockets");
+	let mut socket = Element::new("Socket");
+	socket.set_attr_value("Names", BANDIT_CRANE);
+	socket.set_attr_value("Offset", "(-1.25; 0; 0)");
+	socket.set_attr_value("NamesBlock", BANDIT_NAMES_BLOCK);
+	socket.set_attr_value("ParentFrame", "BoneAddonAttachment_cdt");
+	socket.self_closing = true;
+	block.append_child(socket);
+
+	let position = socket_block_with(game_data, BANDIT_FRAME)
+		.or_else(|| first_socket_block(game_data))
+		.map_or(game_data.children.len(), |index| index + 1);
+
+	game_data.children.insert(position, Node::Element(block));
+}
+
+/// Индекс первой секции `AddonSockets`.
+fn first_socket_block(game_data: &Element) -> Option<usize> {
+	game_data
+		.children
+		.iter()
+		.position(|node| matches!(node, Node::Element(block) if block.name == "AddonSockets"))
+}
+
+/// Индекс секции `AddonSockets`, в которой есть сокет с указанным именем.
+fn socket_block_with(game_data: &Element, name: &str) -> Option<usize> {
+	game_data.children.iter().position(|node| match node {
+		Node::Element(block) if block.name == "AddonSockets" => {
+			block.children.iter().any(|child| match child {
+				Node::Element(socket) => {
+					socket.name == "Socket" && contains_name(socket, "Names", name)
+				}
+				_ => false,
+			})
+		}
+		_ => false,
+	})
+}
+
+/// Удаляет секции `AddonSockets` без сокетов.
+fn drop_empty_socket_blocks(game_data: &mut Element) {
+	game_data.children.retain(|node| match node {
+		Node::Element(block) if block.name == "AddonSockets" => block
+			.children
+			.iter()
+			.any(|child| matches!(child, Node::Element(socket) if socket.name == "Socket")),
+		_ => true,
+	});
 }
 
 /// Установлен ли кран.
@@ -396,8 +458,12 @@ fn write_names(element: &mut Element, attribute: &str, values: &[String]) {
 	element.set_attr_value(attribute, values.join(", "));
 }
 
-/// Добавляет имя в атрибут-список.
+/// Добавляет имя в атрибут-список, если его там ещё нет.
 fn append_name(element: &mut Element, attribute: &str, name: &str) {
+	if contains_name(element, attribute, name) {
+		return;
+	}
+
 	let mut values = names(element, attribute);
 	values.push(name.to_owned());
 	write_names(element, attribute, &values);
@@ -419,6 +485,8 @@ fn remove_name(element: &mut Element, attribute: &str, name: &str) -> bool {
 }
 
 /// Дублирует сдвиги с типом from, заменяя его на to.
+///
+/// Уже продублированный сдвиг (файл, правленный 1.4.0) второй раз не добавляется.
 fn duplicate_shifts(socket: &mut Element, from: &str, to: &str) {
 	let positions: Vec<usize> = socket
 		.children
@@ -445,9 +513,29 @@ fn duplicate_shifts(socket: &mut Element, from: &str, to: &str) {
 			attribute.value = replace_token(&attribute.value, from, to);
 		}
 
+		if has_same_shift(socket, &copy) {
+			continue;
+		}
+
 		socket.self_closing = false;
 		socket.children.insert(position + 1, Node::Element(copy));
 	}
+}
+
+/// Сдвиг с тем же типом и смещением уже есть в сокете.
+fn has_same_shift(socket: &Element, shift: &Element) -> bool {
+	socket.children.iter().any(|node| match node {
+		Node::Element(existing) => same_shift(existing, shift),
+		_ => false,
+	})
+}
+
+/// Сдвиги совпадают по типам и смещению.
+fn same_shift(left: &Element, right: &Element) -> bool {
+	left.name == "AddonsShift"
+		&& right.name == "AddonsShift"
+		&& names(left, "Types") == names(right, "Types")
+		&& left.attr_value("Offset") == right.attr_value("Offset")
 }
 
 /// Убирает сдвиги с указанным типом.
