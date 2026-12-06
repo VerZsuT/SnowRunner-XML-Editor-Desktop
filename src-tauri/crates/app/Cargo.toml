@@ -10,6 +10,11 @@ publish.workspace = true
 name = "defaults"
 path = "src/bin/defaults.rs"
 
+[features]
+# Трассировка фаз массового обмена в stderr (план 13, §4.1).
+# Без фичи вызовы `perf` — no-op и исчезают при оптимизации.
+perf-trace = []
+
 [dependencies]
 chrono = { workspace = true }
 crc32fast = { workspace = true }

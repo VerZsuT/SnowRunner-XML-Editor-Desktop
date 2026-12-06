@@ -80,8 +80,10 @@ npx tauri build --no-bundle
 закрыть до проверки.
 
 Размер поставки: в `[profile.release]` стоит `opt-level = "s"` — exe 16.4 МБ вместо
-19.6 МБ при `opt-level = 3`. Релизный пакет собирается ещё меньше, с LTO и одним
-codegen-unit (14.9 МБ):
+19.6 МБ при `opt-level = 3`. Горячие крейты массового обмена (`sxmle-app`,
+`sxmle-domain`, `sxmle-storage`) переопределены на `opt-level = 3` (план 13, §5.1):
+это ускоряет zip/XML/JSON без глобального роста exe. Релизный пакет собирается ещё
+меньше, с LTO и одним codegen-unit (14.9 МБ):
 
 ```powershell
 $env:CARGO_PROFILE_RELEASE_LTO = 'fat'
@@ -91,8 +93,8 @@ npm run tauri:build
 
 LTO замедляет пересборку exe до нескольких минут, поэтому по умолчанию он выключен:
 локальная проверка собранного окна через `win_gui` должна оставаться быстрой.
-`opt-level = "s"` может замедлить тяжёлые операции (zip, XML) — если это станет заметно,
-верните `opt-level = 3`.
+Если глобальный `opt-level = "s"` станет заметно замедлять другие тяжёлые операции,
+его можно поднять до `3`: замер «до/после» — `epf_perf`, см. раздел «Замеры».
 
 Портативный архив вручную:
 
@@ -181,6 +183,21 @@ cargo fmt --manifest-path src-tauri/Cargo.toml
 ```
 
 `--manifest-path` нужен при запуске из корня; из каталога `src-tauri` его можно опустить.
+
+## Замеры массового обмена `.epf`
+
+Игнорируемые тесты на локальной фикстуре; в CI не входят:
+
+```powershell
+cargo test --manifest-path src-tauri/Cargo.toml -p sxmle-app --release --test epf_perf -- --ignored --nocapture
+cargo test --manifest-path src-tauri/Cargo.toml -p sxmle-app --test unpack_perf -- --ignored --nocapture
+```
+
+Фазы сценариев (`scan`, `apply`, `backup`, `snapshots`, `save docs`, `journal`,
+`archive scan/CRC`, `zip rebuild`, `export collect`, `export merge/write`) печатаются
+с фичей `perf-trace`: `cargo test --manifest-path src-tauri/Cargo.toml -p sxmle-app --features perf-trace -- --nocapture`
+или `cargo run --manifest-path src-tauri/Cargo.toml --features perf-trace`. Без фичи
+вызовы трассировки — no-op; публичные DTO и поведение не меняются.
 
 ## Полный прогон, как в CI
 

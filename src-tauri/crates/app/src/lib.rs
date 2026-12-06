@@ -17,6 +17,7 @@ pub mod legacy;
 pub mod lists;
 pub mod mods;
 pub mod paths;
+pub mod perf;
 pub mod recovery;
 pub mod reset;
 pub mod system;

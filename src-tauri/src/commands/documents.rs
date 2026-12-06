@@ -4,19 +4,20 @@
 //! адресуются идентификатором docId, а мутации — ещё и ожидаемой версией
 //! revision, поэтому устаревшая правка не будет применена молча.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use sxmle_app::actions::{Crane, Trailer};
-use sxmle_app::archive;
+use sxmle_app::archive::{self, ArchiveChange};
 use sxmle_app::changes::{self, FieldMap};
 use sxmle_app::documents::{
 	ActionResetReport, DefaultsReport, Document, DocumentInfo, DocumentKind, MutationResult,
-	SaveResult,
+	SaveResult, SavedDocument,
 };
 use sxmle_app::editable;
 use sxmle_app::integrity::{self, ArchiveState};
 use sxmle_app::lists::{EditedDocument, EditedFile};
+use sxmle_app::perf::{self, Phase};
 use sxmle_domain::game::entities::{
 	Engine, Gearbox, SuspensionSet, Truck, TruckAddon, Wheel, Wheels, Winch,
 };
@@ -442,7 +443,14 @@ pub async fn save_all_documents(
 	// Правок нет, но force: архив всё равно пересобирается.
 	if force && saved.is_empty() {
 		ensure_initial_unchanged(&state, &checked)?;
-		update_archives(&app, &state, checked, OperationKind::SaveDocuments).await?;
+		update_archives(
+			&app,
+			&state,
+			checked,
+			Vec::new(),
+			OperationKind::SaveDocuments,
+		)
+		.await?;
 	}
 
 	Ok(saved)
@@ -482,24 +490,26 @@ pub(crate) async fn persist_documents(
 	ensure_initial_unchanged(state, &documents)?;
 
 	// Снимок старого файла читается до записи: иначе на диске уже новое дерево.
-	let snapshots = snapshots(state, &dirty);
+	let snapshots = Phase::with("persist snapshots", || snapshots(state, &dirty));
 	let saved = {
 		let mut open = state.documents();
 		let mut saved = Vec::with_capacity(dirty.len());
+		let _phase = Phase::start("persist save docs");
 
 		for info in &dirty {
-			saved.push(open.save(&info.doc_id)?);
+			saved.push(open.save_with_bytes(&info.doc_id)?);
 		}
 
 		saved
 	};
+	let results: Vec<SaveResult> = saved.iter().map(SavedDocument::result).collect();
 
-	save_journal(state, &snapshots)?;
-	mark_edited(state, &saved)?;
+	Phase::with("persist journal", || save_journal(state, &snapshots))?;
+	Phase::with("persist edited", || mark_edited(state, &results))?;
 
-	update_archives(app, state, documents, kind).await?;
+	update_archives(app, state, documents, saved, kind).await?;
 
-	Ok(saved)
+	Ok(results)
 }
 
 /// Проверяет основной архив до записи файлов документов.
@@ -532,6 +542,9 @@ struct ArchiveTarget {
 
 	/// Цель — основной архив игры.
 	main: bool,
+
+	/// Мод цели; None — основной архив.
+	mod_name: Option<String>,
 }
 
 /// Архивы, которые нужно обновить после сохранения документов.
@@ -558,6 +571,7 @@ fn archive_targets(state: &AppState, documents: &[DocumentInfo]) -> AppResult<Ve
 					archive: PathBuf::from(&entry.path),
 					dir: state.paths().mods_temp().join(name),
 					main: false,
+					mod_name: Some(name.clone()),
 				});
 			}
 			None => {
@@ -569,6 +583,7 @@ fn archive_targets(state: &AppState, documents: &[DocumentInfo]) -> AppResult<Ve
 					archive: PathBuf::from(path),
 					dir: state.paths().main_temp(),
 					main: true,
+					mod_name: None,
 				});
 			}
 		}
@@ -579,6 +594,11 @@ fn archive_targets(state: &AppState, documents: &[DocumentInfo]) -> AppResult<Ve
 
 /// Пересобирает архивы из распакованных каталогов в фоне.
 ///
+/// Изменения сценария сохранения группируются по цели: для каждого архива
+/// пересобираются только изменённые записи, без обхода `mainTemp` и CRC всего
+/// дерева. Пустой список изменений (например, `save_all(force)` без правок)
+/// остаётся полной пересборкой из каталога.
+///
 /// Для `SaveDocuments` прогресс идёт по записям архива; для `ImportEpf`
 /// поштучный прогресс не шлётся (только `0/0` перед сборкой), иначе интерфейс
 /// показал бы кнопку отмены, которой на этом этапе нет.
@@ -586,6 +606,7 @@ async fn update_archives(
 	app: &AppHandle,
 	state: &AppState,
 	documents: Vec<DocumentInfo>,
+	saved: Vec<SavedDocument>,
 	kind: OperationKind,
 ) -> AppResult<()> {
 	let targets = archive_targets(state, &documents)?;
@@ -594,10 +615,29 @@ async fn update_archives(
 		return Ok(());
 	}
 
+	// Изменения по цели: байты документов уже в памяти, повторное чтение
+	// файлов и CRC всего каталога не нужны.
+	let mut changes: BTreeMap<Option<String>, Vec<ArchiveChange>> = BTreeMap::new();
+
+	for document in saved {
+		changes
+			.entry(document.info.mod_name.clone())
+			.or_default()
+			.push(ArchiveChange {
+				name: document.info.archive_name.clone(),
+				bytes: document.bytes,
+			});
+	}
+
 	let store = state.paths().archive_fingerprint();
 	let main = state.config().initial_path.map(PathBuf::from);
 	let updated_main = targets.iter().any(|target| target.main);
 	let per_record = kind == OperationKind::SaveDocuments;
+
+	perf::count(
+		"persist archive changes",
+		changes.values().map(Vec::len).sum::<usize>() as u64,
+	);
 
 	// Пересборка архива не отменяется: интерфейс показывает «Сборка архива…».
 	emit_progress(app, kind, 0, 0, None);
@@ -616,11 +656,23 @@ async fn update_archives(
 					emit_progress(&progress_app, kind, current, total, None);
 				}
 			};
+			let target_changes = changes.remove(&target.mod_name).unwrap_or_default();
 
-			if target.main {
-				archive::update_checked(&target.archive, &target.dir, &store, &mut progress)?;
+			if target_changes.is_empty() {
+				if target.main {
+					archive::update_checked(&target.archive, &target.dir, &store, &mut progress)?;
+				} else {
+					archive::update_from_dir(&target.archive, &target.dir, &mut progress)?;
+				}
+			} else if target.main {
+				archive::update_changed_checked(
+					&target.archive,
+					&target_changes,
+					&store,
+					&mut progress,
+				)?;
 			} else {
-				archive::update_from_dir(&target.archive, &target.dir, &mut progress)?;
+				archive::update_changed(&target.archive, &target_changes, &mut progress)?;
 			}
 		}
 
@@ -695,22 +747,36 @@ fn merge_snapshot(
 	Some(changes::merge_saved(info, disk?, tree, current))
 }
 
-/// Записывает обновлённые записи журнала.
+/// Записывает обновлённые записи журнала одним пакетом.
+///
+/// `merge_snapshot` видит актуальную запись: заменённую ранее в этом же пакете
+/// или прочитанную из журнала. Файл журнала пишется один раз на пакет, а не на
+/// каждый документ.
 fn save_journal(state: &AppState, snapshots: &[JournalSnapshot]) -> AppResult<()> {
 	let mut library = state.library();
+	let mut replaced: BTreeMap<String, EditedDocument> = BTreeMap::new();
+	let mut updates = Vec::new();
 
 	for snapshot in snapshots {
-		let current = library.document(&snapshot.info.archive_name).cloned();
+		let key = snapshot.info.archive_name.to_lowercase();
+		let current = replaced
+			.get(&key)
+			.or_else(|| library.document(&snapshot.info.archive_name));
 
 		if let Some(document) = merge_snapshot(
 			&snapshot.info,
 			snapshot.disk.as_ref(),
 			&snapshot.tree,
-			current.as_ref(),
+			current,
 		) {
-			library.replace_document(document)?;
+			replaced.insert(key, document.clone());
+			updates.push(document);
 		}
 	}
+
+	drop(replaced);
+
+	library.replace_documents(updates)?;
 
 	Ok(())
 }
@@ -737,11 +803,7 @@ fn mark_edited(state: &AppState, saved: &[SaveResult]) -> AppResult<()> {
 
 	drop(documents);
 
-	let mut library = state.library();
-
-	for entry in entries {
-		library.mark_edited(entry)?;
-	}
+	state.library().mark_edited_many(entries)?;
 
 	Ok(())
 }

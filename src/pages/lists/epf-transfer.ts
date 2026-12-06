@@ -1,7 +1,7 @@
 import type { EpfScanEntry, EpfScanReport, VehicleFile } from '@/api/bindings'
 import { prettyString } from '@/utilities/strings'
 import type { VehicleSource } from './utilities'
-import { filterVehicles, matchesVehicleSearch, sortVehicles } from './utilities'
+import { matchesVehicleSearch, sortVehicles, vehicleSource } from './utilities'
 
 /** Категория строк модалки: траки или прицепы. */
 export type TransferCategory = 'trucks' | 'trailers'
@@ -251,6 +251,28 @@ export function buildExportRows(files: VehicleFile[], category: TransferCategory
 }
 
 /**
+ * Подходит ли доступная строка фильтрам источника, класса и поиска.
+ *
+ * Повторяет правила `filterVehicles` основного списка, но без создания
+ * массива на каждую строку: у модалки нет избранного и изменённых.
+ * @param row Строка модалки.
+ * @param filters Фильтры модалки.
+ * @returns Подходит ли строка фильтрам.
+ */
+function matchesAvailableRow(row: TransferRow, filters: TransferFilters): boolean {
+	// У модалки в источниках только «все», игра, DLC и моды.
+	if (filters.source !== 'all' && vehicleSource(row.file) !== filters.source) {
+		return false
+	}
+
+	if (filters.truckType && row.file.truckType !== filters.truckType) {
+		return false
+	}
+
+	return matchesVehicleSearch(row.file, filters.search, row.name)
+}
+
+/**
  * Фильтрует строки: доступные — по правилам основного списка, недоступные
  * видны только при «Все источники»/«Все классы», чтобы не прятать конфликт
  * с текущим архивом. Поиск идёт по имени файла и названию.
@@ -259,20 +281,13 @@ export function buildExportRows(files: VehicleFile[], category: TransferCategory
  * @returns Отфильтрованные строки в прежнем порядке.
  */
 export function filterTransferRows(rows: TransferRow[], filters: TransferFilters): TransferRow[] {
-	return rows.filter(row => {
-		if (!row.available) {
-			return filters.source === 'all'
+	return rows.filter(row => (
+		row.available
+			? matchesAvailableRow(row, filters)
+			: filters.source === 'all'
 				&& filters.truckType === ''
 				&& matchesVehicleSearch(row.file, filters.search, row.name)
-		}
-
-		return filterVehicles([row.file], {
-			source: filters.source,
-			truckType: filters.truckType,
-			search: filters.search,
-			label: () => row.name
-		}).length > 0
-	})
+	))
 }
 
 /**

@@ -701,6 +701,9 @@ fn импорт_применяет_связанные_и_аддоны() {
 
 	install_addon_copy(&fixture, "ank_mk38_bumper_1");
 
+	// Каталог аддонов кэшируется в GameFiles: после изменения дерева нужен
+	// новый контекст, как в приложении (файлы создаются на команду).
+	let files = fixture.files();
 	let target = open(&fixture, &mut documents, DocumentKind::Truck, "truck_b");
 	let report = documents
 		.import_epf(
@@ -1247,6 +1250,9 @@ fn импортирует_и_экспортирует_граф() {
 	write_truck(&fixture, "truck_b", TRUCK_B);
 	install_addon_copy(&fixture, "ank_mk38_bumper_1");
 
+	// Каталог аддонов кэшируется в GameFiles: после изменения дерева — новый
+	// контекст, как в приложении (файлы создаются на команду).
+	let files = fixture.files();
 	let target = open(&fixture, &mut documents, DocumentKind::Truck, "truck_b");
 
 	documents

@@ -773,3 +773,167 @@ fn сброс_действий_пропускает_отсутствующий_�
 
 	let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn индекс_путей_возвращает_тот_же_документ() {
+	let dir = work_dir();
+	write_truck(&dir, "truck", TRUCK);
+
+	let files = files(&dir);
+	let mut documents = Documents::new();
+	let first = documents
+		.open(&files, DocumentKind::Truck, "truck")
+		.unwrap();
+	let second = documents
+		.open(&files, DocumentKind::Truck, "truck")
+		.unwrap();
+
+	assert_eq!(first.doc_id, second.doc_id, "документ не открыт второй раз");
+	assert!(documents.is_open(Path::new(&first.path)));
+	assert_eq!(documents.list().len(), 1);
+
+	let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn после_закрытия_путь_открывается_как_новый() {
+	let dir = work_dir();
+	write_truck(&dir, "truck", TRUCK);
+
+	let files = files(&dir);
+	let mut documents = Documents::new();
+	let first = documents
+		.open(&files, DocumentKind::Truck, "truck")
+		.unwrap();
+
+	documents.close(&first.doc_id, true).unwrap();
+
+	assert!(!documents.is_open(Path::new(&first.path)));
+
+	let second = documents
+		.open(&files, DocumentKind::Truck, "truck")
+		.unwrap();
+
+	assert_ne!(
+		second.doc_id, first.doc_id,
+		"после закрытия — новый документ"
+	);
+
+	let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn очистка_реестра_очищает_индекс_путей() {
+	let dir = work_dir();
+	write_truck(&dir, "truck", TRUCK);
+
+	let files = files(&dir);
+	let mut documents = Documents::new();
+	let first = documents
+		.open(&files, DocumentKind::Truck, "truck")
+		.unwrap();
+
+	documents.clear();
+
+	assert!(!documents.is_open(Path::new(&first.path)));
+	assert!(documents.list().is_empty());
+
+	let second = documents
+		.open(&files, DocumentKind::Truck, "truck")
+		.unwrap();
+
+	assert_ne!(second.doc_id, first.doc_id);
+
+	let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn raw_документ_не_строит_вид_и_редактируется_без_него() {
+	let dir = work_dir();
+	write_truck(&dir, "truck", TRUCK);
+
+	let files = files(&dir);
+	let mut documents = Documents::new();
+	let info = documents
+		.open_raw(&files, DocumentKind::Truck, "truck")
+		.unwrap();
+
+	assert!(
+		!documents.get(&info.doc_id).unwrap().view_built(),
+		"вид не построен"
+	);
+	assert!(
+		documents.get(&info.doc_id).unwrap().templates().is_none(),
+		"шаблоны batch-документу не нужны"
+	);
+
+	let changed = documents
+		.edit_raw(&info.doc_id, |tree| {
+			resolve_mut(tree, "/Truck/TruckData")
+				.map(|element| {
+					element.set_attr_value("FuelCapacity", "210");
+					1
+				})
+				.unwrap_or(0)
+		})
+		.unwrap();
+
+	assert_eq!(changed, 1);
+	assert!(
+		!documents.get(&info.doc_id).unwrap().view_built(),
+		"правка не строит вид"
+	);
+
+	let document = documents.get(&info.doc_id).unwrap();
+	let element = resolve(document.document(), "/Truck/TruckData").unwrap();
+
+	assert_eq!(element.attr_value("FuelCapacity").as_deref(), Some("210"));
+	assert!(document.info().dirty);
+
+	let saved = documents.save_with_bytes(&info.doc_id).unwrap();
+
+	assert!(
+		String::from_utf8_lossy(&saved.bytes).contains("FuelCapacity=\"210\""),
+		"байты сохранения содержат правку"
+	);
+	assert_eq!(saved.info.doc_id, info.doc_id);
+	assert!(!documents.get(&info.doc_id).unwrap().info().dirty);
+
+	let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn правка_raw_пересобирает_вид_открытого_документа() {
+	let dir = work_dir();
+	write_truck(&dir, "truck", TRUCK);
+
+	let files = files(&dir);
+	let mut documents = Documents::new();
+	let info = documents
+		.open(&files, DocumentKind::Truck, "truck")
+		.unwrap();
+
+	assert!(documents.get(&info.doc_id).unwrap().view_built());
+
+	documents
+		.edit_raw(&info.doc_id, |tree| {
+			resolve_mut(tree, "/Truck/TruckData")
+				.map(|element| {
+					element.set_attr_value("FuelCapacity", "210");
+					1
+				})
+				.unwrap_or(0)
+		})
+		.unwrap();
+
+	let document = documents.get(&info.doc_id).unwrap();
+	let view = resolve(document.view(), "/Truck/TruckData").unwrap();
+
+	assert_eq!(
+		view.attr_value("FuelCapacity").as_deref(),
+		Some("210"),
+		"вид открытого документа обновлён"
+	);
+
+	let _ = fs::remove_dir_all(&dir);
+}

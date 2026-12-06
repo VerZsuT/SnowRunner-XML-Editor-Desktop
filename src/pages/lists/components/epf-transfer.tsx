@@ -18,7 +18,7 @@ import type { Locale } from '@/utilities/localization'
 import { formatString } from '@/utilities/strings'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { Alert, App as AntApp, Button, Empty, Input, Modal, Segmented, Select, Space, Spin } from 'antd'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { TransferCategory, TransferFilters, TransferRow } from '../epf-transfer'
 import {
 	buildExportRows,
@@ -103,7 +103,7 @@ export function EpfTransferModal({
 	const [scan, setScan] = useState<EpfScanReport | null>(null)
 	const [scanning, setScanning] = useState(false)
 	const [files, setFiles] = useState<Partial<Record<TransferCategory, VehicleFile[]>>>({})
-	const [filesLoading, setFilesLoading] = useState(false)
+	const [loadingCategory, setLoadingCategory] = useState<TransferCategory | null>(null)
 	const [source, setSource] = useState<VehicleSource>('all')
 	const [truckType, setTruckType] = useState('')
 	const [search, setSearch] = useState('')
@@ -121,7 +121,7 @@ export function EpfTransferModal({
 		setScan(null)
 		setScanning(false)
 		setFiles({})
-		setFilesLoading(false)
+		setLoadingCategory(null)
 		setSource('all')
 		setTruckType('')
 		setSearch('')
@@ -147,39 +147,24 @@ export function EpfTransferModal({
 	}, [isOpen, category])
 
 	// Файлы архива нужны для сопоставления записей и списка экспорта.
+	// Сначала загружается только текущая вкладка: вторая категория — при
+	// переключении Segmented. Загрузчик модалки кэширует списки, повторов нет.
 	useEffect(() => {
-		if (!isOpen || mode === 'choice') {
-			return
-		}
-
-		const missing = (['trucks', 'trailers'] as TransferCategory[])
-			.filter(item => files[item] === undefined)
-
-		if (missing.length === 0) {
+		if (!isOpen || mode === 'choice' || files[listCategory] !== undefined) {
 			return
 		}
 
 		let cancelled = false
 
 		// oxlint-disable-next-line react/set-state-in-effect
-		setFilesLoading(true)
-		void Promise.all(missing.map(async item => (
-			[item, await load(item)] as const
-		)))
-			.then(entries => {
+		setLoadingCategory(listCategory)
+		void load(listCategory)
+			.then(list => {
 				if (cancelled) {
 					return
 				}
 
-				setFiles(current => {
-					const next = { ...current }
-
-					for (const [item, list] of entries) {
-						next[item] = list
-					}
-
-					return next
-				})
+				setFiles(current => ({ ...current, [listCategory]: list }))
 			})
 			.catch(reason => {
 				if (!cancelled) {
@@ -188,24 +173,26 @@ export function EpfTransferModal({
 			})
 			.finally(() => {
 				if (!cancelled) {
-					setFilesLoading(false)
+					setLoadingCategory(null)
 				}
 			})
 
 		return () => {
 			cancelled = true
 		}
-		// `files` в зависимостях: после загрузки эффект видит готовый набор и
-		// останавливается; иначе повторный запуск был бы бесконечным.
+		// `files` в зависимостях: после загрузки текущей категории эффект видит
+		// готовый набор и останавливается; иначе повторный запуск был бы
+		// бесконечным.
 		// oxlint-disable-next-line react-hooks/exhaustive-deps
-	}, [isOpen, mode, load, files])
+	}, [isOpen, mode, load, listCategory, files])
 
 	const filters = useMemo<TransferFilters>(
 		() => ({ source, truckType, search }),
 		[search, source, truckType]
 	)
 
-	// Полные строки обеих категорий: выбор можно делать в любой вкладке.
+	// Строки категорий: загруженная вкладка считается полностью, вторая — по
+	// мере загрузки (в импорте её состав уже известен из сканирования).
 	const rawRows = useMemo<Record<TransferCategory, TransferRow[]>>(() => {
 		if (mode === 'import' && scan) {
 			return {
@@ -241,7 +228,7 @@ export function EpfTransferModal({
 	const indeterminate = selectedVisible.length > 0 && !allSelected
 	const hasScope = scope.main || scope.related || scope.addons || scope.actions
 	const canConfirm = selectedRows.length > 0 && hasScope && !busy
-	const loading = filesLoading || scanning
+	const loading = loadingCategory === listCategory || scanning
 
 	/** Возвращает строку в список выбора действия. */
 	function back(): void {
@@ -278,8 +265,13 @@ export function EpfTransferModal({
 		setScanning(false)
 	}
 
-	/** Переключает выбор строки. */
-	function toggle(key: string): void {
+	/**
+	 * Переключает выбор строки.
+	 *
+	 * Колбэк стабилен: строки списка мемоизированы, иначе выбор одной строки
+	 * перерисовывал бы все.
+	 */
+	const toggle = useCallback((key: string): void => {
 		setSelected(current => {
 			const next = new Set(current)
 
@@ -291,12 +283,12 @@ export function EpfTransferModal({
 
 			return next
 		})
-	}
+	}, [])
 
-	/** Меняет источник значений строки. */
-	function changeSource(key: string, index: number): void {
+	/** Меняет источник значений строки; стабилен по той же причине, что {@link toggle}. */
+	const changeSource = useCallback((key: string, index: number): void => {
 		setSourceIndexes(current => ({ ...current, [key]: index }))
-	}
+	}, [])
 
 	/** Выбирает все видимые доступные строки или снимает выбор. */
 	function toggleAll(): void {
@@ -534,9 +526,21 @@ export function EpfTransferModal({
 		)
 	}
 
+	// Вторая категория грузится при переключении вкладки: до загрузки её число
+	// в списке экспорта неизвестно, в импорте — уже посчитано по сканированию.
+	function categoryTitle(item: TransferCategory): string {
+		const title = item === 'trucks' ? texts.trucksCategory : texts.trailersCategory
+
+		if (mode === 'export' && files[item] === undefined) {
+			return title
+		}
+
+		return `${title} (${rawRows[item].length})`
+	}
+
 	const categories = [
-		{ label: `${texts.trucksCategory} (${rawRows.trucks.length})`, value: 'trucks' },
-		{ label: `${texts.trailersCategory} (${rawRows.trailers.length})`, value: 'trailers' }
+		{ label: categoryTitle('trucks'), value: 'trucks' },
+		{ label: categoryTitle('trailers'), value: 'trailers' }
 	]
 
 	const sources = [
@@ -561,7 +565,8 @@ export function EpfTransferModal({
 	const emptyScan = scan !== null && scan.files.length > 0
 		&& scan.files.every(file => !file.error && file.entries.length === 0)
 
-	function typeLabel(value: string | null): string | null {
+	/** Подпись класса трака; стабильна, чтобы строки списка не перерисовывались. */
+	const typeLabel = useCallback((value: string | null): string | null => {
 		switch (value) {
 			case 'HEAVY': return texts.heavyType
 			case 'HEAVY_DUTY': return texts.heavyDutyType
@@ -571,7 +576,7 @@ export function EpfTransferModal({
 			case 'SPECIAL': return texts.specialType
 			default: return null
 		}
-	}
+	}, [texts])
 
 	const title = mode === 'choice'
 		? epf.title

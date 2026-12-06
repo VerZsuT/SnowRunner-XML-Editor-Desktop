@@ -46,6 +46,9 @@ default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 # Генератор типов для интерфейса (dev-утилита, в поставку не входит).
 typegen = []
+# Трассировка фаз массового обмена `.epf` в stderr (см. `sxmle_app::perf`).
+# В релиз без фичи вызовы трассировки исчезают: накладных расходов нет.
+perf-trace = ["sxmle-app/perf-trace"]
 
 [workspace]
 members = ["crates/app", "crates/domain", "crates/storage"]
@@ -59,6 +62,18 @@ resolver = "3"
 [profile.release]
 incremental = true
 opt-level = "s"
+
+# Массовый обмен `.epf` (план 13, §5.1): горячие крейты собираются с полной
+# оптимизацией, остальное остаётся размерным `"s"`. Выбор — по замерам
+# `crates/app/tests/epf_perf.rs`; глобальный `3` даёт +3.2 МБ exe.
+[profile.release.package.sxmle-app]
+opt-level = 3
+
+[profile.release.package.sxmle-domain]
+opt-level = 3
+
+[profile.release.package.sxmle-storage]
+opt-level = 3
 
 [workspace.package]
 version = "2.0.0"

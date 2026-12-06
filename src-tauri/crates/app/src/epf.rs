@@ -709,8 +709,40 @@ pub fn write_file(path: &Path, file: &EpfFile) -> Result<(), EpfError> {
 	})
 }
 
+/// Метаданные файла `.epf` для кэша разбора между сканированием и импортом.
+///
+/// Файл считается тем же, если совпали размер и время изменения: полного
+/// хэша не считаем, повторное чтение всё равно дешевле разбора на больших
+/// файлах, а кэш живёт не дольше одной операции обмена.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EpfMeta {
+	/// Размер файла в байтах.
+	pub len: u64,
+
+	/// Время изменения файла.
+	pub modified: Option<std::time::SystemTime>,
+}
+
+/// Метаданные файла `.epf`; None — файл не читается.
+pub fn meta(path: &Path) -> Option<EpfMeta> {
+	let metadata = fs::metadata(path).ok()?;
+
+	Some(EpfMeta {
+		len: metadata.len(),
+		modified: metadata.modified().ok(),
+	})
+}
+
 /// Читает файлы `.epf`; ошибка одного файла не прерывает остальные.
 pub fn scan(paths: &[PathBuf]) -> EpfScanReport {
+	scan_with(paths, |_, _| {})
+}
+
+/// Читает файлы `.epf` и отдаёт каждый успешно разобранный файл вызывающему.
+///
+/// Нужен кэшу между `scan_epf` и `import_epf_many`: список показывает записи,
+/// а импорт забирает уже разобранные файлы, если они не изменились.
+pub fn scan_with(paths: &[PathBuf], mut parsed: impl FnMut(&Path, &EpfFile)) -> EpfScanReport {
 	let mut files = Vec::with_capacity(paths.len());
 
 	for path in paths {
@@ -729,6 +761,7 @@ pub fn scan(paths: &[PathBuf]) -> EpfScanReport {
 			Ok((version, file)) => {
 				scanned.version = Some(version);
 				scanned.entries = scan_entries(&file);
+				parsed(path, &file);
 			}
 			Err(EpfError::Version(version)) => {
 				scanned.error = Some(format!("версия файла .epf {version} не поддерживается"));

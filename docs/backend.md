@@ -178,16 +178,17 @@ UI не парсит `selector`: он передаёт его обратно в 
 |---|---|
 | `paths` | режим данных, каталоги, json-файлы (включая `action-baselines.json`), URL сайта и релизов, смена режима |
 | `action_baselines` | снимки пяти переключателей действий в `jsons/action-baselines.json` |
-| `game` | `GameDirs`, `GameFiles`, приоритет DLC → мод → `classes`, списки траков/прицепов/аддонов, `UiDesc/region:default` и `ui_icon` для списков |
-| `documents` | реестр `Documents`, `docId`, `revision`, `dirty`, сохранение/сброс, снимок действий и `reset_actions`, EPF-обёртки |
+| `game` | `GameDirs`, `GameFiles`, приоритет DLC → мод → `classes`, списки траков/прицепов/аддонов, кэш каталога аддонов (`OnceLock`), `UiDesc/region:default` и `ui_icon` для списков |
+| `documents` | реестр `Documents`, `docId`, `revision`, `dirty`, индекс путей, raw-открытие без вида, сохранение/сброс, снимок действий и `reset_actions`, EPF-обёртки |
 | `defaults` | выгрузка значений по умолчанию: формат v3 (значения полей и базовые действия траков), проверка метаданных и контрольных сумм, поиск по `archive_name` |
-| `archive` | распаковка по спискам, обновление из каталога, атомарные бэкап и восстановление |
+| `archive` | распаковка по спискам, обновление из каталога и по изменениям (`ArchiveChange`), атомарные бэкап и восстановление |
 | `actions` | краны, прицепы, «Банан бандита»: правки сокетов и блокировок, снимок состояния |
-| `epf` | формат `.epf` 4.0, чтение 3.0 и миграция, `collect_fields`/`apply_fields`, `merge`, `scan`, `EpfScope` |
-| `graph` | граф автомобиля: открытие связанных документов и установленных аддонов, `collect_vehicle`/`apply_vehicle`, `SharedTracker` |
+| `epf` | формат `.epf` 4.0, чтение 3.0 и миграция, `collect_fields`/`apply_fields`, `merge`, `scan`/`scan_with`, `EpfScope` |
+| `graph` | граф автомобиля: открытие связанных документов и установленных аддонов, `collect_vehicle`/`apply_vehicle` и batch-варианты, `SharedTracker` |
 | `mods` | `mods.json`, распаковка `.pak`, санитайзинг имён, синхронизация, PNG-превью из `ui/textures` |
 | `texts` | `strings_<язык>.str` игры и модов, UTF-16LE |
-| `lists` | избранное и изменённые файлы, атомарная запись |
+| `lists` | избранное и изменённые файлы, атомарная запись, пакетные `replace_documents`/`mark_edited_many` |
+| `perf` | no-op без фичи `perf-trace`: метки фаз массового обмена в stderr |
 | `legacy` | поиск данных 1.4.0, чтение обёрнутых списков, слияние, перенос бэкапов |
 | `reset` | сброс к первоначальному состоянию: удаление данных, бэкапов и json (включая снимки действий), новая конфигурация |
 | `config` | `config.json`, дефолты, валидация языка |
@@ -228,7 +229,14 @@ UI не парсит `selector`: он передаёт его обратно в 
 * `dirty` ставится мутацией и снимается сохранением; `reset_document` перечитывает файл
   с диска, `reset_document_defaults` меняет значения в памяти; документ изменён только при `changed > 0`;
 * закрытие изменённого документа без `force` — ошибка `Conflict`;
-* `open_at` принимает только путь внутри данных игры, DLC или мода.
+* `open_at` принимает только путь внутри данных игры, DLC или мода;
+* путь → `docId` хранится в индексе `HashMap<PathBuf, String>`: повторное открытие —
+  O(1), `close`/`clear` обновляют и индекс, `is_open(путь)` отвечает без обхода реестра;
+* `open_raw`/`open_at_raw` открывают документ **без** эффективного вида (предков и
+  шаблонов): так работают связанные документы и аддоны массового обмена. `edit_raw`
+  меняет реальное дерево и не пересобирает вид; если вид уже построен (документ открыт
+  редактором), он пересобирается как у `edit`. `view()` у raw-документа — ошибка
+  разработчика (debug assertion), `view_built()` показывает состояние.
 
 Шаблоны кэшируются в `TemplateCache`: файл читается один раз, отсутствие тоже кэшируется,
 смена каталога шаблонов сбрасывает кэш.
@@ -236,9 +244,18 @@ UI не парсит `selector`: он передаёт его обратно в 
 ### Сохранение
 
 `save` пишет `to_bytes_formatted(FormatPolicy::default())` в исходный путь документа
-атомарной заменой; кодировка и BOM сохраняются. `save_all` сохраняет только `dirty`-документы.
-Сам реестр архив не трогает: команды Tauri после записи пересобирают `initial.pak` или `.pak` мода;
-команда `save_all_documents` с `force = true` обновляет архивы и без правок.
+атомарной заменой; кодировка и BOM сохраняются. `save_with_bytes` делает то же и
+возвращает `SavedDocument { info, bytes }`: сценарий сохранения передаёт байты в
+пересборку архива и не перечитывает только что записанный файл. `save_all` сохраняет
+только `dirty`-документы. Сам реестр архив не трогает: команды Tauri после записи
+пересобирают `initial.pak` или `.pak` мода по изменениям (`ArchiveChange`);
+команда `save_all_documents` с `force = true` обновляет архивы и без правок — полной
+пересборкой каталога.
+
+Журнал полей и метка «изменён» пишутся пакетно: `save_journal` собирает
+`Vec<EditedDocument>` и вызывает `Library::replace_documents` один раз,
+`mark_edited` — `Library::mark_edited_many`. Файл `edited-documents.json`/`edited.json`
+не перезаписывается на каждый документ (это была квадратичная работа на больших пакетах).
 
 ### Граф автомобиля
 
@@ -252,46 +269,41 @@ pub struct VehicleGraph {
     pub addons: Vec<DocumentInfo>,
     /// Документы, которые трак упоминает, но открыть не удалось.
     pub missing: Vec<(DocumentKind, String)>,
+    /// Документы, открытые именно этим построением графа.
+    pub opened: Vec<String>,
 }
 
-pub fn open_graph(
-    documents: &mut Documents,
-    files: &GameFiles,
-    main: &DocumentInfo,
-    related: bool,
-    addons: bool,
-) -> Result<VehicleGraph, DocumentError>;
-
-pub fn collect_vehicle(
-    documents: &mut Documents,
-    files: &GameFiles,
-    main: &DocumentInfo,
-    scope: EpfScope,
-) -> Result<CollectedVehicle, EpfError>;
-
-pub fn apply_vehicle(
-    documents: &mut Documents,
-    files: &GameFiles,
-    main: &DocumentInfo,
-    vehicle: &EpfVehicle,
-    scope: EpfScope,
-    shared: &mut SharedTracker,
-) -> Result<AppliedVehicle, EpfError>;
+pub fn open_graph(/* ... */) -> Result<VehicleGraph, DocumentError>;
+pub fn open_graph_batch(/* ... */) -> Result<VehicleGraph, DocumentError>;
+pub fn collect_vehicle(/* ... */) -> Result<CollectedVehicle, EpfError>;
+pub fn collect_vehicle_batch(/* ... */) -> Result<CollectedVehicle, EpfError>;
+pub fn apply_vehicle(/* ... */) -> Result<AppliedVehicle, EpfError>;
+pub fn apply_vehicle_batch(/* ... */) -> Result<AppliedVehicle, EpfError>;
 ```
 
 * `open_graph` ищет связанные так же, как редактор: `Type` сокетов `EngineSocket`,
   `GearboxSocket`, `SuspensionSocket`, `WinchUpgradeSocket` (значение поля или значение
   по умолчанию, имена через запятую) и `Type` каждого `CompatibleWheels`; одинаковые
-  `(kind, name)` открываются один раз. Аддоны — `files.addon_files(&main.name)`, только
-  `installed`, через `Documents::open_at`. Отсутствующий файл пропускается и попадает
+  `(kind, name)` открываются один раз. Аддоны — установленные из каталога
+  `GameFiles::installed_addon_files`, через `Documents::open_at`; каталог аддонов
+  строится один раз на `GameFiles`, а установленные типы берутся из реального дерева
+  уже открытого трака (без повторного чтения файла). Признак `installed` прежний:
+  наследованные через `_parent` сокеты не учитываются. Трак без сокетов аддонов
+  каталог не открывает — ранний выход. Отсутствующий файл пропускается и попадает
   в `missing`; `related = false`/`addons = false` соответствующую часть не открывают.
+* `open_graph_batch` — то же, но связанные документы и аддоны открываются без
+  эффективного вида (`open_raw`/`open_at_raw`); `opened` позволяет закрыть только
+  документы, открытые этим графом, без `documents.list()`.
 * `collect_vehicle` собирает `EpfVehicle`: `data` — `epf::collect_fields` по правилам
   вида (только при `scope.main`), `actions` — прежний `collect_actions` (только для
   `Truck` и `scope.actions`), `exported_at = now_rfc3339()` у профиля и каждой записи.
   Для `related`/`addons` открывает нужную часть графа и пишет записи с
   `kind/name/dlc/mod/archiveName/exportedAt`; пустые записи не создаются. Закрывает
-  только документы, которые открыл сам: открытые в редакторе не трогает. Возвращает
-  `CollectedVehicle { vehicle, missing_related, missing_addons }`.
+  только документы, которые открыл сам (`opened`): открытые в редакторе не трогает.
+  Возвращает `CollectedVehicle { vehicle, missing_related, missing_addons }`.
+  `collect_vehicle_batch` — вариант для массового экспорта: документы не закрывает,
+  их закрывает команда одним `close_all` на любом исходе (общие документы читаются
+  один раз на пакет).
 * `apply_vehicle` применяет основной `data` (`apply_fields`, только разрешённые правила)
   и `actions`; при `scope.related`/`scope.addons` открывает часть графа цели,
   сопоставляет записи (точный `kind + archiveName`, иначе уникальное `kind + name`),
@@ -300,12 +312,16 @@ pub fn apply_vehicle(
   actions, skipped, related, addons, missing_related, missing_addons, shared, overridden,
   revision, dirty }`: `documents` — все затронутые документы для сохранения/закрытия,
   `reports` — изменённые из них. Сама документы не закрывает — это делает слой команд.
+  `apply_vehicle_batch` применяет связанные/аддоны через `edit_raw` (без пересборки
+  вида) и используется пакетным импортом; у документа, открытого редактором, вид
+  пересобирается.
 * `SharedTracker` — `BTreeMap<docId, (vehicleKey, Option<String>)>` на пакет: запись
   попадает в карту при любом совпадении (даже без изменения значений); более поздняя
   `exportedAt` применяется повторно (`overridden`), старая/равная/пустая пропускается
   (`shared`); при равных датах побеждает первое выбранное авто.
 * `Documents::truck(doc_id)` читает модель `Truck` через эффективный вид; им пользуются и
-  команда `document_truck`, и граф, чтобы не дублировать код.
+  команда `document_truck`, и граф, чтобы не дублировать код. Batch-пути вызов
+  `truck()` у related/addon не делают: вид у них не построен.
 
 ### Обмен `.epf`
 
@@ -331,7 +347,10 @@ pub fn apply_vehicle(
   нередактируемые, отсутствующие и нескалярные значения считаются пропущенными;
 * `scan(&[PathBuf]) -> EpfScanReport` — читает файлы без открытия документов; ошибка
   одного файла не прерывает остальные, 3.0 даёт `related = addons = 0` и
-  `exportedAt = null`, записи `info` дедуплицируются по ключу.
+  `exportedAt = null`, записи `info` дедуплицируются по ключу. `scan_with` отдаёт каждый
+  успешно разобранный `EpfFile` вызывающему (кэш между `scan_epf` и импортом);
+  `meta(path) -> Option<EpfMeta { len, modified }>` — метаданные для проверки
+  актуальности кэша.
 
 Перед записью `normalize_exported` фильтрует `data`/`related`/`addons` **экспортируемого**
 профиля правилами `editable` и убирает пустые записи; чужие профили в том же файле не
@@ -427,8 +446,10 @@ pub fn apply_vehicle(
 `src-tauri/src`:
 
 * `commands/` — по файлу на группу команд; все регистрируются в `commands/mod.rs`;
-* `state.rs` — `AppState` с мьютексами и путями, в том числе `Mutex<Baselines>` и
-  `clear_baselines()`;
+* `state.rs` — `AppState` с мьютексами и путями, в том числе `Mutex<Baselines>`,
+  `clear_baselines()` и `EpfScanCache`: разобранные `.epf` переживают шаг
+  «сканирование → импорт», если размер и время изменения файла не поменялись; после
+  импорта кэш очищается, ошибки чтения не кэшируются;
 * `commands/operations.rs` — `ProgressThrottle` (интервал `PROGRESS_INTERVAL` = 100 мс):
   первое событие проходит, промежуточные — не чаще интервала, последнее
   (`current >= total`) — всегда; `emit_progress`/`cancel_operation` и событие
@@ -441,7 +462,10 @@ pub fn apply_vehicle(
   `save_all_documents` и импорт `.epf`;
 * `commands/epf.rs` — `scan_epf`, `import_epf` (`scope`, `save`), `export_epf`,
   `import_epf_many`, `export_epf_many`: тонкий слой над `sxmle-app::epf`/`graph`,
-  операциями и `persist_documents`;
+  операциями и `persist_documents`. `scan_epf` наполняет `EpfScanCache`, пакетный импорт
+  забирает оттуда файлы и очищает кэш, пакетный экспорт не закрывает документы между
+  автомобилями (`collect_vehicle_batch`) и делает `close_all` на любом исходе;
+  фазы сценариев размечены `sxmle_app::perf`;
 * `commands/app.rs` — `uninstall_app`: отклоняет удаление при идущей операции (`conflict`),
   скрывает окно, запускает деинсталлятор отложенно через `system::run_after_exit` и
   завершает процесс `std::process::exit(0)`; портативной сборке без `uninstall.exe` —
@@ -462,10 +486,15 @@ pub fn apply_vehicle(
 
 1. `ensure_initial_unchanged` — проверка отпечатка до записи;
 2. снимки журнала полей по диску;
-3. `documents.save` для грязных документов из списка;
-4. `save_journal` и `mark_edited` (метка — только тракам/прицепам);
-5. `update_archives(kind)`: группировка по `modName`, каждый затронутый архив
-   (`initial.pak` или `.pak` мода) пересобирается один раз.
+3. `documents.save_with_bytes` для грязных документов из списка: запись на диск и байты
+   для архива;
+4. `save_journal` (один пакет `replace_documents`) и `mark_edited`
+   (`mark_edited_many`; метка — только тракам/прицепам);
+5. `update_archives(kind)`: изменения группируются по `modName`; каждый затронутый архив
+   (`initial.pak` или `.pak` мода) один раз обновляется **только своими записями**
+   (`update_changed`, для основного — `update_changed_checked` с отпечатком). Пустой
+   список изменений (например, `force` без правок) пересобирает каталог целиком
+   прежним `update_from_dir`.
 
 Для `SaveDocuments` прогресс пересборки идёт по записям (`total > 0`), как раньше;
 для `ImportEpf` поштучный прогресс не шлётся (перед ним отправляется `ImportEpf 0/0`),
@@ -474,6 +503,11 @@ pub fn apply_vehicle(
 документ основной игры/DLC) и `backups::prune`; модовые документы пишутся без копии.
 Порядок «проверка архива → бэкап → запись» не даёт записать документы в изменившийся
 архив.
+
+Фазы сценария размечены `sxmle_app::perf` (`persist snapshots`, `persist save docs`,
+`persist journal`, `persist edited`, `archive scan/CRC`, `zip rebuild`); под фичей
+`perf-trace` они печатаются в stderr. `update_from_dir` сообщает `archive collect files`
+и полный `archive scan/CRC` — по этим меткам видно, что даёт путь по изменениям.
 
 Контракт описан в [ipc-contract.md](ipc-contract.md).
 

@@ -1,5 +1,6 @@
 //! Состояние приложения, доступное командам Tauri.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -8,6 +9,7 @@ use crate::error::{AppResult, CommandError};
 use sxmle_app::action_baselines::Baselines;
 use sxmle_app::config::{Config, ConfigError, ConfigStore};
 use sxmle_app::documents::Documents;
+use sxmle_app::epf::{EpfFile, EpfMeta, meta as epf_meta};
 use sxmle_app::lists::Library;
 use sxmle_app::mods::Mods;
 use sxmle_app::paths::{Paths, PathsContext};
@@ -114,6 +116,94 @@ impl std::fmt::Debug for OperationGuard {
 	}
 }
 
+/// Предельное число файлов в кэше разбора `.epf`.
+const EPF_CACHE_FILES: usize = 16;
+
+/// Предельный суммарный размер файлов в кэше разбора `.epf`.
+const EPF_CACHE_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Разобранный файл `.epf`, ожидающий пакетного импорта.
+#[derive(Debug)]
+struct CachedEpf {
+	/// Путь файла.
+	path: PathBuf,
+
+	/// Метаданные на момент чтения: по ним проверяется актуальность.
+	meta: EpfMeta,
+
+	/// Разобранный файл.
+	file: EpfFile,
+}
+
+/// Кэш разбора `.epf` между `scan_epf` и `import_epf_many`.
+///
+/// Список импорта читает и разбирает выбранные файлы, а импорт забирает их
+/// отсюда, если файл не изменился с момента сканирования. Ошибки чтения не
+/// кэшируются, после импорта кэш очищается; новые `scan_epf` начинают заново.
+#[derive(Debug, Default)]
+pub struct EpfScanCache {
+	/// Файлы в порядке добавления: старые вытесняются первыми.
+	items: Mutex<Vec<CachedEpf>>,
+}
+
+impl EpfScanCache {
+	/// Сколько файлов в кэше.
+	pub fn len(&self) -> usize {
+		self.items
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.len()
+	}
+
+	/// Кэш пуст.
+	pub fn is_empty(&self) -> bool {
+		self.len() == 0
+	}
+
+	/// Запоминает разобранный файл вместе с метаданными до чтения.
+	pub fn remember(&self, path: &Path, meta: EpfMeta, file: &EpfFile) {
+		let mut items = self.items.lock().unwrap_or_else(PoisonError::into_inner);
+
+		items.retain(|item| item.path != path);
+		items.push(CachedEpf {
+			path: path.to_path_buf(),
+			meta,
+			file: file.clone(),
+		});
+
+		while items.len() > EPF_CACHE_FILES {
+			items.remove(0);
+		}
+
+		// Ограничение по памяти: крупный файл не должен вытеснять всё остальное.
+		while items.len() > 1
+			&& items.iter().map(|item| item.meta.len).sum::<u64>() > EPF_CACHE_BYTES
+		{
+			items.remove(0);
+		}
+	}
+
+	/// Забирает файл, если он не изменился с момента сканирования.
+	///
+	/// Запись удаляется в любом случае: повторный импорт прочитает файл заново.
+	pub fn take(&self, path: &Path) -> Option<EpfFile> {
+		let current = epf_meta(path)?;
+		let mut items = self.items.lock().unwrap_or_else(PoisonError::into_inner);
+		let index = items.iter().position(|item| item.path == path)?;
+		let item = items.remove(index);
+
+		(item.meta == current).then_some(item.file)
+	}
+
+	/// Очищает кэш.
+	pub fn clear(&self) {
+		self.items
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.clear();
+	}
+}
+
 /// Состояние приложения.
 pub struct AppState {
 	paths: Paths,
@@ -123,6 +213,7 @@ pub struct AppState {
 	mods: Mutex<Mods>,
 	baselines: Mutex<Baselines>,
 	operation: OperationControl,
+	epf_cache: EpfScanCache,
 }
 
 impl AppState {
@@ -145,6 +236,7 @@ impl AppState {
 			mods: Mutex::new(mods),
 			baselines: Mutex::new(baselines),
 			operation: OperationControl::default(),
+			epf_cache: EpfScanCache::default(),
 		}
 	}
 
@@ -223,6 +315,11 @@ impl AppState {
 		&self.operation
 	}
 
+	/// Кэш разобранных `.epf` между сканированием и пакетным импортом.
+	pub fn epf_cache(&self) -> &EpfScanCache {
+		&self.epf_cache
+	}
+
 	/// Возвращает программу к первоначальному состоянию.
 	///
 	/// Удаляет распакованные данные игры, бэкапы, избранное, правки и моды,
@@ -241,6 +338,7 @@ impl AppState {
 		);
 		*self.mods() = Mods::load(self.paths.json("mods"));
 		*self.baselines_mut() = Baselines::load(self.paths.action_baselines());
+		self.epf_cache.clear();
 
 		Ok(())
 	}
@@ -347,5 +445,80 @@ mod tests {
 			.expect("второй старт");
 
 		assert!(!flag.load(Ordering::SeqCst));
+	}
+
+	/// Временный файл `.epf` для тестов кэша.
+	fn epf_file(content: &[u8]) -> PathBuf {
+		use std::sync::atomic::AtomicU64;
+
+		static COUNTER: AtomicU64 = AtomicU64::new(0);
+		let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+		let path =
+			std::env::temp_dir().join(format!("sxmle-epf-cache-{}-{id}.epf", std::process::id()));
+
+		std::fs::write(&path, content).expect("файл .epf");
+
+		path
+	}
+
+	/// Разобранный файл `.epf`.
+	fn parsed() -> EpfFile {
+		EpfFile {
+			version: "4.0".to_owned(),
+			vehicles: Vec::new(),
+		}
+	}
+
+	#[test]
+	fn кэш_отдаёт_разобранный_файл_пока_он_не_изменён() {
+		let path = epf_file(b"{}");
+		let cache = EpfScanCache::default();
+		let meta = epf_meta(&path).expect("метаданные");
+		let file = parsed();
+
+		cache.remember(&path, meta, &file);
+
+		assert_eq!(cache.len(), 1);
+		assert_eq!(cache.take(&path), Some(file));
+		assert!(cache.is_empty(), "запись забрана");
+
+		let _ = std::fs::remove_file(&path);
+	}
+
+	#[test]
+	fn кэш_не_отдаёт_изменённый_файл() {
+		let path = epf_file(b"{}");
+		let cache = EpfScanCache::default();
+		let meta = epf_meta(&path).expect("метаданные");
+
+		cache.remember(&path, meta, &parsed());
+		std::fs::write(&path, b"{\"version\":\"4.0\",\"vehicles\":[]}").expect("правка файла");
+
+		assert_eq!(cache.take(&path), None, "метаданные не совпали");
+		assert!(cache.is_empty(), "устаревшая запись удалена");
+
+		let _ = std::fs::remove_file(&path);
+	}
+
+	#[test]
+	fn кэш_очищается_и_не_хранит_ошибки() {
+		let path = epf_file(b"{}");
+		let cache = EpfScanCache::default();
+		let meta = epf_meta(&path).expect("метаданные");
+
+		cache.remember(&path, meta, &parsed());
+		cache.clear();
+
+		assert!(cache.is_empty());
+
+		let missing = std::env::temp_dir().join("sxmle-epf-cache-missing.epf");
+
+		assert!(
+			epf_meta(&missing).is_none(),
+			"файла нет — кэшировать нечего"
+		);
+		assert!(cache.take(&missing).is_none());
+
+		let _ = std::fs::remove_file(&path);
 	}
 }

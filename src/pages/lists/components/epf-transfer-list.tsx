@@ -2,6 +2,7 @@ import type { GameTexts } from '@/api/bindings'
 import type { Locale } from '@/utilities/localization'
 import { formatString } from '@/utilities/strings'
 import { Checkbox, Select, Tag } from 'antd'
+import { memo } from 'react'
 import { vehicleImage } from '../images'
 import type { TransferCategory, TransferRow } from '../epf-transfer'
 import { vehicleName } from '../utilities'
@@ -101,6 +102,179 @@ export function TransferSelectHeader({
 	)
 }
 
+/** Параметры одной строки списка. */
+interface TransferRowViewProps {
+	/** Строка списка. */
+	row: TransferRow
+
+	/** Режим списка. */
+	mode: TransferListMode
+
+	/** Категория списка: от неё зависит картинка. */
+	category: TransferCategory
+
+	/** Строка выбрана. */
+	checked: boolean
+
+	/** Индекс выбранного источника. */
+	sourceIndex: number
+
+	/** Строка поиска: совпадения в названии подсвечиваются. */
+	search: string
+
+	/** Игровые переводы названий. */
+	gameTexts: GameTexts | null
+
+	/** Тексты списка. */
+	texts: Locale['lists']
+
+	/** Тексты `.epf`. */
+	epf: Locale['epf']
+
+	/** Подпись класса трака; `null` — неизвестен. */
+	typeLabel(value: string | null): string | null
+
+	/** Переключает строку. */
+	onToggle(key: string): void
+
+	/** Меняет источник значений строки. */
+	onSourceChange(key: string, index: number): void
+}
+
+/**
+ * Строка списка.
+ *
+ * Мемоизирована: при выборе одной строки остальные не перерисовываются.
+ * Все колбэки и тексты приходят из модалки стабильными (`useCallback`,
+ * константы локали), поэтому сравнение пропсов даёт равенство.
+ */
+const TransferRowView = memo(function TransferRowView({
+	mode,
+	category,
+	row,
+	checked,
+	sourceIndex,
+	search,
+	gameTexts,
+	texts,
+	epf,
+	typeLabel,
+	onToggle,
+	onSourceChange
+}: TransferRowViewProps) {
+	const source = row.sources[sourceIndex] ?? row.sources[0]
+	const type = typeLabel(row.file.truckType)
+	const reason = row.reason === 'empty' ? epf.noData : epf.missing
+
+	return (
+		<div
+			className={[
+				'epf-transfer-row',
+				checked ? 'is-checked' : '',
+				row.available ? '' : 'is-disabled'
+			].filter(Boolean).join(' ')}
+			role="checkbox"
+			aria-checked={checked}
+			aria-disabled={!row.available}
+			data-transfer-key={row.key}
+			tabIndex={row.available ? 0 : -1}
+			onClick={() => {
+				if (row.available) {
+					onToggle(row.key)
+				}
+			}}
+			onKeyDown={event => {
+				if (!row.available) {
+					return
+				}
+
+				if (event.key === 'Enter' || event.key === ' ') {
+					event.preventDefault()
+					onToggle(row.key)
+				}
+			}}
+		>
+			<span
+				className="epf-transfer-check"
+				onClick={event => event.stopPropagation()}
+			>
+				<Checkbox
+					checked={checked}
+					disabled={!row.available}
+					onChange={() => {
+						if (row.available) {
+							onToggle(row.key)
+						}
+					}}
+				/>
+			</span>
+			<img
+				className="epf-transfer-image"
+				src={vehicleImage(category, row.file.name)}
+				alt=""
+				loading="lazy"
+				draggable={false}
+			/>
+			<div className="epf-transfer-row-body">
+				<div className="epf-transfer-title">
+					<Highlight text={vehicleName(row.file, gameTexts)} search={search} />
+				</div>
+				<div className="epf-transfer-tags">
+					<Tag>
+						{row.file.dlc ?? row.file.modName ?? texts.mainSource}
+					</Tag>
+					{type && <Tag>{type}</Tag>}
+					{row.file.modName && <span className="lists-mark-mod">{texts.modMark}</span>}
+					{row.available
+						? null
+						: (
+							<Tag color="error" className="epf-transfer-reason">
+								{reason}
+							</Tag>
+						)}
+				</div>
+				{mode === 'import' && source && (
+					<div
+						className="epf-transfer-source"
+						onClick={event => event.stopPropagation()}
+					>
+						<span className="epf-transfer-source-label">
+							{epf.source}
+						</span>
+						{row.sources.length > 1
+							? (
+								<Select
+									className="epf-transfer-source-select"
+									size="small"
+									value={sourceIndex}
+									popupMatchSelectWidth={false}
+									options={row.sources.map((item, index) => ({
+										value: index,
+										label: item.label
+									}))}
+									onChange={value => onSourceChange(row.key, value)}
+								/>
+							)
+							: (
+								<span className="epf-transfer-source-name">
+									{source.label}
+								</span>
+							)}
+						<span className="epf-transfer-source-info">
+							{sourceCounts(source.entry, epf)}
+						</span>
+						{source.entry.exportedAt && (
+							<span className="epf-transfer-source-date">
+								{formatString(epf.exportedAt, formatDate(source.entry.exportedAt))}
+							</span>
+						)}
+					</div>
+				)}
+			</div>
+		</div>
+	)
+})
+
 /**
  * Список автомобилей модалки импорта и экспорта.
  *
@@ -132,122 +306,23 @@ export function TransferList({
 
 	return (
 		<div className="epf-transfer-rows">
-			{rows.map(row => {
-				const checked = selected.has(row.key)
-				const sourceIndex = sources[row.key] ?? row.sourceIndex
-				const source = row.sources[sourceIndex] ?? row.sources[0]
-				const type = typeLabel(row.file.truckType)
-				const reason = row.reason === 'empty' ? epf.noData : epf.missing
-
-				return (
-					<div
-						key={row.key}
-						className={[
-							'epf-transfer-row',
-							checked ? 'is-checked' : '',
-							row.available ? '' : 'is-disabled'
-						].filter(Boolean).join(' ')}
-						role="checkbox"
-						aria-checked={checked}
-						aria-disabled={!row.available}
-						data-transfer-key={row.key}
-						tabIndex={row.available ? 0 : -1}
-						onClick={() => {
-							if (row.available) {
-								onToggle(row.key)
-							}
-						}}
-						onKeyDown={event => {
-							if (!row.available) {
-								return
-							}
-
-							if (event.key === 'Enter' || event.key === ' ') {
-								event.preventDefault()
-								onToggle(row.key)
-							}
-						}}
-					>
-						<span
-							className="epf-transfer-check"
-							onClick={event => event.stopPropagation()}
-						>
-							<Checkbox
-								checked={checked}
-								disabled={!row.available}
-								onChange={() => {
-									if (row.available) {
-										onToggle(row.key)
-									}
-								}}
-							/>
-						</span>
-						<img
-							className="epf-transfer-image"
-							src={vehicleImage(category, row.file.name)}
-							alt=""
-							loading="lazy"
-							draggable={false}
-						/>
-						<div className="epf-transfer-row-body">
-							<div className="epf-transfer-title">
-								<Highlight text={vehicleName(row.file, gameTexts)} search={search} />
-							</div>
-							<div className="epf-transfer-tags">
-								<Tag>
-									{row.file.dlc ?? row.file.modName ?? texts.mainSource}
-								</Tag>
-								{type && <Tag>{type}</Tag>}
-								{row.file.modName && <span className="lists-mark-mod">{texts.modMark}</span>}
-								{row.available
-									? null
-									: (
-										<Tag color="error" className="epf-transfer-reason">
-											{reason}
-										</Tag>
-									)}
-							</div>
-							{mode === 'import' && source && (
-								<div
-									className="epf-transfer-source"
-									onClick={event => event.stopPropagation()}
-								>
-									<span className="epf-transfer-source-label">
-										{epf.source}
-									</span>
-									{row.sources.length > 1
-										? (
-											<Select
-												className="epf-transfer-source-select"
-												size="small"
-												value={sourceIndex}
-												popupMatchSelectWidth={false}
-												options={row.sources.map((item, index) => ({
-													value: index,
-													label: item.label
-												}))}
-												onChange={value => onSourceChange(row.key, value)}
-											/>
-										)
-										: (
-											<span className="epf-transfer-source-name">
-												{source.label}
-											</span>
-										)}
-									<span className="epf-transfer-source-info">
-										{sourceCounts(source.entry, epf)}
-									</span>
-									{source.entry.exportedAt && (
-										<span className="epf-transfer-source-date">
-											{formatString(epf.exportedAt, formatDate(source.entry.exportedAt))}
-										</span>
-									)}
-								</div>
-							)}
-						</div>
-					</div>
-				)
-			})}
+			{rows.map(row => (
+				<TransferRowView
+					key={row.key}
+					row={row}
+					mode={mode}
+					category={category}
+					checked={selected.has(row.key)}
+					sourceIndex={sources[row.key] ?? row.sourceIndex}
+					search={search}
+					gameTexts={gameTexts}
+					texts={texts}
+					epf={epf}
+					typeLabel={typeLabel}
+					onToggle={onToggle}
+					onSourceChange={onSourceChange}
+				/>
+			))}
 		</div>
 	)
 }

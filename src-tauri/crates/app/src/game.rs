@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde::Serialize;
 use specta::Type;
@@ -140,6 +140,104 @@ pub struct AddonFile {
 	pub mod_name: Option<String>,
 }
 
+/// Запись каталога аддонов без признака установки: он зависит от трака.
+#[derive(Debug, Clone)]
+struct AddonEntry {
+	/// Имя файла без расширения.
+	name: String,
+
+	/// Путь файла на диске.
+	path: String,
+
+	/// Имя записи архива, в которую файл попадает при сохранении.
+	archive_name: String,
+
+	/// Ключ перевода названия из блока UiDesc.
+	ui_name: Option<String>,
+
+	/// Тип сокета установки из блока InstallSocket.
+	install_type: Option<String>,
+
+	/// Файл лежит в каталоге <трак>_tuning.
+	tuning: bool,
+
+	/// DLC, из которого взят файл.
+	dlc: Option<String>,
+
+	/// Мод, из которого взят файл.
+	mod_name: Option<String>,
+
+	/// Трак, к каталогу `<трак>_tuning` которого относится запись.
+	///
+	/// `None` — общий аддон: `trucks/addons`, DLC и моды подходят любому траку.
+	tuning_owner: Option<String>,
+}
+
+impl AddonEntry {
+	/// Тип сокета установки есть среди сокетов трака.
+	fn is_installed(&self, installed: &[String]) -> bool {
+		self.install_type
+			.as_ref()
+			.is_some_and(|kind| installed.iter().any(|name| name == kind))
+	}
+
+	/// Файл аддона для интерфейса и графа.
+	fn file(&self, installed: bool) -> AddonFile {
+		AddonFile {
+			name: self.name.clone(),
+			path: self.path.clone(),
+			archive_name: self.archive_name.clone(),
+			ui_name: self.ui_name.clone(),
+			install_type: self.install_type.clone(),
+			tuning: self.tuning,
+			installed,
+			dlc: self.dlc.clone(),
+			mod_name: self.mod_name.clone(),
+		}
+	}
+}
+
+/// Каталог всех аддонов игры, DLC и модов.
+///
+/// Строится один раз на `GameFiles`: обход каталогов и разбор XML каждого
+/// аддона выполняются однажды, а не на каждый трак массового обмена.
+#[derive(Debug)]
+struct AddonCatalog {
+	/// Записи в порядке обхода источников.
+	entries: Vec<AddonEntry>,
+}
+
+/// Кандидат каталога: путь файла и источник, из которого он найден.
+struct AddonCandidate {
+	/// Путь XML-файла аддона.
+	path: PathBuf,
+
+	/// DLC, из которого найден файл.
+	dlc: Option<String>,
+
+	/// Мод, из которого найден файл.
+	mod_name: Option<String>,
+
+	/// Трак, чей каталог `<трак>_tuning` обходится.
+	tuning_owner: Option<String>,
+}
+
+/// Источник, из которого собираются файлы аддонов.
+#[derive(Clone, Copy, Default)]
+struct AddonSource<'a> {
+	/// DLC, из которого взят файл.
+	dlc: Option<&'a str>,
+
+	/// Мод, из которого взят файл.
+	mod_name: Option<&'a str>,
+
+	/// Трак, чей каталог `<трак>_tuning` обходится.
+	tuning_owner: Option<&'a str>,
+
+	/// Брать только пути каталога addons или `<трак>_tuning` (дерево DLC).
+	dlc_filter: bool,
+}
+
 /// Кэш чтения при построении эффективных видов списков.
 #[derive(Debug, Default)]
 struct ViewSources {
@@ -177,6 +275,10 @@ pub struct GameFiles {
 	pub dlcs: Vec<String>,
 	/// Название активной модификации.
 	pub mod_name: Option<String>,
+	/// Кэш каталога аддонов: обход и разбор XML выполняются один раз.
+	addon_catalog: OnceLock<Arc<AddonCatalog>>,
+	/// Канонические корни игры для проверки путей [`GameFiles::is_game_file`].
+	game_roots: OnceLock<Vec<PathBuf>>,
 }
 
 impl GameFiles {
@@ -188,6 +290,8 @@ impl GameFiles {
 			dirs,
 			dlcs,
 			mod_name,
+			addon_catalog: OnceLock::new(),
+			game_roots: OnceLock::new(),
 		}
 	}
 
@@ -546,164 +650,53 @@ impl GameFiles {
 
 	/// Файлы аддонов трака: каталог <трак>_tuning, trucks/addons, DLC и моды.
 	///
-	/// Признак installed отмечает аддоны, тип сокета которых есть у трака:
-	/// прежний интерфейс показывал только их. Файлы без корня TruckAddon
-	/// пропускаются.
+	/// Возвращаются все подходящие аддоны, а признак `installed` отмечает те,
+	/// чей тип сокета есть у трака: интерфейс показывает и недоступные. Файлы
+	/// без корня TruckAddon пропускаются. Порядок: установленные, тюнинг, имя,
+	/// путь.
 	pub fn addon_files(&self, truck: &str) -> io::Result<Vec<AddonFile>> {
 		if !is_file_stem(truck) {
 			return Ok(Vec::new());
 		}
 
-		let installed = self.installed_addon_types(truck);
-		let mut candidates = Vec::new();
-		let mut seen = HashSet::new();
-		let mut sources = ViewSources::default();
-
-		self.collect_addon_dir(
-			&self
-				.dirs
-				.classes
-				.join("trucks")
-				.join(format!("{truck}_tuning")),
-			false,
-			None,
-			None,
-			&mut seen,
-			&mut candidates,
-		);
-		self.collect_addon_dir(
-			&self.dirs.classes.join("trucks/addons"),
-			false,
-			None,
-			None,
-			&mut seen,
-			&mut candidates,
-		);
-
-		for dlc in &self.dlcs {
-			self.collect_addon_dir(
-				&self.dirs.dlc.join(dlc).join("classes/trucks"),
-				true,
-				Some(dlc),
-				None,
-				&mut seen,
-				&mut candidates,
-			);
-		}
-
-		for mod_name in read_dirs(&self.dirs.mods) {
-			self.collect_addon_dir(
-				&self.dirs.mods.join(&mod_name).join("classes"),
-				true,
-				None,
-				Some(&mod_name),
-				&mut seen,
-				&mut candidates,
-			);
-		}
-
-		let mut files = Vec::new();
-
-		for (path, dlc, mod_name) in candidates {
-			let Ok(document) = self.read_document(&path) else {
-				continue;
-			};
-			// Сокет установки и название аддона бывают в родительском файле.
-			let view = self.effective_view(&path, &document, &mut sources);
-			let Some(element) = view.element("TruckAddon") else {
-				continue;
-			};
-			let Some(name) = path.file_stem() else {
-				continue;
-			};
-			// Список читает только сокет установки и ключ названия: шаблоны
-			// для этого не нужны, а их загрузка на каждый файл замедляет список.
-			let addon = TruckAddon::read(element, None);
-			let game_data = addon.game_data.as_ref();
-			let install_type = game_data
-				.and_then(|data| data.install_socket.as_ref())
-				.and_then(|socket| socket.addon_type.value.clone());
-			let ui_name = game_data
-				.and_then(|data| data.ui_desc.as_ref())
-				.and_then(|desc| desc.ui_name.value.clone());
-			let installed = install_type
-				.as_ref()
-				.is_some_and(|kind| installed.iter().any(|name| name == kind));
-
-			files.push(AddonFile {
-				name: name.to_string_lossy().into_owned(),
-				path: path.to_string_lossy().into_owned(),
-				archive_name: self.archive_name(&path),
-				ui_name,
-				install_type,
-				tuning: path
-					.components()
-					.any(|part| part.as_os_str().to_string_lossy().ends_with("_tuning")),
-				installed,
-				dlc,
-				mod_name,
-			});
-		}
-
-		files.sort_by(|left, right| {
-			right
-				.installed
-				.cmp(&left.installed)
-				.then_with(|| right.tuning.cmp(&left.tuning))
-				.then_with(|| left.name.cmp(&right.name))
-				.then_with(|| left.path.cmp(&right.path))
-		});
-
-		Ok(files)
-	}
-
-	/// Собирает XML-файлы аддонов из каталога.
-	#[allow(clippy::too_many_arguments)]
-	fn collect_addon_dir(
-		&self,
-		dir: &Path,
-		recursive: bool,
-		dlc: Option<&str>,
-		mod_name: Option<&str>,
-		seen: &mut HashSet<PathBuf>,
-		candidates: &mut Vec<(PathBuf, Option<String>, Option<String>)>,
-	) {
-		let Ok(entries) = fs::read_dir(dir) else {
-			return;
+		// Трак читается один раз: типы сокетов берутся из его модели.
+		let installed = match self.open_truck(truck) {
+			Ok(model) => Self::installed_addon_types(&model),
+			Err(_) => Vec::new(),
 		};
 
-		for entry in entries.flatten() {
-			let path = entry.path();
+		Ok(self.truck_addon_files(truck, &installed))
+	}
 
-			if path.is_dir() {
-				if recursive {
-					self.collect_addon_dir(&path, true, dlc, mod_name, seen, candidates);
-				}
-
-				continue;
-			}
-
-			if !path.extension().is_some_and(|extension| extension == "xml") {
-				continue;
-			}
-
-			if dlc.is_some() && !is_dlc_addon_path(&path) {
-				continue;
-			}
-
-			if seen.insert(path.clone()) {
-				candidates.push((path, dlc.map(str::to_owned), mod_name.map(str::to_owned)));
-			}
+	/// Только установленные аддоны по готовым типам сокетов трака.
+	///
+	/// Нужен графу: трак уже открыт, повторно читать его файл не надо. Учитывается
+	/// владелец каталога `<трак>_tuning`: аддон из тюнинга другого трака не
+	/// попадает в граф, даже если тип сокета совпал. Порядок тот же, что у
+	/// [`GameFiles::addon_files`]. Для трака без сокетов аддонов каталог не
+	/// открывается вовсе.
+	pub fn installed_addon_files(&self, truck: &str, installed: &[String]) -> Vec<AddonFile> {
+		if installed.is_empty() {
+			return Vec::new();
 		}
+
+		let mut files: Vec<AddonFile> = self
+			.addon_catalog()
+			.entries
+			.iter()
+			.filter(|entry| is_truck_addon(entry, truck))
+			.filter(|entry| entry.is_installed(installed))
+			.map(|entry| entry.file(true))
+			.collect();
+
+		sort_addon_files(&mut files);
+
+		files
 	}
 
 	/// Типы сокетов установки, которые принимает трак.
-	fn installed_addon_types(&self, truck: &str) -> Vec<String> {
-		let Ok(model) = self.open_truck(truck) else {
-			return Vec::new();
-		};
-
-		model
+	pub fn installed_addon_types(truck: &Truck) -> Vec<String> {
+		truck
 			.game_data
 			.as_ref()
 			.map(|data| data.addon_sockets.as_slice())
@@ -714,15 +707,195 @@ impl GameFiles {
 			.collect()
 	}
 
+	/// Аддоны каталога, доступные траку: общие и его собственный тюнинг.
+	fn truck_addon_files(&self, truck: &str, installed: &[String]) -> Vec<AddonFile> {
+		let mut files: Vec<AddonFile> = self
+			.addon_catalog()
+			.entries
+			.iter()
+			.filter(|entry| is_truck_addon(entry, truck))
+			.map(|entry| entry.file(entry.is_installed(installed)))
+			.collect();
+
+		sort_addon_files(&mut files);
+
+		files
+	}
+
+	/// Каталог аддонов: строится один раз за время жизни контекста.
+	fn addon_catalog(&self) -> &AddonCatalog {
+		let catalog = self
+			.addon_catalog
+			.get_or_init(|| Arc::new(self.build_addon_catalog()));
+
+		catalog.as_ref()
+	}
+
+	/// Обходит источники аддонов и разбирает каждый файл один раз.
+	fn build_addon_catalog(&self) -> AddonCatalog {
+		let mut seen = HashSet::new();
+		let mut candidates = Vec::new();
+		let trucks = self.dirs.classes.join("trucks");
+
+		// Каталог `<трак>_tuning` принадлежит конкретному траку: владелец
+		// сохраняется, чтобы список другого трака не получил чужие аддоны.
+		for owner in read_dirs(&trucks) {
+			let Some(truck) = owner.strip_suffix("_tuning") else {
+				continue;
+			};
+
+			self.collect_addon_dir(
+				&trucks.join(&owner),
+				false,
+				AddonSource {
+					tuning_owner: Some(truck),
+					..AddonSource::default()
+				},
+				&mut seen,
+				&mut candidates,
+			);
+		}
+
+		self.collect_addon_dir(
+			&self.dirs.classes.join("trucks/addons"),
+			false,
+			AddonSource::default(),
+			&mut seen,
+			&mut candidates,
+		);
+
+		for dlc in &self.dlcs {
+			self.collect_addon_dir(
+				&self.dirs.dlc.join(dlc).join("classes/trucks"),
+				true,
+				AddonSource {
+					dlc: Some(dlc),
+					dlc_filter: true,
+					..AddonSource::default()
+				},
+				&mut seen,
+				&mut candidates,
+			);
+		}
+
+		for mod_name in read_dirs(&self.dirs.mods) {
+			self.collect_addon_dir(
+				&self.dirs.mods.join(&mod_name).join("classes"),
+				true,
+				AddonSource {
+					mod_name: Some(&mod_name),
+					..AddonSource::default()
+				},
+				&mut seen,
+				&mut candidates,
+			);
+		}
+
+		let mut sources = ViewSources::default();
+		let mut entries = Vec::with_capacity(candidates.len());
+
+		for candidate in candidates {
+			let Ok(document) = self.read_document(&candidate.path) else {
+				continue;
+			};
+			// Сокет установки и название аддона бывают в родительском файле.
+			let view = self.effective_view(&candidate.path, &document, &mut sources);
+			let Some(element) = view.element("TruckAddon") else {
+				continue;
+			};
+			let Some(name) = candidate.path.file_stem() else {
+				continue;
+			};
+			// Список читает только сокет установки и ключ названия: шаблоны
+			// для этого не нужны, а их загрузка на каждый файл замедляет список.
+			let addon = TruckAddon::read(element, None);
+			let game_data = addon.game_data.as_ref();
+
+			entries.push(AddonEntry {
+				name: name.to_string_lossy().into_owned(),
+				path: candidate.path.to_string_lossy().into_owned(),
+				archive_name: self.archive_name(&candidate.path),
+				ui_name: game_data
+					.and_then(|data| data.ui_desc.as_ref())
+					.and_then(|desc| desc.ui_name.value.clone()),
+				install_type: game_data
+					.and_then(|data| data.install_socket.as_ref())
+					.and_then(|socket| socket.addon_type.value.clone()),
+				tuning: candidate
+					.path
+					.components()
+					.any(|part| part.as_os_str().to_string_lossy().ends_with("_tuning")),
+				dlc: candidate.dlc,
+				mod_name: candidate.mod_name,
+				tuning_owner: candidate.tuning_owner,
+			});
+		}
+
+		AddonCatalog { entries }
+	}
+
+	/// Собирает XML-файлы аддонов из каталога.
+	fn collect_addon_dir(
+		&self,
+		dir: &Path,
+		recursive: bool,
+		source: AddonSource<'_>,
+		seen: &mut HashSet<PathBuf>,
+		candidates: &mut Vec<AddonCandidate>,
+	) {
+		let Ok(entries) = fs::read_dir(dir) else {
+			return;
+		};
+
+		for entry in entries.flatten() {
+			let path = entry.path();
+
+			if path.is_dir() {
+				if recursive {
+					self.collect_addon_dir(&path, true, source, seen, candidates);
+				}
+
+				continue;
+			}
+
+			if !path.extension().is_some_and(|extension| extension == "xml") {
+				continue;
+			}
+
+			if source.dlc_filter && !is_dlc_addon_path(&path) {
+				continue;
+			}
+
+			if seen.insert(path.clone()) {
+				candidates.push(AddonCandidate {
+					path,
+					dlc: source.dlc.map(str::to_owned),
+					mod_name: source.mod_name.map(str::to_owned),
+					tuning_owner: source.tuning_owner.map(str::to_owned),
+				});
+			}
+		}
+	}
+
+	/// Канонические корни игры, DLC и модов: считаются один раз на контекст.
+	fn canonical_roots(&self) -> &[PathBuf] {
+		self.game_roots.get_or_init(|| {
+			[&self.dirs.classes, &self.dirs.dlc, &self.dirs.mods]
+				.into_iter()
+				.filter_map(|root| root.canonicalize().ok())
+				.collect()
+		})
+	}
+
 	/// Файл лежит внутри распакованных данных игры, DLC или мода.
 	pub fn is_game_file(&self, path: &Path) -> bool {
 		let Ok(path) = path.canonicalize() else {
 			return false;
 		};
 
-		[&self.dirs.classes, &self.dirs.dlc, &self.dirs.mods]
+		self.canonical_roots()
 			.iter()
-			.any(|root| root.canonicalize().is_ok_and(|root| path.starts_with(root)))
+			.any(|root| path.starts_with(root))
 	}
 
 	/// Открывает документ игры по папке внутри каталога классов и имени файла.
@@ -829,6 +1002,30 @@ fn is_dlc_addon_path(path: &Path) -> bool {
 		|| value.contains("_tuning\\")
 		|| value.contains("/addons/")
 		|| value.contains("_tuning/")
+}
+
+/// Запись каталога доступна траку: общий аддон или его собственный тюнинг.
+///
+/// Тюнинг чужого трака не попадает даже при совпадении типа сокета. Регистр
+/// сравнивается без учёта: в игре каталог `X_tuning` и файл `x.xml` могут
+/// различаться регистром (Windows-файловая система регистр не различает).
+fn is_truck_addon(entry: &AddonEntry, truck: &str) -> bool {
+	entry
+		.tuning_owner
+		.as_deref()
+		.is_none_or(|owner| owner.eq_ignore_ascii_case(truck))
+}
+
+/// Порядок списка аддонов: установленные, тюнинг, имя, путь.
+fn sort_addon_files(files: &mut [AddonFile]) {
+	files.sort_by(|left, right| {
+		right
+			.installed
+			.cmp(&left.installed)
+			.then_with(|| right.tuning.cmp(&left.tuning))
+			.then_with(|| left.name.cmp(&right.name))
+			.then_with(|| left.path.cmp(&right.path))
+	});
 }
 
 /// Каталоги внутри каталога, по имени.

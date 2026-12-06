@@ -10,6 +10,7 @@ use sxmle_storage::zip::{self, ArchiveUpdate, EntryMeta, UpdateReport, ZipArchiv
 use thiserror::Error;
 
 use crate::integrity;
+use crate::perf::{self, Phase};
 
 /// Маркер отредактированного архива 1.x.
 ///
@@ -175,6 +176,20 @@ pub struct UpdateResult {
 	pub added: Vec<String>,
 }
 
+/// Одно изменение записи архива: имя как в central directory и новые байты.
+///
+/// Сценарий сохранения документов уже знает новые байты (они только что
+/// записаны в `mainTemp`/`modsTemp`), поэтому обновление архива не обходит
+/// каталог и не считает CRC всех файлов: сравнивать с записями архива нечего.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveChange {
+	/// Имя записи в архиве, как в central directory.
+	pub name: String,
+
+	/// Новые байты файла.
+	pub bytes: Vec<u8>,
+}
+
 /// Распаковывает из архива записи по списку.
 ///
 /// `cancel` проверяется перед каждой записью: `true` прерывает распаковку
@@ -282,6 +297,52 @@ pub fn update_checked(
 	integrity::require_unchanged(archive_path, store)?;
 
 	let result = update_from_dir(archive_path, dir, on_progress)?;
+
+	integrity::remember(archive_path, store)?;
+
+	Ok(result)
+}
+
+/// Обновляет архив только перечисленными записями, не обходя каталог.
+///
+/// Имена сопоставляются с central directory без учёта регистра, как в
+/// [`update_from_dir`]: совпадение заменяет запись (с её точным именем), а
+/// отсутствующее имя добавляется в конец. Пустой список ничего не пересобирает:
+/// если изменений нет, вызывающий сценарий использует `update_from_dir`.
+pub fn update_changed(
+	archive_path: &Path,
+	changes: &[ArchiveChange],
+	on_progress: impl FnMut(usize, usize),
+) -> Result<UpdateResult, ArchiveError> {
+	if !archive_path.is_file() {
+		return Err(ArchiveError::ArchiveNotFound(archive_path.to_path_buf()));
+	}
+
+	if changes.is_empty() {
+		return empty_result(archive_path);
+	}
+
+	let (changed, appended) =
+		Phase::with("archive scan/CRC", || split_changes(archive_path, changes))?;
+
+	rebuild(
+		archive_path,
+		ArchiveUpdate { changed, appended },
+		on_progress,
+	)
+}
+
+/// Вариант [`update_changed`] для основного архива: проверка отпечатка до
+/// пересборки и обновление отпечатка после неё.
+pub fn update_changed_checked(
+	archive_path: &Path,
+	changes: &[ArchiveChange],
+	store: &Path,
+	on_progress: impl FnMut(usize, usize),
+) -> Result<UpdateResult, ArchiveError> {
+	integrity::require_unchanged(archive_path, store)?;
+
+	let result = update_changed(archive_path, changes, on_progress)?;
 
 	integrity::remember(archive_path, store)?;
 
@@ -409,47 +470,131 @@ pub fn update_from_dir(
 		return Err(ArchiveError::DirNotFound(dir.to_path_buf()));
 	}
 
-	let files = collect_files(dir)?;
+	let files = Phase::with("archive collect files", || collect_files(dir))?;
 
 	if files.is_empty() {
 		return Err(ArchiveError::EmptyDir(dir.to_path_buf()));
 	}
 
-	let mut changed: Vec<(String, Vec<u8>)> = Vec::new();
-	let mut appended: Vec<(String, Vec<u8>)> = Vec::new();
+	let (changed, appended) = Phase::with("archive scan/CRC", || {
+		scan_dir_changes(archive_path, &files)
+	})?;
 
-	{
-		let archive = ZipArchive::open(archive_path)?;
-		let mut index: HashMap<String, &EntryMeta> = HashMap::new();
+	rebuild(
+		archive_path,
+		ArchiveUpdate { changed, appended },
+		on_progress,
+	)
+}
 
-		for entry in archive.entries() {
-			if !entry.is_directory() {
-				index.entry(entry.name.to_lowercase()).or_insert(entry);
-			}
-		}
+/// Пары «имя записи / новые байты» для zip-слоя: изменённые и добавленные.
+type ArchivePairs = (Vec<(String, Vec<u8>)>, Vec<(String, Vec<u8>)>);
 
-		for (name, path) in &files {
-			match index.get(&name.to_lowercase()) {
-				Some(entry) => {
-					let (crc32, size) = file_crc32(path)?;
+/// Разделяет изменения на существующие записи архива и новые.
+///
+/// Индекс — по имени без учёта регистра, как в [`update_from_dir`]; для
+/// существующей записи берётся её точное имя из central directory, иначе
+/// zip-слой не нашёл бы запись.
+fn split_changes(
+	archive_path: &Path,
+	changes: &[ArchiveChange],
+) -> Result<ArchivePairs, ArchiveError> {
+	let archive = ZipArchive::open(archive_path)?;
+	let index = entry_index(&archive);
+	let mut changed = Vec::with_capacity(changes.len());
+	let mut appended = Vec::new();
 
-					if crc32 != entry.crc32 || size != entry.uncompressed_size {
-						changed.push((entry.name.clone(), fs::read(path)?));
-					}
-				}
-				None => appended.push((name.clone(), fs::read(path)?)),
-			}
+	for change in changes {
+		match index.get(&change.name.to_lowercase()) {
+			Some(entry) => changed.push((entry.name.clone(), change.bytes.clone())),
+			None => appended.push((change.name.clone(), change.bytes.clone())),
 		}
 	}
 
-	let changed_names = changed.iter().map(|(name, _)| name.clone()).collect();
-	let added_names = appended.iter().map(|(name, _)| name.clone()).collect();
+	Ok((changed, appended))
+}
 
-	let report = zip::update(
-		archive_path,
-		&ArchiveUpdate { changed, appended },
-		on_progress,
-	)?;
+/// Сравнивает файлы каталога с записями архива по CRC32 и размеру.
+fn scan_dir_changes(
+	archive_path: &Path,
+	files: &[(String, PathBuf)],
+) -> Result<ArchivePairs, ArchiveError> {
+	let archive = ZipArchive::open(archive_path)?;
+	let index = entry_index(&archive);
+	let mut changed = Vec::new();
+	let mut appended = Vec::new();
+
+	for (name, path) in files {
+		match index.get(&name.to_lowercase()) {
+			Some(entry) => {
+				let (crc32, size) = file_crc32(path)?;
+
+				if crc32 != entry.crc32 || size != entry.uncompressed_size {
+					changed.push((entry.name.clone(), fs::read(path)?));
+				}
+			}
+			None => appended.push((name.clone(), fs::read(path)?)),
+		}
+	}
+
+	Ok((changed, appended))
+}
+
+/// Индекс записей архива по имени без учёта регистра: побеждает первая запись.
+fn entry_index(archive: &ZipArchive) -> HashMap<String, &EntryMeta> {
+	let mut index = HashMap::new();
+
+	for entry in archive.entries() {
+		if !entry.is_directory() {
+			index.entry(entry.name.to_lowercase()).or_insert(entry);
+		}
+	}
+
+	index
+}
+
+/// Отчёт об обновлении без изменений: архив не пересобирается.
+fn empty_result(archive_path: &Path) -> Result<UpdateResult, ArchiveError> {
+	let size = fs::metadata(archive_path)?.len();
+
+	Ok(UpdateResult {
+		report: UpdateReport {
+			copied: 0,
+			recompressed: 0,
+			added: 0,
+			size_before: size,
+			size_after: size,
+			duration: Duration::ZERO,
+		},
+		changed: Vec::new(),
+		added: Vec::new(),
+	})
+}
+
+/// Пересобирает архив по подготовленным изменениям и собирает имена для отчёта.
+fn rebuild(
+	archive_path: &Path,
+	update: ArchiveUpdate,
+	on_progress: impl FnMut(usize, usize),
+) -> Result<UpdateResult, ArchiveError> {
+	let changed_names = update
+		.changed
+		.iter()
+		.map(|(name, _)| name.clone())
+		.collect();
+	let added_names = update
+		.appended
+		.iter()
+		.map(|(name, _)| name.clone())
+		.collect();
+	let changed = update.changed.len() as u64;
+	let added = update.appended.len() as u64;
+	let report = Phase::with("zip rebuild", || {
+		zip::update(archive_path, &update, on_progress)
+	})?;
+
+	perf::count("archive changes", changed);
+	perf::count("archive appended", added);
 
 	Ok(UpdateResult {
 		report,

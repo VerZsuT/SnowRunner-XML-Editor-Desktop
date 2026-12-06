@@ -20,6 +20,7 @@ use sxmle_app::epf::{
 };
 use sxmle_app::game::GameFiles;
 use sxmle_app::graph::{self, SharedTracker};
+use sxmle_app::perf::{self, Phase};
 use tauri::{AppHandle, State};
 
 use crate::commands::documents::{ensure_initial_unchanged, persist_documents};
@@ -31,13 +32,44 @@ use crate::state::AppState;
 /// Читает выбранные файлы `.epf` для списка импорта.
 ///
 /// Документы не открываются: ошибка одного файла не прерывает остальные и
-/// приходит в отчёте. Нужен модалке массового импорта.
+/// приходит в отчёте. Нужен модалке массового импорта. Разобранные файлы
+/// запоминаются для `import_epf_many`: следующий шаг забирает их, если файл
+/// не изменился с момента сканирования.
 #[tauri::command]
 #[specta::specta]
-pub fn scan_epf(paths: Vec<String>) -> AppResult<EpfScanReport> {
-	let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+pub fn scan_epf(state: State<'_, AppState>, paths: Vec<String>) -> AppResult<EpfScanReport> {
+	Ok(scan_files(&state, paths))
+}
 
-	Ok(epf::scan(&paths))
+/// Общая часть сканирования: разбор и кэш для пакетного импорта.
+fn scan_files(state: &AppState, paths: Vec<String>) -> EpfScanReport {
+	let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+	// Метаданные берутся до чтения: файл, изменившийся между шагами, кэш не отдаст.
+	let metas: BTreeMap<PathBuf, _> = paths
+		.iter()
+		.filter_map(|path| epf::meta(path).map(|meta| (path.clone(), meta)))
+		.collect();
+	let mut parsed = Vec::new();
+
+	let report = Phase::with("scan", || {
+		epf::scan_with(&paths, |path, file| {
+			if let Some(meta) = metas.get(path) {
+				parsed.push((path.to_path_buf(), *meta, file.clone()));
+			}
+		})
+	});
+
+	let cache = state.epf_cache();
+
+	cache.clear();
+
+	for (path, meta, file) in parsed {
+		cache.remember(&path, meta, &file);
+	}
+
+	perf::count("scan cached files", cache.len() as u64);
+
+	report
 }
 
 /// Экспортирует профиль открытого автомобиля с графом в `.epf` 4.0.
@@ -170,6 +202,7 @@ pub async fn import_epf_many(
 	let mut read_cache: BTreeMap<PathBuf, Result<EpfFile, String>> = BTreeMap::new();
 	let mut applied_documents: Vec<DocumentInfo> = Vec::new();
 	let mut throttle = ProgressThrottle::new();
+	let apply_phase = Phase::start("import apply");
 
 	for (index, item) in items.iter().enumerate() {
 		if cancel.load(Ordering::SeqCst) {
@@ -184,7 +217,11 @@ pub async fn import_epf_many(
 		let path = PathBuf::from(&item.path);
 
 		if !read_cache.contains_key(&path) {
-			let loaded = epf::read(&path).map_err(|error| error.to_string());
+			// Разбор уже был при сканировании: забираем его, если файл не изменился.
+			let loaded = match state.epf_cache().take(&path) {
+				Some(file) => Ok(file),
+				None => epf::read(&path).map_err(|error| error.to_string()),
+			};
 
 			read_cache.insert(path.clone(), loaded);
 		}
@@ -210,11 +247,16 @@ pub async fn import_epf_many(
 		};
 
 		// Замок реестра отпускается до обработки результата: внутри веток
-		// документы закрываются повторно.
+		// документы закрываются повторно. Без раздела «Связанные» вид основного
+		// документа не нужен: `related_parts` читает его только для графа.
 		let opened = {
 			let mut documents = state.documents();
 
-			documents.open(files, item.kind, &item.name)
+			if scope.related {
+				documents.open(files, item.kind, &item.name)
+			} else {
+				documents.open_raw(files, item.kind, &item.name)
+			}
 		};
 		let main = match opened {
 			Ok(main) => main,
@@ -256,7 +298,7 @@ pub async fn import_epf_many(
 		let applied = {
 			let mut documents = state.documents();
 
-			graph::apply_vehicle(&mut documents, files, &main, vehicle, scope, &mut shared)
+			graph::apply_vehicle_batch(&mut documents, files, &main, vehicle, scope, &mut shared)
 		};
 
 		match applied {
@@ -293,6 +335,16 @@ pub async fn import_epf_many(
 			&item.name,
 		);
 	}
+
+	apply_phase.end();
+	// Кэш сканирования израсходован: повторный импорт читает файлы заново.
+	if !state.epf_cache().is_empty() {
+		state.epf_cache().clear();
+	}
+
+	perf::count("import items", total as u64);
+	perf::count("import applied", report.imported as u64);
+	perf::count("import documents", applied_documents.len() as u64);
 
 	if report.cancelled || cancel.load(Ordering::SeqCst) {
 		report.cancelled = true;
@@ -338,7 +390,12 @@ pub async fn import_epf_many(
 	{
 		emit_progress(&app, OperationKind::ImportEpf, 0, 0, None);
 
-		match create_backup(&state, &archive).await {
+		let backup_phase = Phase::start("backup");
+		let created = create_backup(&state, &archive).await;
+
+		backup_phase.end();
+
+		match created {
 			Ok(name) => backup = Some(name),
 			Err(error) => {
 				close_all(&state);
@@ -348,8 +405,10 @@ pub async fn import_epf_many(
 		}
 	}
 
+	let persist_phase = Phase::start("persist");
 	let result = persist_documents(&app, &state, changed, OperationKind::ImportEpf).await;
 
+	persist_phase.end();
 	close_all(&state);
 	result?;
 	report.backup = backup;
@@ -359,9 +418,10 @@ pub async fn import_epf_many(
 
 /// Пакетный экспорт выбранных автомобилей в один файл `.epf`.
 ///
-/// Документы открываются по одному и закрываются сразу; файл пишется один раз
-/// в конце, поэтому отмена до записи не оставляет частичного файла. Архив и
-/// документы не меняются.
+/// Документы не закрываются между автомобилями: общие двигатели, коробки и
+/// аддоны открываются один раз на пакет, а реестр закрывается одним `close_all`
+/// на любом исходе. Файл пишется один раз в конце, поэтому отмена до записи не
+/// оставляет частичного файла. Архив и документы не меняются.
 #[tauri::command]
 #[specta::specta]
 pub async fn export_epf_many(
@@ -386,6 +446,7 @@ pub async fn export_epf_many(
 	let mut vehicles = Vec::new();
 	let mut files_cache: BTreeMap<Option<String>, GameFiles> = BTreeMap::new();
 	let mut throttle = ProgressThrottle::new();
+	let collect_phase = Phase::start("export collect");
 
 	for (index, item) in items.iter().enumerate() {
 		if cancel.load(Ordering::SeqCst) {
@@ -401,7 +462,12 @@ pub async fn export_epf_many(
 		let opened = {
 			let mut documents = state.documents();
 
-			documents.open(files, item.kind, &item.name)
+			// Вид основного документа нужен только графу связанных.
+			if scope.related {
+				documents.open(files, item.kind, &item.name)
+			} else {
+				documents.open_raw(files, item.kind, &item.name)
+			}
 		};
 		let main = match opened {
 			Ok(main) => main,
@@ -423,15 +489,8 @@ pub async fn export_epf_many(
 		let collected = {
 			let mut documents = state.documents();
 
-			graph::collect_vehicle(&mut documents, files, &main, scope)
+			graph::collect_vehicle_batch(&mut documents, files, &main, scope)
 		};
-
-		// Сбор закрывает открытые им документы графа, основной — закрывает команда.
-		{
-			let mut documents = state.documents();
-
-			let _ = documents.close(&main.doc_id, true);
-		}
 
 		match collected {
 			Ok(collected) => {
@@ -466,6 +525,14 @@ pub async fn export_epf_many(
 		);
 	}
 
+	collect_phase.end();
+
+	let open_documents = state.documents().list().len();
+
+	perf::count("export items", total as u64);
+	perf::count("export vehicles", report.exported as u64);
+	perf::count("export open documents", open_documents as u64);
+
 	close_all(&state);
 
 	// Нечего писать: либо все автомобили с ошибками, либо отмена пришла позже.
@@ -479,6 +546,7 @@ pub async fn export_epf_many(
 		return Ok(report);
 	}
 
+	let write_phase = Phase::start("export merge/write");
 	let target = Path::new(&path);
 	let mut file = epf::read_optional(target)?;
 
@@ -487,6 +555,8 @@ pub async fn export_epf_many(
 	}
 
 	epf::write_file(target, &file)?;
+
+	write_phase.end();
 
 	Ok(report)
 }
@@ -675,6 +745,7 @@ mod tests {
 	fn сканирование_читает_файл_и_не_открывает_документы() {
 		let dir = temp_dir("scan");
 		let path = dir.join("sample.epf");
+		let state = app_state(&dir);
 
 		fs::write(
 			&path,
@@ -682,13 +753,40 @@ mod tests {
 		)
 		.expect("файл .epf");
 
-		let report = scan_epf(vec![path.to_string_lossy().into_owned()]).expect("сканирование");
+		let report = scan_files(&state, vec![path.to_string_lossy().into_owned()]);
 
 		assert_eq!(report.files.len(), 1);
 		assert_eq!(report.files[0].version.as_deref(), Some("4.0"));
 		assert_eq!(report.files[0].entries.len(), 1);
 		assert_eq!(report.files[0].entries[0].name, "ank_mk38");
 		assert_eq!(report.files[0].entries[0].attributes, 1);
+		assert!(
+			state.documents().list().is_empty(),
+			"сканирование не открывает документы"
+		);
+		assert_eq!(state.epf_cache().len(), 1, "разобранный файл сохранён");
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn сканирование_заменяет_прежний_кэш() {
+		let dir = temp_dir("scan-cache");
+		let state = app_state(&dir);
+		let first = dir.join("first.epf");
+		let second = dir.join("second.epf");
+
+		fs::write(&first, r#"{"version":"4.0","vehicles":[]}"#).expect("первый файл");
+		fs::write(&second, r#"{"version":"4.0","vehicles":[]}"#).expect("второй файл");
+
+		scan_files(&state, vec![first.to_string_lossy().into_owned()]);
+		scan_files(&state, vec![second.to_string_lossy().into_owned()]);
+
+		assert_eq!(
+			state.epf_cache().len(),
+			1,
+			"новый скан не тащит прошлый выбор"
+		);
 
 		let _ = fs::remove_dir_all(&dir);
 	}

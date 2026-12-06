@@ -13,6 +13,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use sxmle_domain::game::entities::Truck;
+use sxmle_domain::xml::XmlDocument;
+
 use crate::documents::{DocumentError, DocumentInfo, DocumentKind, Documents};
 use crate::epf::{
 	self, EpfDocument, EpfDocumentReport, EpfError, EpfScope, EpfVehicle, SelectorData,
@@ -32,6 +35,12 @@ pub struct VehicleGraph {
 
 	/// Документы, которые трак упоминает, но открыть не удалось.
 	pub missing: Vec<(DocumentKind, String)>,
+
+	/// Документы, открытые именно этим построением графа.
+	///
+	/// Нужны, чтобы закрыть только их и не зависеть от `documents.list()`
+	/// (клонирование и сортировка всего реестра на каждый автомобиль).
+	pub opened: Vec<String>,
 }
 
 impl VehicleGraph {
@@ -55,6 +64,34 @@ pub fn open_graph(
 	related: bool,
 	addons: bool,
 ) -> Result<VehicleGraph, DocumentError> {
+	open_graph_with(documents, files, main, related, addons, false)
+}
+
+/// Вариант [`open_graph`] для batch-сценариев: связанные и аддоны открываются
+/// без эффективного вида.
+///
+/// Вид не нужен импорту и экспорту, а его построение (предки и шаблоны) —
+/// заметная доля времени массового обмена. Документы, открытые с видом раньше,
+/// сохраняют его: пересборка вида выполняется при правке (`edit_raw`).
+pub fn open_graph_batch(
+	documents: &mut Documents,
+	files: &GameFiles,
+	main: &DocumentInfo,
+	related: bool,
+	addons: bool,
+) -> Result<VehicleGraph, DocumentError> {
+	open_graph_with(documents, files, main, related, addons, true)
+}
+
+/// Общая часть построения графа.
+fn open_graph_with(
+	documents: &mut Documents,
+	files: &GameFiles,
+	main: &DocumentInfo,
+	related: bool,
+	addons: bool,
+	raw: bool,
+) -> Result<VehicleGraph, DocumentError> {
 	if !is_vehicle(main.kind) {
 		return Err(DocumentError::Epf(EpfError::NotVehicle));
 	}
@@ -64,27 +101,81 @@ pub fn open_graph(
 		related: Vec::new(),
 		addons: Vec::new(),
 		missing: Vec::new(),
+		opened: Vec::new(),
 	};
 
 	if related {
 		for (kind, name) in related_parts(documents, main)? {
-			match documents.open(files, kind, &name) {
-				Ok(info) => graph.related.push(info),
+			let already = files
+				.resolve(kind.folder(), &name)
+				.as_deref()
+				.is_some_and(|path| documents.is_open(path));
+			let opened = if raw {
+				documents.open_raw(files, kind, &name)
+			} else {
+				documents.open(files, kind, &name)
+			};
+
+			match opened {
+				Ok(info) => {
+					if !already {
+						graph.opened.push(info.doc_id.clone());
+					}
+
+					graph.related.push(info);
+				}
 				Err(_) => graph.missing.push((kind, name)),
 			}
 		}
 	}
 
 	if addons {
-		for addon in installed_addons(files, main) {
-			match documents.open_at(files, DocumentKind::Addon, Path::new(&addon.path)) {
-				Ok(info) => graph.addons.push(info),
-				Err(_) => graph.missing.push((DocumentKind::Addon, addon.name)),
+		// Установленные типы читаются из реального дерева основного документа:
+		// `addon_files` раньше открывал файл трака повторно.
+		let installed = installed_types(documents, main);
+
+		// Ранний выход: у трака без сокетов аддонов результат пуст, обходить
+		// каталог незачем.
+		if !installed.is_empty() {
+			for addon in files.installed_addon_files(&main.name, &installed) {
+				let path = Path::new(&addon.path);
+				let already = documents.is_open(path);
+				let opened = if raw {
+					documents.open_at_raw(files, DocumentKind::Addon, path)
+				} else {
+					documents.open_at(files, DocumentKind::Addon, path)
+				};
+
+				match opened {
+					Ok(info) => {
+						if !already {
+							graph.opened.push(info.doc_id.clone());
+						}
+
+						graph.addons.push(info);
+					}
+					Err(_) => graph.missing.push((DocumentKind::Addon, addon.name)),
+				}
 			}
 		}
 	}
 
 	Ok(graph)
+}
+
+/// Типы сокетов установки из реального дерева документа.
+///
+/// Читается реальное дерево, а не эффективный вид: так признак `installed`
+/// остаётся прежним (наследованные через `_parent` сокеты не учитываются).
+fn installed_types(documents: &Documents, main: &DocumentInfo) -> Vec<String> {
+	let Ok(document) = documents.get(&main.doc_id) else {
+		return Vec::new();
+	};
+	let Some(element) = document.document().element("Truck") else {
+		return Vec::new();
+	};
+
+	GameFiles::installed_addon_types(&Truck::read(element, document.templates()))
 }
 
 /// Имена связанных документов из сокетов и совместимых колёс.
@@ -135,15 +226,6 @@ fn related_parts(
 	}
 
 	Ok(parts)
-}
-
-/// Установленные аддоны трака: неустановленные в граф не входят.
-fn installed_addons(files: &GameFiles, main: &DocumentInfo) -> Vec<crate::game::AddonFile> {
-	let Ok(list) = files.addon_files(&main.name) else {
-		return Vec::new();
-	};
-
-	list.into_iter().filter(|addon| addon.installed).collect()
 }
 
 /// Имена из строки сокета через запятую.
@@ -245,6 +327,31 @@ pub fn collect_vehicle(
 	main: &DocumentInfo,
 	scope: EpfScope,
 ) -> Result<CollectedVehicle, EpfError> {
+	collect_vehicle_with(documents, files, main, scope, true, false)
+}
+
+/// Batch-вариант [`collect_vehicle`]: граф не закрывается между автомобилями.
+///
+/// Общие двигатели, коробки, подвески и аддоны открываются один раз на пакет
+/// экспорта; команда закрывает все документы одним `close_all` на любом исходе.
+pub fn collect_vehicle_batch(
+	documents: &mut Documents,
+	files: &GameFiles,
+	main: &DocumentInfo,
+	scope: EpfScope,
+) -> Result<CollectedVehicle, EpfError> {
+	collect_vehicle_with(documents, files, main, scope, true, true)
+}
+
+/// Общая часть сбора профиля.
+fn collect_vehicle_with(
+	documents: &mut Documents,
+	files: &GameFiles,
+	main: &DocumentInfo,
+	scope: EpfScope,
+	raw: bool,
+	keep_open: bool,
+) -> Result<CollectedVehicle, EpfError> {
 	if !scope.any() {
 		return Err(EpfError::EmptyScope);
 	}
@@ -275,8 +382,7 @@ pub fn collect_vehicle(
 	let mut missing_addons = 0;
 
 	if scope.related || scope.addons {
-		let opened: BTreeSet<String> = documents.list().into_iter().map(|info| info.path).collect();
-		let graph = open_graph(documents, files, main, scope.related, scope.addons)?;
+		let graph = open_graph_with(documents, files, main, scope.related, scope.addons, raw)?;
 
 		if scope.related {
 			for info in &graph.related {
@@ -310,12 +416,10 @@ pub fn collect_vehicle(
 			}
 		}
 
-		for info in graph.all() {
-			if info.doc_id == main.doc_id || opened.contains(&info.path) {
-				continue;
+		if !keep_open {
+			for doc_id in &graph.opened {
+				let _ = documents.close(doc_id, true);
 			}
-
-			let _ = documents.close(&info.doc_id, true);
 		}
 	}
 
@@ -410,6 +514,35 @@ pub fn apply_vehicle(
 	scope: EpfScope,
 	shared: &mut SharedTracker,
 ) -> Result<AppliedVehicle, EpfError> {
+	apply_vehicle_with(documents, files, main, vehicle, scope, shared, false)
+}
+
+/// Batch-вариант [`apply_vehicle`]: связанные и аддон-документы применяются
+/// без пересборки эффективного вида.
+///
+/// Документы не закрываются — их закрывает команда пакетного импорта.
+pub fn apply_vehicle_batch(
+	documents: &mut Documents,
+	files: &GameFiles,
+	main: &DocumentInfo,
+	vehicle: &EpfVehicle,
+	scope: EpfScope,
+	shared: &mut SharedTracker,
+) -> Result<AppliedVehicle, EpfError> {
+	apply_vehicle_with(documents, files, main, vehicle, scope, shared, true)
+}
+
+/// Общая часть применения профиля.
+#[allow(clippy::too_many_arguments)]
+fn apply_vehicle_with(
+	documents: &mut Documents,
+	files: &GameFiles,
+	main: &DocumentInfo,
+	vehicle: &EpfVehicle,
+	scope: EpfScope,
+	shared: &mut SharedTracker,
+	raw: bool,
+) -> Result<AppliedVehicle, EpfError> {
 	if !scope.any() {
 		return Err(EpfError::EmptyScope);
 	}
@@ -434,9 +567,7 @@ pub fn apply_vehicle(
 
 	if scope.main || scope.actions {
 		let mut main_skipped = 0_u32;
-
-		// Одна правка на документ: версия растёт один раз за импорт.
-		documents.edit(&main.doc_id, |tree| {
+		let apply = |tree: &mut XmlDocument| {
 			if scope.main {
 				let (applied, count) = epf::apply_fields(tree, main.kind, &vehicle.data);
 
@@ -450,7 +581,15 @@ pub fn apply_vehicle(
 			}
 
 			main_attributes + main_actions
-		})?;
+		};
+
+		// Одна правка на документ: версия растёт один раз за импорт. У batch-
+		// документа без раздела «Связанные» вид не нужен и не пересобирается.
+		if raw && !scope.related {
+			documents.edit_raw(&main.doc_id, apply)?;
+		} else {
+			documents.edit(&main.doc_id, apply)?;
+		}
 
 		attributes += main_attributes;
 		actions += main_actions;
@@ -470,7 +609,7 @@ pub fn apply_vehicle(
 	let addons_flag = scope.addons && !vehicle.addons.is_empty();
 
 	if related_flag || addons_flag {
-		let graph = open_graph(documents, files, main, related_flag, addons_flag)?;
+		let graph = open_graph_with(documents, files, main, related_flag, addons_flag, raw)?;
 
 		if scope.related {
 			for record in &vehicle.related {
@@ -491,7 +630,7 @@ pub fn apply_vehicle(
 				}
 
 				let (applied, count) =
-					apply_data(documents, &target.doc_id, target.kind, &record.data)?;
+					apply_data(documents, &target.doc_id, target.kind, &record.data, raw)?;
 
 				attributes += applied;
 				skipped += count;
@@ -526,7 +665,7 @@ pub fn apply_vehicle(
 				}
 
 				let (applied, count) =
-					apply_data(documents, &target.doc_id, target.kind, &record.data)?;
+					apply_data(documents, &target.doc_id, target.kind, &record.data, raw)?;
 
 				attributes += applied;
 				skipped += count;
@@ -582,15 +721,21 @@ fn apply_data(
 	doc_id: &str,
 	kind: DocumentKind,
 	data: &SelectorData,
+	raw: bool,
 ) -> Result<(u32, u32), EpfError> {
 	let mut skipped = 0_u32;
-	let applied = documents.edit(doc_id, |tree| {
+	let apply = |tree: &mut XmlDocument| {
 		let (applied, count) = epf::apply_fields(tree, kind, data);
 
 		skipped = count;
 
 		applied
-	})?;
+	};
+	let applied = if raw {
+		documents.edit_raw(doc_id, apply)?
+	} else {
+		documents.edit(doc_id, apply)?
+	};
 
 	Ok((applied, skipped))
 }

@@ -12,12 +12,15 @@ import type { VehicleCategory } from '@/api/vehicles'
 import { registerConfig } from '@/config'
 import { ListsPage } from '@/pages/lists'
 import { EpfTransferModal } from '@/pages/lists/components/epf-transfer'
-import type { TransferCategory } from '@/pages/lists/epf-transfer'
+import type { TransferCategory, TransferFilters, TransferRow } from '@/pages/lists/epf-transfer'
+import { buildImportRows, filterTransferRows } from '@/pages/lists/epf-transfer'
+import type { VehicleSource } from '@/pages/lists/utilities'
+import { filterVehicles, matchesVehicleSearch } from '@/pages/lists/utilities'
 import { Lang, LOCALES } from '@/utilities/localization'
 import { formatString } from '@/utilities/strings'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { App as AntApp } from 'antd'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -37,6 +40,7 @@ const DEFAULT_SCOPE: EpfScope = { main: true, related: true, addons: true, actio
 const ANK = 'ank_mk38|false||'
 const KENWORTH = 'kenworth_963|false||'
 const ZIKZ = 'zikz_5368|false||'
+const TRAILER = 'trailer_a|true||'
 
 /** Пути файлов `.epf` в подставных диалогах. */
 const FIRST_PATH = 'D:/epf/first.epf'
@@ -700,4 +704,221 @@ describe('модалка массового обмена', () => {
 		// Модалка остаётся открытой: проблемные строки можно снять и повторить.
 		expect(screen.getByText(UI.epf.importTitle)).toBeInTheDocument()
 	})
+
+	it('грузит только открытую вкладку и догружает вторую при переключении', async () => {
+		const load = vi.fn(async (category: VehicleCategory) => (
+			category === 'trucks' ? [file('ank_mk38')] : [file('trailer_a')]
+		))
+
+		render(<TransferHarness client={transferClient()} load={load} />)
+
+		await startExport()
+
+		await screen.findByText('ANK MK38')
+
+		// При открытии списка загружена только текущая категория.
+		expect(load).toHaveBeenCalledTimes(1)
+		expect(load).toHaveBeenCalledWith('trucks')
+
+		// У незагруженной вкладки счётчика нет: число строк ещё неизвестно.
+		expect(screen.getByText(UI.lists.trailersCategory)).toBeInTheDocument()
+		expect(screen.queryByText(`${UI.lists.trailersCategory} (0)`)).toBeNull()
+
+		const tabs = within(screen.getByRole('radiogroup')).getAllByRole('radio')
+
+		// Клик по скрытому input вкладки: у antd Segmented он без pointer-events.
+		fireEvent.click(tabs[1])
+
+		expect(await screen.findByText('TRAILER A')).toBeInTheDocument()
+		expect(load).toHaveBeenCalledTimes(2)
+		expect(load).toHaveBeenLastCalledWith('trailers')
+
+		// После загрузки обеих категорий счётчики верны.
+		expect(screen.getByText(`${UI.lists.trucksCategory} (1)`)).toBeInTheDocument()
+		expect(screen.getByText(`${UI.lists.trailersCategory} (1)`)).toBeInTheDocument()
+
+		// Возврат на первую вкладку берёт уже загруженный список.
+		fireEvent.click(within(screen.getByRole('radiogroup')).getAllByRole('radio')[0])
+
+		expect(await screen.findByText('ANK MK38')).toBeInTheDocument()
+		expect(load).toHaveBeenCalledTimes(2)
+	})
+
+	it('догружает прицепы при переключении вкладки импорта', async () => {
+		const load = vi.fn(async (category: VehicleCategory) => (
+			category === 'trucks' ? [file('ank_mk38')] : [file('trailer_a')]
+		))
+		const client = scanning({
+			files: [scanned('all.epf', [
+				entry('ank_mk38'),
+				entry('trailer_a', { isTrailer: true })
+			])]
+		})
+
+		render(<TransferHarness client={client} load={load} />)
+
+		await startImport()
+
+		await screen.findByText('ANK MK38')
+
+		// При импорте состав второй категории известен из сканирования.
+		expect(screen.getByText(`${UI.lists.trailersCategory} (1)`)).toBeInTheDocument()
+		expect(load).toHaveBeenCalledTimes(1)
+		expect(load).toHaveBeenCalledWith('trucks')
+
+		fireEvent.click(within(screen.getByRole('radiogroup')).getAllByRole('radio')[1])
+
+		expect(await screen.findByText('TRAILER A')).toBeInTheDocument()
+		expect(load).toHaveBeenCalledTimes(2)
+		expect(load).toHaveBeenLastCalledWith('trailers')
+
+		// Файл прицепа найден в загруженном архиве: строка доступна.
+		expect(transferRow(TRAILER)).toHaveAttribute('aria-disabled', 'false')
+	})
+
+	it('переключает строку клавиатурой и сохраняет role="checkbox"', async () => {
+		const client = scanning({ files: [scanned('first.epf', [entry('ank_mk38')])] })
+
+		renderTransfer({ client, files: { trucks: [file('ank_mk38')] } })
+
+		await startImport()
+
+		await screen.findByText('ANK MK38')
+
+		const row = transferRow(ANK)
+
+		expect(row).toHaveAttribute('role', 'checkbox')
+		expect(row).toHaveAttribute('aria-checked', 'false')
+
+		row.focus()
+		await userEvent.keyboard('{Enter}')
+
+		expect(row).toHaveAttribute('aria-checked', 'true')
+		expect(screen.getByText(selectedText(1))).toBeInTheDocument()
+
+		await userEvent.keyboard(' ')
+
+		expect(row).toHaveAttribute('aria-checked', 'false')
+		expect(screen.getByText(selectedText(0))).toBeInTheDocument()
+	})
+
+	it('фильтрует строки по источнику, классу и поиску как основной список', () => {
+		const scan: EpfScanReport = {
+			files: [
+				scanned('all.epf', [
+					entry('ank_mk38'),
+					entry('kenworth_963', { modName: 'mod_a' }),
+					entry('zikz_5368', { dlc: 'dlc_a' }),
+					// Записи нет в архиве: строка недоступна.
+					entry('western_star_6900')
+				])
+			]
+		}
+		const files = [
+			file('ank_mk38', { truckType: 'HEAVY' }),
+			file('kenworth_963', { truckType: 'HEAVY', modName: 'mod_a' }),
+			file('zikz_5368', { truckType: 'OFFROAD', dlc: 'dlc_a' })
+		]
+		const rows = buildImportRows(scan, 'trucks', files)
+		const keys = (filters: TransferFilters) => filterTransferRows(rows, filters).map(row => row.key)
+		const mod = 'kenworth_963|false||mod_a'
+		const dlc = 'zikz_5368|false|dlc_a|'
+		const missing = 'western_star_6900|false||'
+
+		expect(keys({ source: 'all', truckType: '', search: '' }))
+			.toEqual([ANK, mod, dlc, missing])
+		expect(keys({ source: 'main', truckType: '', search: '' })).toEqual([ANK])
+		expect(keys({ source: 'mods', truckType: '', search: '' })).toEqual([mod])
+		expect(keys({ source: 'dlc', truckType: '', search: '' })).toEqual([dlc])
+		expect(keys({ source: 'all', truckType: 'HEAVY', search: '' })).toEqual([ANK, mod])
+		expect(keys({ source: 'all', truckType: 'OFFROAD', search: '' })).toEqual([dlc])
+		expect(keys({ source: 'all', truckType: '', search: 'ken' })).toEqual([mod])
+		expect(keys({ source: 'all', truckType: '', search: 'zikz 5' })).toEqual([dlc])
+		expect(keys({ source: 'mods', truckType: 'HEAVY', search: '' })).toEqual([mod])
+		expect(keys({ source: 'dlc', truckType: 'HEAVY', search: '' })).toEqual([])
+
+		// Прямой предикат совпадает с `filterVehicles` на всём наборе фильтров.
+		const sources: VehicleSource[] = ['all', 'main', 'dlc', 'mods']
+		const types = ['', 'HEAVY', 'OFFROAD', 'SCOUT']
+		const searches = ['', 'ken', 'zikz 5', 'western star']
+
+		for (const source of sources) {
+			for (const truckType of types) {
+				for (const search of searches) {
+					const filters: TransferFilters = { source, truckType, search }
+					const expected = rows
+						.filter(row => matchesPreviousFilter(row, filters))
+						.map(row => row.key)
+
+					expect(keys(filters)).toEqual(expected)
+				}
+			}
+		}
+	})
+
+	it('фильтрует список модалки по источнику и классу', async () => {
+		const client = scanning({
+			files: [scanned('all.epf', [
+				entry('ank_mk38'),
+				entry('kenworth_963', { modName: 'mod_a' }),
+				entry('zikz_5368', { dlc: 'dlc_a' })
+			])]
+		})
+
+		renderTransfer({
+			client,
+			files: {
+				trucks: [
+					file('ank_mk38', { truckType: 'OFFROAD' }),
+					file('kenworth_963', { truckType: 'HEAVY', modName: 'mod_a' }),
+					file('zikz_5368', { truckType: 'HEAVY', dlc: 'dlc_a' })
+				]
+			}
+		})
+
+		await startImport()
+
+		await screen.findByText('ANK MK38')
+
+		const filters = document.querySelector('.epf-transfer-filters') as HTMLElement
+
+		// Источник «Моды»: остаётся только файл мода.
+		await userEvent.click(within(filters).getAllByRole('combobox')[0])
+		await userEvent.click(await screen.findByTitle(UI.lists.modsSource))
+
+		await waitFor(() => expect(screen.queryByText('ANK MK38')).not.toBeInTheDocument())
+		expect(document.querySelector('[data-transfer-key="kenworth_963|false||mod_a"]')).not.toBeNull()
+		expect(document.querySelector(`[data-transfer-key="${ZIKZ}"]`)).toBeNull()
+
+		// «Все источники» и класс «Тяжёлый»: остаются оба тяжёлых файла.
+		await userEvent.click(within(filters).getAllByRole('combobox')[0])
+		await userEvent.click(await screen.findByTitle(UI.lists.allSources))
+		await userEvent.click(within(filters).getAllByRole('combobox')[1])
+		await userEvent.click(await screen.findByTitle(UI.lists.heavyType))
+
+		await waitFor(() => expect(screen.queryByText('ANK MK38')).not.toBeInTheDocument())
+		expect(document.querySelector('[data-transfer-key="kenworth_963|false||mod_a"]')).not.toBeNull()
+		expect(document.querySelector('[data-transfer-key="zikz_5368|false|dlc_a|"]')).not.toBeNull()
+	})
 })
+
+/**
+ * Прежнее поведение фильтра модалки: эталон для сравнения с прямым предикатом.
+ * @param row Строка модалки.
+ * @param filters Фильтры модалки.
+ * @returns Подходит ли строка фильтрам.
+ */
+function matchesPreviousFilter(row: TransferRow, filters: TransferFilters): boolean {
+	if (!row.available) {
+		return filters.source === 'all'
+			&& filters.truckType === ''
+			&& matchesVehicleSearch(row.file, filters.search, row.name)
+	}
+
+	return filterVehicles([row.file], {
+		source: filters.source,
+		truckType: filters.truckType,
+		search: filters.search,
+		label: () => row.name
+	}).length > 0
+}

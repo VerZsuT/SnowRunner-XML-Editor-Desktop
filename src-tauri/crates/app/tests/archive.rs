@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use common::build_stored_zip;
 use fixture::GameFixture;
 use sxmle_app::archive::{
-	EDITED_MARKER, UnpackList, backup_file, find_initial, restore_backup, unpack,
-	unpack_and_remember, update_checked, update_from_dir,
+	ArchiveChange, EDITED_MARKER, UnpackList, backup_file, find_initial, restore_backup, unpack,
+	unpack_and_remember, update_changed, update_changed_checked, update_checked, update_from_dir,
 };
 use sxmle_app::integrity::{self, ArchiveState};
 use sxmle_storage::zip::ZipArchive;
@@ -231,6 +231,202 @@ fn unpack_and_update_fixture() {
 	let reopened = ZipArchive::open(&archive_path).expect("архив после повторного обновления");
 
 	assert_eq!(reopened.entries().len(), original_entries.len());
+
+	let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn update_changed_заменяет_только_свои_записи() {
+	let root = work_dir("archive-changed");
+	let archive = root.join("initial.pak");
+	let touched = "[media]\\classes\\trucks\\a.xml";
+	let untouched = "[media]\\classes\\engines\\b.xml";
+
+	build_stored_zip(&archive, &[(touched, b"old-a"), (untouched, b"old-b")]);
+
+	let before = ZipArchive::open(&archive).expect("исходный архив");
+	let untouched_before = before
+		.read(before.entry(untouched).expect("запись двигателя"))
+		.expect("чтение двигателя");
+
+	drop(before);
+
+	let changes = [ArchiveChange {
+		name: touched.to_owned(),
+		bytes: b"new-a".to_vec(),
+	}];
+	let result = update_changed(&archive, &changes, |_, _| {}).expect("обновление архива");
+
+	assert_eq!(result.changed, [touched.to_owned()]);
+	assert!(result.added.is_empty());
+
+	let after = ZipArchive::open(&archive).expect("обновлённый архив");
+
+	assert_eq!(
+		after
+			.read(after.entry(touched).expect("запись трака"))
+			.expect("чтение трака"),
+		b"new-a"
+	);
+	assert_eq!(
+		after
+			.read(after.entry(untouched).expect("запись двигателя"))
+			.expect("чтение двигателя"),
+		untouched_before,
+		"неизменённая запись осталась прежней"
+	);
+	assert_eq!(after.entries().len(), 2, "число записей не изменилось");
+
+	let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn update_changed_добавляет_новую_запись() {
+	let root = work_dir("archive-changed-new");
+	let archive = root.join("initial.pak");
+	let existing = "[media]\\classes\\trucks\\a.xml";
+	let added = "[media]\\classes\\trucks\\b.xml";
+
+	build_stored_zip(&archive, &[(existing, b"old")]);
+
+	let changes = [ArchiveChange {
+		name: added.to_owned(),
+		bytes: b"new".to_vec(),
+	}];
+	let result = update_changed(&archive, &changes, |_, _| {}).expect("обновление архива");
+
+	assert!(result.changed.is_empty());
+	assert_eq!(result.added, [added.to_owned()]);
+
+	let after = ZipArchive::open(&archive).expect("обновлённый архив");
+
+	assert_eq!(
+		after
+			.read(after.entry(added).expect("новая запись"))
+			.expect("чтение новой записи"),
+		b"new"
+	);
+	assert_eq!(
+		after
+			.read(after.entry(existing).expect("прежняя запись"))
+			.expect("чтение прежней записи"),
+		b"old"
+	);
+
+	let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn update_changed_учитывает_регистр_имени() {
+	let root = work_dir("archive-changed-case");
+	let archive = root.join("initial.pak");
+	let canonical = "[Media]\\Classes\\Trucks\\A.xml";
+
+	build_stored_zip(&archive, &[(canonical, b"old")]);
+
+	let changes = [ArchiveChange {
+		name: "[media]\\classes\\trucks\\a.xml".to_owned(),
+		bytes: b"new".to_vec(),
+	}];
+	let result = update_changed(&archive, &changes, |_, _| {}).expect("обновление архива");
+
+	assert_eq!(
+		result.changed,
+		[canonical.to_owned()],
+		"отчёт содержит имя записи архива"
+	);
+	assert!(result.added.is_empty(), "запись не добавлена второй раз");
+
+	let after = ZipArchive::open(&archive).expect("обновлённый архив");
+
+	assert_eq!(after.entries().len(), 1);
+	assert_eq!(
+		after
+			.read(after.entry(canonical).expect("запись"))
+			.expect("чтение"),
+		b"new"
+	);
+
+	let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn update_changed_без_изменений_не_трогает_архив() {
+	let root = work_dir("archive-changed-empty");
+	let archive = root.join("initial.pak");
+
+	build_stored_zip(&archive, &[("[media]\\classes\\trucks\\a.xml", b"old")]);
+
+	let bytes_before = fs::read(&archive).expect("архив");
+	let modified_before = fs::metadata(&archive)
+		.expect("метаданные")
+		.modified()
+		.expect("время изменения");
+
+	let result = update_changed(&archive, &[], |_, _| {}).expect("пустое обновление");
+
+	assert!(result.changed.is_empty());
+	assert!(result.added.is_empty());
+	assert_eq!(fs::read(&archive).expect("архив"), bytes_before);
+
+	let modified_after = fs::metadata(&archive)
+		.expect("метаданные")
+		.modified()
+		.expect("время изменения");
+
+	assert_eq!(modified_after, modified_before, "архив не пересобран");
+
+	let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn update_changed_checked_проверяет_отпечаток() {
+	let root = work_dir("archive-changed-checked");
+	let archive = root.join("initial.pak");
+	let dest = root.join("mainTemp");
+	let store = root.join("jsons/archive.json");
+	let list = UnpackList::main();
+	let name = "[media]\\classes\\trucks\\a.xml";
+
+	build_stored_zip(&archive, &[(name, b"first")]);
+	unpack_and_remember(&archive, &list, &dest, None, &store, || false, |_, _| {})
+		.expect("распаковка");
+
+	build_stored_zip(&archive, &[(name, b"outside")]);
+
+	let outside = fs::read(&archive).expect("подменённый архив");
+	let changes = [ArchiveChange {
+		name: name.to_owned(),
+		bytes: b"new".to_vec(),
+	}];
+
+	assert!(
+		update_changed_checked(&archive, &changes, &store, |_, _| {}).is_err(),
+		"изменившийся архив не пересобирается"
+	);
+	assert_eq!(fs::read(&archive).expect("архив цел"), outside);
+
+	let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn update_from_dir_остаётся_запасным_путём() {
+	let root = work_dir("archive-changed-fallback");
+	let archive = root.join("initial.pak");
+	let dir = root.join("mainTemp");
+	let name = "[media]\\classes\\trucks\\a.xml";
+
+	build_stored_zip(&archive, &[(name, b"old")]);
+	fs::create_dir_all(dir.join("[media]/classes/trucks")).expect("каталог файлов");
+	fs::write(dir.join(name), b"new").expect("файл в mainTemp");
+	// Посторонний файл каталога: полная пересборка его видит, обновление по
+	// изменениям — нет.
+	fs::write(dir.join("foreign.bin"), b"x").expect("посторонний файл");
+
+	let result = update_from_dir(&archive, &dir, |_, _| {}).expect("полная пересборка");
+
+	assert_eq!(result.changed, [name.to_owned()]);
+	assert_eq!(result.added, ["foreign.bin".to_owned()]);
 
 	let _ = fs::remove_dir_all(&root);
 }

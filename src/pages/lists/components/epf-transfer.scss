@@ -85,6 +85,11 @@
 		background: var(--ant-color-bg-container);
 		border: 1px solid var(--ant-color-border-secondary);
 		border-radius: 8px;
+		/* Строки за пределами экрана не отрисовываются: скролл длинного списка
+		   остаётся плавным. `auto` в contain-intrinsic-size запоминает реальную
+		   высоту отрисованной строки, 72px — оценка до первого показа. */
+		content-visibility: auto;
+		contain-intrinsic-size: auto 72px;
 		transition: background-color 0.1s ease-in-out, border-color 0.1s ease-in-out;
 
 		&:hover {

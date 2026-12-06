@@ -33,6 +33,7 @@ use crate::defaults::FileDefaults;
 use crate::epf::{self, EpfError, EpfExportReport, EpfImportReport, EpfScope};
 use crate::game::{GameError, GameFiles};
 use crate::graph::{self, SharedTracker};
+use crate::perf::Phase;
 
 /// Вид документа игры: определяет каталог внутри classes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
@@ -174,6 +175,31 @@ pub struct SaveResult {
 	pub revision: u32,
 }
 
+/// Сохранённый документ вместе с записанными байтами.
+///
+/// Байты нужны сценарию сохранения: обновление архива берёт их напрямую, а не
+/// перечитывает только что записанный файл и не считает его CRC.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SavedDocument {
+	/// Сведения о документе после сохранения (`dirty` уже снят).
+	pub info: DocumentInfo,
+
+	/// Записанные байты.
+	pub bytes: Vec<u8>,
+}
+
+impl SavedDocument {
+	/// Результат сохранения для интерфейса.
+	pub fn result(&self) -> SaveResult {
+		SaveResult {
+			doc_id: self.info.doc_id.clone(),
+			path: self.info.path.clone(),
+			bytes: self.bytes.len() as f64,
+			revision: self.info.revision,
+		}
+	}
+}
+
 /// Итог сброса действий к снимку.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -300,6 +326,8 @@ pub struct Document {
 	document: XmlDocument,
 	/// Эффективный вид: предки `_parent` и развёрнутые шаблоны (только для чтения).
 	view: XmlDocument,
+	/// Эффективный вид построен; false — batch-документ без вида.
+	view_built: bool,
 	/// Слитые предки `_parent`: из них строится вид после каждой правки.
 	parent_view: Option<XmlDocument>,
 	/// Шаблоны `_templates` цепочки документов вместе с подключёнными файлами.
@@ -318,8 +346,22 @@ impl Document {
 	}
 
 	/// Эффективный вид документа: унаследованные значения и шаблоны.
+	///
+	/// У batch-документов вид не строится: обращение к нему — ошибка
+	/// разработчика (в debug ассертится, в release вернёт пустой вид).
 	pub fn view(&self) -> &XmlDocument {
+		debug_assert!(
+			self.view_built,
+			"{}: эффективный вид не построен (batch-документ)",
+			self.info.archive_name
+		);
+
 		&self.view
+	}
+
+	/// Построен ли эффективный вид.
+	pub fn view_built(&self) -> bool {
+		self.view_built
 	}
 
 	/// Шаблоны документа.
@@ -338,6 +380,7 @@ impl Document {
 		};
 		cache.set_dir(&files.dirs.templates);
 		self.templates = Templates::from_documents_with(&chain, &mut |name| cache.document(name));
+		self.view_built = true;
 		self.rebuild_view();
 	}
 
@@ -388,6 +431,8 @@ impl Document {
 pub struct Documents {
 	/// Открытые документы по идентификатору.
 	items: HashMap<String, Document>,
+	/// Индекс открытых путей: путь файла на диске -> doc_id.
+	paths: HashMap<PathBuf, String>,
 	/// Кэш шаблонов.
 	templates: TemplateCache,
 	/// Счётчик идентификаторов.
@@ -406,7 +451,13 @@ impl Documents {
 	/// живёт дальше и иначе вернул бы старые деревья по тем же путям.
 	pub fn clear(&mut self) {
 		self.items.clear();
+		self.paths.clear();
 		self.templates = TemplateCache::new();
+	}
+
+	/// Открыт ли документ по точному пути файла.
+	pub fn is_open(&self, path: &Path) -> bool {
+		self.paths.contains_key(path)
 	}
 
 	/// Открывает документ по виду и имени файла без расширения.
@@ -423,7 +474,25 @@ impl Documents {
 			.resolve(kind.folder(), name)
 			.ok_or_else(|| GameError::NotFound(format!("{}/{name}.xml", kind.folder())))?;
 
-		self.register(files, kind, name, &path)
+		self.register(files, kind, name, &path, true)
+	}
+
+	/// Открывает документ без эффективного вида: для batch-сценариев обмена.
+	///
+	/// Вид (предки и шаблоны) не читается и не строится: импорт и экспорт
+	/// работают по реальному дереву. Закрывать такие документы нужно до того,
+	/// как их покажет редактор.
+	pub fn open_raw(
+		&mut self,
+		files: &GameFiles,
+		kind: DocumentKind,
+		name: &str,
+	) -> Result<DocumentInfo, DocumentError> {
+		let path = files
+			.resolve(kind.folder(), name)
+			.ok_or_else(|| GameError::NotFound(format!("{}/{name}.xml", kind.folder())))?;
+
+		self.register(files, kind, name, &path, false)
 	}
 
 	/// Открывает документ по пути внутри распакованных данных игры.
@@ -436,6 +505,27 @@ impl Documents {
 		kind: DocumentKind,
 		path: &Path,
 	) -> Result<DocumentInfo, DocumentError> {
+		self.open_at_with(files, kind, path, true)
+	}
+
+	/// Вариант [`Documents::open_at`] без эффективного вида для batch-сценариев.
+	pub fn open_at_raw(
+		&mut self,
+		files: &GameFiles,
+		kind: DocumentKind,
+		path: &Path,
+	) -> Result<DocumentInfo, DocumentError> {
+		self.open_at_with(files, kind, path, false)
+	}
+
+	/// Общая часть открытия по пути.
+	fn open_at_with(
+		&mut self,
+		files: &GameFiles,
+		kind: DocumentKind,
+		path: &Path,
+		build_view: bool,
+	) -> Result<DocumentInfo, DocumentError> {
 		if !files.is_game_file(path) {
 			return Err(GameError::NotFound(path.display().to_string()).into());
 		}
@@ -445,7 +535,7 @@ impl Documents {
 			.and_then(|stem| stem.to_str())
 			.ok_or_else(|| GameError::NotFound(path.display().to_string()))?;
 
-		self.register(files, kind, name, path)
+		self.register(files, kind, name, path, build_view)
 	}
 
 	/// Регистрирует документ; повторное открытие возвращает прежнюю запись.
@@ -455,11 +545,10 @@ impl Documents {
 		kind: DocumentKind,
 		name: &str,
 		path: &Path,
+		build_view: bool,
 	) -> Result<DocumentInfo, DocumentError> {
-		if let Some(existing) = self
-			.items
-			.values()
-			.find(|document| Path::new(&document.info.path) == path)
+		if let Some(doc_id) = self.paths.get(path)
+			&& let Some(existing) = self.items.get(doc_id)
 		{
 			return Ok(existing.info.clone());
 		}
@@ -481,15 +570,20 @@ impl Documents {
 			info: info.clone(),
 			document,
 			view: XmlDocument::new(Element::new("_view")),
+			view_built: false,
 			parent_view: None,
 			templates: None,
 		};
 
-		self.templates.set_dir(&files.dirs.templates);
+		if build_view {
+			self.templates.set_dir(&files.dirs.templates);
 
-		let cache = &mut self.templates;
+			let cache = &mut self.templates;
 
-		entry.reload_view(files, path, cache);
+			entry.reload_view(files, path, cache);
+		}
+
+		self.paths.insert(path.to_path_buf(), info.doc_id.clone());
 		self.items.insert(info.doc_id.clone(), entry);
 
 		Ok(info)
@@ -555,7 +649,9 @@ impl Documents {
 			return Err(DocumentError::Dirty(doc_id.to_owned()));
 		}
 
-		self.items.remove(doc_id);
+		if let Some(document) = self.items.remove(doc_id) {
+			self.paths.remove(Path::new(&document.info.path));
+		}
 
 		Ok(true)
 	}
@@ -609,6 +705,34 @@ impl Documents {
 
 		if changed > 0 {
 			document.rebuild_view();
+			document.mutated("/", None);
+		}
+
+		Ok(changed)
+	}
+
+	/// Применяет изменение без пересборки вида: для batch-документов обмена.
+	///
+	/// Если документ уже открыт с видом (редактор успел его показать), вид
+	/// пересобирается как у [`Documents::edit`]: иначе таблица увидела бы
+	/// устаревшие значения. У raw-документа пересборка не выполняется.
+	pub fn edit_raw(
+		&mut self,
+		doc_id: &str,
+		apply: impl FnOnce(&mut XmlDocument) -> u32,
+	) -> Result<u32, DocumentError> {
+		let document = self
+			.items
+			.get_mut(doc_id)
+			.ok_or_else(|| DocumentError::NotFound(doc_id.to_owned()))?;
+		let rebuild = document.view_built;
+		let changed = apply(&mut document.document);
+
+		if changed > 0 {
+			if rebuild {
+				document.rebuild_view();
+			}
+
 			document.mutated("/", None);
 		}
 
@@ -1004,13 +1128,20 @@ impl Documents {
 
 	/// Сохраняет документ в форматированном виде в исходной кодировке.
 	pub fn save(&mut self, doc_id: &str) -> Result<SaveResult, DocumentError> {
+		Ok(self.save_with_bytes(doc_id)?.result())
+	}
+
+	/// Сохраняет документ и возвращает записанные байты для пересборки архива.
+	pub fn save_with_bytes(&mut self, doc_id: &str) -> Result<SavedDocument, DocumentError> {
 		let document = self
 			.items
 			.get_mut(doc_id)
 			.ok_or_else(|| DocumentError::NotFound(doc_id.to_owned()))?;
-		let bytes = document
-			.document
-			.to_bytes_formatted(&FormatPolicy::default())?;
+		let bytes = Phase::with("save serialize", || {
+			document
+				.document
+				.to_bytes_formatted(&FormatPolicy::default())
+		})?;
 		let path = PathBuf::from(&document.info.path);
 
 		sxmle_storage::fs::write_atomic(&path, &bytes).map_err(|source| DocumentError::Write {
@@ -1019,11 +1150,9 @@ impl Documents {
 		})?;
 		document.info.dirty = false;
 
-		Ok(SaveResult {
-			doc_id: doc_id.to_owned(),
-			path: document.info.path.clone(),
-			bytes: bytes.len() as f64,
-			revision: document.info.revision,
+		Ok(SavedDocument {
+			info: document.info.clone(),
+			bytes,
 		})
 	}
 
@@ -1053,19 +1182,37 @@ impl Documents {
 		doc_id: &str,
 		files: &GameFiles,
 	) -> Result<DocumentInfo, DocumentError> {
+		let build_view = self.get(doc_id)?.view_built;
 		let path = PathBuf::from(&self.get(doc_id)?.info.path);
 		let document = files.read_document(&path)?;
 
-		self.templates.set_dir(&files.dirs.templates);
+		if build_view {
+			self.templates.set_dir(&files.dirs.templates);
 
-		let cache = &mut self.templates;
+			let cache = &mut self.templates;
+			let result = self
+				.items
+				.get_mut(doc_id)
+				.ok_or_else(|| DocumentError::NotFound(doc_id.to_owned()))?;
+
+			result.document = document;
+			result.reload_view(files, &path, cache);
+			result.info.dirty = false;
+			result.info.revision += 1;
+
+			return Ok(result.info.clone());
+		}
+
 		let result = self
 			.items
 			.get_mut(doc_id)
 			.ok_or_else(|| DocumentError::NotFound(doc_id.to_owned()))?;
 
 		result.document = document;
-		result.reload_view(files, &path, cache);
+		result.view = XmlDocument::new(Element::new("_view"));
+		result.view_built = false;
+		result.parent_view = None;
+		result.templates = None;
 		result.info.dirty = false;
 		result.info.revision += 1;
 

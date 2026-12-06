@@ -4,6 +4,7 @@
 //! `edited-documents.json`): читаются при старте и пишутся атомарно при каждом
 //! изменении, поэтому падение процесса не портит данные.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -158,12 +159,40 @@ impl Library {
 
 	/// Заменяет или добавляет запись журнала и сохраняет файл.
 	pub fn replace_document(&mut self, document: EditedDocument) -> Result<(), LibraryError> {
-		match self.documents.iter().position(|item| {
-			item.archive_name
-				.eq_ignore_ascii_case(&document.archive_name)
-		}) {
-			Some(index) => self.documents[index] = document,
-			None => self.documents.push(document),
+		self.replace_documents(vec![document])
+	}
+
+	/// Заменяет/добавляет все записи журнала, сортирует и пишет файл один раз.
+	///
+	/// Записи сопоставляются по `archive_name` без учёта регистра; при
+	/// нескольких входных записях с одинаковым путём побеждает последняя.
+	/// Сортировка выполняется один раз после всех замен, поэтому результат
+	/// совпадает с последовательными вызовами [`Self::replace_document`].
+	pub fn replace_documents(
+		&mut self,
+		documents: Vec<EditedDocument>,
+	) -> Result<(), LibraryError> {
+		if documents.is_empty() {
+			return Ok(());
+		}
+
+		let mut index: HashMap<String, usize> = HashMap::with_capacity(self.documents.len());
+
+		for (position, item) in self.documents.iter().enumerate() {
+			index
+				.entry(item.archive_name.to_lowercase())
+				.or_insert(position);
+		}
+
+		for document in documents {
+			let key = document.archive_name.to_lowercase();
+
+			if let Some(position) = index.get(&key).copied() {
+				self.documents[position] = document;
+			} else {
+				index.insert(key, self.documents.len());
+				self.documents.push(document);
+			}
 		}
 
 		self.documents.sort_by_cached_key(|item| {
@@ -203,14 +232,32 @@ impl Library {
 
 	/// Помечает файл изменённым; повторная пометка ничего не меняет.
 	pub fn mark_edited(&mut self, file: EditedFile) -> Result<bool, LibraryError> {
-		if self.edited.iter().any(|item| item.name == file.name) {
-			return Ok(false);
+		Ok(self.mark_edited_many(vec![file])? > 0)
+	}
+
+	/// Помечает несколько файлов изменёнными, дедуплицирует по имени и пишет один раз.
+	///
+	/// Повторные имена (входные и уже помеченные) пропускаются, как в
+	/// [`Self::mark_edited`]. Файл пишется, только если появились новые пометки.
+	/// Возвращает число новых пометок.
+	pub fn mark_edited_many(&mut self, files: Vec<EditedFile>) -> Result<usize, LibraryError> {
+		let mut names: HashSet<String> = self.edited.iter().map(|item| item.name.clone()).collect();
+		let mut added = 0;
+
+		for file in files {
+			if !names.insert(file.name.clone()) {
+				continue;
+			}
+
+			self.edited.push(file);
+			added += 1;
 		}
 
-		self.edited.push(file);
-		self.save_edited()?;
+		if added > 0 {
+			self.save_edited()?;
+		}
 
-		Ok(true)
+		Ok(added)
 	}
 
 	/// Снимает пометку изменённого файла по имени.

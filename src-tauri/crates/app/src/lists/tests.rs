@@ -184,6 +184,179 @@ fn битый_журнал_даёт_пустой_список() {
 	assert!(library(&dir).documents().is_empty());
 }
 
+/// Запись журнала с полем для проверки содержимого.
+fn journal_document(name: &str, price: &str) -> EditedDocument {
+	document(
+		name,
+		vec![EditedField {
+			selector: "/Truck/TruckData".to_owned(),
+			attribute: "Price".to_owned(),
+			base: Some("1".to_owned()),
+			value: Some(price.to_owned()),
+		}],
+	)
+}
+
+/// Изменённый файл для проверки пометки.
+fn edited_file(name: &str) -> EditedFile {
+	EditedFile {
+		name: name.to_owned(),
+		is_trailer: false,
+		dlc: None,
+		mod_name: None,
+	}
+}
+
+#[test]
+fn пакетная_замена_совпадает_с_последовательной() {
+	let batch_dir = work_dir();
+	let sequential_dir = work_dir();
+	let mut batch = library(&batch_dir);
+	let mut sequential = library(&sequential_dir);
+
+	for entry in [
+		document("ank_mk38", Vec::new()),
+		document("ank_mk39", Vec::new()),
+	] {
+		batch.replace_document(entry.clone()).unwrap();
+		sequential.replace_document(entry).unwrap();
+	}
+
+	let input = vec![
+		journal_document("ank_mk38", "10"),
+		journal_document("ank_mk40", "20"),
+		journal_document("ank_mk41", "30"),
+		journal_document("ank_mk42", "40"),
+	];
+
+	batch.replace_documents(input.clone()).unwrap();
+
+	for entry in input {
+		sequential.replace_document(entry).unwrap();
+	}
+
+	assert_eq!(batch.documents(), sequential.documents());
+	assert_eq!(
+		fs::read(batch_dir.join("edited-documents.json")).unwrap(),
+		fs::read(sequential_dir.join("edited-documents.json")).unwrap()
+	);
+}
+
+#[test]
+fn пакетная_замена_дедуплицирует_пути_разного_регистра() {
+	let dir = work_dir();
+	let mut items = library(&dir);
+	let existing = document("ank_mk38", Vec::new());
+
+	items.replace_document(existing.clone()).unwrap();
+
+	let mut first = journal_document("ank_mk38", "1");
+
+	first.archive_name = existing.archive_name.to_uppercase();
+
+	let mut second = journal_document("ank_mk38", "2");
+
+	second.archive_name = "[MEDIA]\\Classes\\Trucks\\ank_mk38.XML".to_owned();
+
+	items
+		.replace_documents(vec![first, second.clone()])
+		.unwrap();
+
+	assert_eq!(items.documents(), [second.clone()]);
+	assert_eq!(library(&dir).documents(), [second]);
+}
+
+#[test]
+fn пакетная_пометка_дедуплицирует_имена() {
+	let dir = work_dir();
+	let mut items = library(&dir);
+
+	items.mark_edited(edited_file("ank_mk38")).unwrap();
+
+	let added = items
+		.mark_edited_many(vec![
+			edited_file("ank_mk38"),
+			edited_file("ank_mk39"),
+			edited_file("ank_mk39"),
+			edited_file("ank_mk40"),
+		])
+		.unwrap();
+
+	assert_eq!(added, 2);
+	assert_eq!(
+		items
+			.edited()
+			.iter()
+			.map(|item| item.name.as_str())
+			.collect::<Vec<_>>(),
+		["ank_mk38", "ank_mk39", "ank_mk40"]
+	);
+	assert_eq!(library(&dir).edited().len(), 3);
+
+	// Без новых пометок файл не переписывается.
+	fs::remove_file(dir.join("edited.json")).unwrap();
+
+	assert_eq!(
+		items
+			.mark_edited_many(vec![edited_file("ank_mk38")])
+			.unwrap(),
+		0
+	);
+	assert!(!dir.join("edited.json").exists());
+
+	assert_eq!(items.mark_edited_many(Vec::new()).unwrap(), 0);
+	assert!(!dir.join("edited.json").exists());
+}
+
+#[test]
+fn ошибка_записи_журнала_сохраняет_старый_файл() {
+	let dir = work_dir();
+	let path = dir.join("edited-documents.json");
+	let mut items = library(&dir);
+	let old = journal_document("ank_mk38", "1");
+
+	items.replace_document(old.clone()).unwrap();
+
+	let before = fs::read(&path).unwrap();
+
+	// Каталог на месте временного файла делает атомарную запись невозможной.
+	let temporary = dir.join("edited-documents.json.tmp");
+
+	fs::create_dir(&temporary).unwrap();
+
+	let result = items.replace_document(journal_document("ank_mk39", "2"));
+
+	assert!(matches!(result, Err(LibraryError::Write { .. })));
+	assert_eq!(fs::read(&path).unwrap(), before);
+	assert_eq!(library(&dir).documents(), [old]);
+
+	fs::remove_dir(&temporary).unwrap();
+}
+
+#[test]
+fn ошибка_записи_пометки_сохраняет_старый_файл() {
+	let dir = work_dir();
+	let path = dir.join("edited.json");
+	let mut items = library(&dir);
+	let old = edited_file("ank_mk38");
+
+	items.mark_edited(old.clone()).unwrap();
+
+	let before = fs::read(&path).unwrap();
+
+	let temporary = dir.join("edited.json.tmp");
+
+	fs::create_dir(&temporary).unwrap();
+
+	let result = items.mark_edited_many(vec![edited_file("ank_mk39")]);
+
+	assert!(matches!(result, Err(LibraryError::Write { .. })));
+	assert_eq!(fs::read(&path).unwrap(), before);
+	assert_eq!(library(&dir).edited(), [old]);
+
+	fs::remove_dir(&temporary).unwrap();
+}
+
 #[test]
 fn снятие_пометки_удаляет_запись_журнала() {
 	let dir = work_dir();

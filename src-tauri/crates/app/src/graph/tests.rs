@@ -2,7 +2,9 @@
 
 use super::*;
 
+use crate::epf::{AttributeData, EpfDocument, EpfVehicle, SelectorData};
 use crate::test_support::TestGame;
+use serde_json::Value;
 
 /// Трак с повторами в сокетах и установленным аддоном.
 const TRUCK: &str = r#"<Truck>
@@ -208,4 +210,201 @@ fn общий_документ_даты() {
 	);
 	assert!(shared.check("doc-2", None), "другой документ независим");
 	assert_eq!(shared.len(), 1);
+}
+
+/// Пустой профиль автомобиля для применения.
+fn vehicle(main: &DocumentInfo) -> EpfVehicle {
+	EpfVehicle {
+		info: epf::info_for(main),
+		exported_at: None,
+		data: SelectorData::new(),
+		actions_data: BTreeMap::new(),
+		related: Vec::new(),
+		addons: Vec::new(),
+	}
+}
+
+/// Запись связанного документа с одним значением.
+fn related_engine(name: &str, archive_name: &str, torque: &str) -> EpfDocument {
+	EpfDocument {
+		kind: DocumentKind::Engines,
+		name: name.to_owned(),
+		dlc: None,
+		mod_name: None,
+		archive_name: archive_name.to_owned(),
+		exported_at: None,
+		data: SelectorData::from([(
+			"/EngineVariants/Engine".to_owned(),
+			AttributeData::from([("Torque".to_owned(), Value::String(torque.to_owned()))]),
+		)]),
+	}
+}
+
+#[test]
+fn граф_закрывает_только_открытые_им_документы() {
+	let game = game("graph-opened");
+	let files = game.files();
+	let mut documents = Documents::new();
+	let main = documents
+		.open(&files, DocumentKind::Truck, "truck_a")
+		.expect("открытие трака");
+	let engine = documents
+		.open(&files, DocumentKind::Engines, "engine_a")
+		.expect("двигатель открыт заранее");
+
+	let collected =
+		collect_vehicle(&mut documents, &files, &main, EpfScope::default()).expect("сбор профиля");
+
+	assert!(!collected.vehicle.related.is_empty());
+
+	let open: Vec<String> = documents
+		.list()
+		.into_iter()
+		.map(|info| info.doc_id)
+		.collect();
+
+	assert!(open.contains(&main.doc_id), "основной документ не закрыт");
+	assert!(
+		open.contains(&engine.doc_id),
+		"документ, открытый до сбора, остался"
+	);
+	assert_eq!(open.len(), 2, "остальные документы графа закрыты");
+
+	let _ = std::fs::remove_dir_all(&game.root);
+}
+
+#[test]
+fn открытый_граф_помнит_только_новые_документы() {
+	let game = game("graph-tracked");
+	let files = game.files();
+	let mut documents = Documents::new();
+	let main = documents
+		.open(&files, DocumentKind::Truck, "truck_a")
+		.expect("открытие трака");
+	let engine = documents
+		.open(&files, DocumentKind::Engines, "engine_a")
+		.expect("двигатель открыт заранее");
+	let graph = open_graph(&mut documents, &files, &main, true, true).expect("граф");
+
+	assert!(
+		!graph
+			.opened
+			.iter()
+			.any(|doc_id| *doc_id == main.doc_id || *doc_id == engine.doc_id),
+		"основной и заранее открытый документы не считаются новыми"
+	);
+	assert_eq!(
+		graph.opened.len(),
+		graph.related.len() + graph.addons.len() - 1,
+		"новые — все связанные и аддоны, кроме уже открытого двигателя"
+	);
+
+	let _ = std::fs::remove_dir_all(&game.root);
+}
+
+#[test]
+fn batch_граф_не_строит_вид_и_не_закрывает_документы() {
+	let game = game("graph-batch");
+	let files = game.files();
+	let mut documents = Documents::new();
+	let main = documents
+		.open(&files, DocumentKind::Truck, "truck_a")
+		.expect("открытие трака");
+
+	assert!(documents.get(&main.doc_id).expect("документ").view_built());
+
+	let graph = open_graph_batch(&mut documents, &files, &main, true, true).expect("граф");
+
+	assert!(!graph.related.is_empty());
+	assert!(!graph.addons.is_empty());
+
+	for info in graph.related.iter().chain(graph.addons.iter()) {
+		assert!(
+			!documents.get(&info.doc_id).expect("документ").view_built(),
+			"вид batch-документа не строится: {}",
+			info.name
+		);
+	}
+
+	assert!(documents.get(&main.doc_id).expect("документ").view_built());
+
+	let _ = std::fs::remove_dir_all(&game.root);
+}
+
+#[test]
+fn batch_сбор_оставляет_документы_в_реестре() {
+	let game = game("graph-collect-batch");
+	let files = game.files();
+	let mut documents = Documents::new();
+	let main = documents
+		.open(&files, DocumentKind::Truck, "truck_a")
+		.expect("открытие трака");
+
+	let collected =
+		collect_vehicle_batch(&mut documents, &files, &main, EpfScope::default()).expect("сбор");
+	let opened = documents.list().len();
+
+	assert!(collected.vehicle.related.len() >= 2);
+	assert!(
+		opened > 1,
+		"batch-сбор не закрывает документы, в реестре {opened}"
+	);
+
+	let _ = std::fs::remove_dir_all(&game.root);
+}
+
+#[test]
+fn batch_применение_меняет_реальное_дерево_без_вида() {
+	let game = game("graph-apply-batch");
+	let files = game.files();
+	let mut documents = Documents::new();
+	let main = documents
+		.open(&files, DocumentKind::Truck, "truck_a")
+		.expect("открытие трака");
+	let mut profile = vehicle(&main);
+
+	profile.related.push(related_engine(
+		"engine_a",
+		"[media]\\classes\\engines\\engine_a.xml",
+		"999",
+	));
+
+	let scope = EpfScope {
+		main: false,
+		related: true,
+		addons: false,
+		actions: false,
+	};
+	let applied = apply_vehicle_batch(
+		&mut documents,
+		&files,
+		&main,
+		&profile,
+		scope,
+		&mut SharedTracker::new(),
+	)
+	.expect("применение профиля");
+
+	assert_eq!(applied.related, 1);
+
+	let engine = documents
+		.list()
+		.into_iter()
+		.find(|info| info.kind == DocumentKind::Engines)
+		.expect("двигатель открыт");
+	let document = documents.get(&engine.doc_id).expect("документ");
+
+	assert!(!document.view_built(), "вид batch-документа не строится");
+	assert!(document.info().dirty);
+
+	let element = sxmle_domain::xml::resolve(document.document(), "/EngineVariants/Engine")
+		.expect("элемент реального дерева");
+
+	assert_eq!(
+		element.attr_value("Torque").as_deref(),
+		Some("999"),
+		"значение применено к реальному дереву"
+	);
+
+	let _ = std::fs::remove_dir_all(&game.root);
 }
