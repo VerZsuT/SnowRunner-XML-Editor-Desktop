@@ -4,6 +4,9 @@
 //! архив игры и режим AI не нужны, поэтому `write` у всех трёх инструментов
 //! выключен. Обработчики работают с [`crate::mcp::guide`] и не трогают
 //! `AppState` — `AppHandle` остаётся в сигнатуре обработчика ради единого типа.
+//!
+//! Документация в ответах рассчитана на агента: компактное оглавление со
+//! сводками, переход по `parent`, ранжированный поиск и summary в каждом разделе.
 
 // `ToolError` содержит подсказки и `valid[]` и потому велик для `Err`; это
 // осознанная цена единого типа ошибок инструментов MCP.
@@ -12,7 +15,9 @@
 use serde_json::{Value, json};
 use tauri::AppHandle;
 
-use super::{ToolDef, ToolFuture, number_arg, object_schema, optional_string, string_arg};
+use super::{
+	ToolDef, ToolFuture, bool_arg, number_arg, object_schema, optional_string, string_arg,
+};
 use crate::mcp::guide;
 
 /// Описания инструментов гайда.
@@ -21,10 +26,10 @@ pub fn defs() -> Vec<ToolDef> {
 		ToolDef {
 			name: "sxmle_guide_topics",
 			title: "Guide Topics",
-			description: "List the built-in guide table of contents: API chapters first (start, api-*), \
-				then the PDF sections. Use `query` to filter by words in titles or ids. Call this \
-				before `sxmle_guide`: it returns ids, levels, parents, part counts and source \
-				(app or guide); the full outline is a few hundred entries.",
+			description: "List guide topics as a compact outline: API chapters first, then top-level \
+				PDF parts, each with a one-line summary and child count. Pass `parent` to list direct \
+				subtopics, `query` to match ids, titles and summaries across all levels, or `all` for \
+				the flat id list. Read the `start` topic first: it routes tasks to the right topic.",
 			schema: topics_schema,
 			write: false,
 			handler: topics_handler,
@@ -32,10 +37,10 @@ pub fn defs() -> Vec<ToolDef> {
 		ToolDef {
 			name: "sxmle_guide",
 			title: "Read Guide Section",
-			description: "Return the text of one guide section by id from `sxmle_guide_topics`. \
-				Long sections are split into parts of at most 16 KiB; pass `part` (1-based) from \
-				`parts` in the response. Use it for recipes, tag tables and the field reference. \
-				`lang` is en and `source` says whether the text is app documentation or PDF.",
+			description: "Return one guide topic by id: summary, text, part/parts for long texts (at \
+				most 16 KiB each) and up to 12 direct subtopics with ids. Use it after `start` or a \
+				search hit; call it again with `part` when `parts` is greater than 1. `source` says \
+				whether the text is app documentation or the official PDF guide.",
 			schema: section_schema,
 			write: false,
 			handler: section_handler,
@@ -43,10 +48,10 @@ pub fn defs() -> Vec<ToolDef> {
 		ToolDef {
 			name: "sxmle_guide_search",
 			title: "Search Guide Text",
-			description: "Search the guide text for a word or phrase and return up to ten matching \
-				sections with snippets. Use it when you know a term but not the section id, then \
-				call `sxmle_guide` with the returned id. Does not search game documents: use \
-				`sxmle_search` for game names.",
+			description: "Ranked search over guide ids, titles, summaries and text; returns up to ten \
+				matches with snippet, score and matchedBy. Use it when you have a term but not an id \
+				(for example FuelHide or torque), then read the hit with `sxmle_guide`. It searches \
+				documentation only: use `sxmle_search` for game names.",
 			schema: search_schema,
 			write: false,
 			handler: search_handler,
@@ -54,13 +59,21 @@ pub fn defs() -> Vec<ToolDef> {
 	]
 }
 
-/// Оглавление: `query?`.
+/// Оглавление: `query?`, `parent?`, `all?`.
 fn topics_schema() -> Value {
 	object_schema(
 		json!({
 			"query": {
 				"type": "string",
-				"description": "Words to filter topic titles and ids; omit for the full table of contents.",
+				"description": "Words to match in ids, titles and summaries; searches all levels.",
+			},
+			"parent": {
+				"type": "string",
+				"description": "Topic id whose direct subtopics to list, for example `8-truck`.",
+			},
+			"all": {
+				"type": "boolean",
+				"description": "Return the flat list of every topic without summaries. Default: app chapters and top-level PDF parts.",
 			},
 		}),
 		&[],
@@ -90,7 +103,7 @@ fn search_schema() -> Value {
 		json!({
 			"query": {
 				"type": "string",
-				"description": "Word or phrase to find in the guide text.",
+				"description": "Word or phrase to find in guide ids, titles, summaries and text.",
 			},
 			"limit": {
 				"type": "integer",
@@ -101,16 +114,29 @@ fn search_schema() -> Value {
 	)
 }
 
-/// `sxmle_guide_topics`: оглавление с фильтром.
+/// `sxmle_guide_topics`: оглавление, подтемы или поиск по заголовкам.
 fn topics_handler(_app: AppHandle, args: Value) -> ToolFuture {
 	Box::pin(async move {
 		let query = optional_string(&args, "query")?;
-		let topics = guide::topics(query.as_deref())?;
+		let parent = optional_string(&args, "parent")?;
+		let all = bool_arg(&args, "all", false)?;
+		let query_text = query
+			.as_deref()
+			.map(str::trim)
+			.filter(|query| !query.is_empty());
+		let parent_text = parent
+			.as_deref()
+			.map(str::trim)
+			.filter(|parent| !parent.is_empty());
+		// Плоский список `all` без запроса и родителя отдаётся без сводок: иначе
+		// ответ на 251 запись раздувается вдвое, а нужен только обзор id.
+		let with_summary = !(all && query_text.is_none() && parent_text.is_none());
+		let topics = guide::topics(query_text, parent_text, all)?;
 
 		Ok(Value::Array(
 			topics
 				.iter()
-				.map(|chapter| guide::topic_json(chapter))
+				.map(|chapter| guide::topic_json(chapter, with_summary))
 				.collect(),
 		))
 	})
@@ -127,7 +153,7 @@ fn section_handler(_app: AppHandle, args: Value) -> ToolFuture {
 	})
 }
 
-/// `sxmle_guide_search`: поиск по тексту.
+/// `sxmle_guide_search`: ранжированный поиск по тексту.
 fn search_handler(_app: AppHandle, args: Value) -> ToolFuture {
 	Box::pin(async move {
 		let query = string_arg(&args, "query")?;
@@ -181,6 +207,29 @@ mod tests {
 			);
 			assert!(!tool.write, "гайд только читает: {}", tool.name);
 			assert_eq!((tool.schema)()["type"], "object");
+		}
+	}
+
+	#[test]
+	fn схема_оглавления_умеет_подтемы_и_полный_список() {
+		let schema = (topics_schema)();
+		let properties = schema["properties"].as_object().expect("properties");
+
+		for key in ["query", "parent", "all"] {
+			assert!(properties.contains_key(key), "нет аргумента {key}");
+		}
+		assert!(schema.get("required").is_none());
+	}
+
+	#[test]
+	fn сводки_глав_api_попадают_в_общий_гайд() {
+		let guide = guide::guide().expect("ассет гайда");
+
+		for chapter in crate::mcp::guide_app::chapters() {
+			let topic = guide.find(chapter.id).expect("глава в гайде");
+
+			assert_eq!(topic.summary, chapter.summary, "{}", chapter.id);
+			assert_eq!(topic.source, "app");
 		}
 	}
 }
