@@ -491,6 +491,8 @@ export type AiStatusDto = {
 	dirty: DocumentInfo[],
 	/**  Все открытые документы: интерфейс блокирует вход при открытом редакторе. */
 	openDocuments: DocumentInfo[],
+	/**  Идущая длительная операция; `null` — операций нет. */
+	operation: OperationKind | null,
 	/**  Когда сработает автовыход из режима. */
 	idleExitAt: string | null,
 };

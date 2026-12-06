@@ -499,10 +499,13 @@ DTO:
 поля `writable`/`gameRunning` — в `ArchiveStatusDto` (`archive_status`). DTO:
 
 * `AiStatusDto { mcpEnabled, active, since, backup, writeAccess, pending, grants, calls,
-  sessions, dirty, openDocuments, idleExitAt }`: `since`/`backup`/`idleExitAt` — RFC 3339 UTC
+  sessions, dirty, openDocuments, operation, idleExitAt }`: `since`/`backup`/`idleExitAt` — RFC 3339 UTC
   или `null`; `calls` — последние 100 вызовов, новые первыми; `dirty` — `DocumentInfo[]`
   несохранённых документов; `openDocuments` — все открытые документы (интерфейс блокирует
-  вход в режим AI при открытом редакторе); `writeAccess` совпадает с `active`.
+  вход в режим AI при открытом редакторе); `writeAccess` совпадает с `active`;
+  `operation` — идущая длительная операция (`OperationKind`) или `null`. Оверлей берёт из
+  него признак сохранения: событие прогресса приходит только во время пересборки и о
+  завершении не сообщает.
 * `AiPendingDto { reason, at, client, kind, entries, mode }`: `kind` — `mode` (включение
   режима) или `archive` (доступ к записям архива); у `mode` поля `entries`/`mode` равны
   `null`, у `archive` — список записей (до 20; `["*"]` — все, только для чтения) и

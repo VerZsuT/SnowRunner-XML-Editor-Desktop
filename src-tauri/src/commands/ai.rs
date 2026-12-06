@@ -140,6 +140,9 @@ pub struct AiStatusDto {
 	/// Все открытые документы: интерфейс блокирует вход при открытом редакторе.
 	pub open_documents: Vec<DocumentInfo>,
 
+	/// Идущая длительная операция; `null` — операций нет.
+	pub operation: Option<OperationKind>,
+
 	/// Когда сработает автовыход из режима.
 	pub idle_exit_at: Option<String>,
 }
@@ -511,19 +514,21 @@ pub(crate) async fn exit_mode(
 fn status_dto(state: &AppState) -> AiStatusDto {
 	let snapshot = state.ai().snapshot();
 	let mcp_enabled = state.config().ai_mcp;
+	let operation = state.operation().kind();
 	let (open_documents, dirty) = {
 		let documents = state.documents();
 
 		(documents.list(), documents.dirty())
 	};
 
-	status_from(snapshot, mcp_enabled, open_documents, dirty)
+	status_from(snapshot, mcp_enabled, operation, open_documents, dirty)
 }
 
 /// Собирает DTO статуса из снимка и документов реестра.
 fn status_from(
 	snapshot: AiSnapshot,
 	mcp_enabled: bool,
+	operation: Option<OperationKind>,
 	open_documents: Vec<DocumentInfo>,
 	dirty: Vec<DocumentInfo>,
 ) -> AiStatusDto {
@@ -541,6 +546,7 @@ fn status_from(
 		sessions: snapshot.sessions.into_iter().map(session_dto).collect(),
 		dirty,
 		open_documents,
+		operation,
 		idle_exit_at: timestamp_opt(snapshot.idle_exit_at),
 	}
 }
@@ -858,11 +864,18 @@ mod tests {
 
 	#[test]
 	fn статус_отдаёт_снимок_и_документы() {
-		let dto = status_from(snapshot(), true, vec![document()], vec![document()]);
+		let dto = status_from(
+			snapshot(),
+			true,
+			Some(OperationKind::SaveDocuments),
+			vec![document()],
+			vec![document()],
+		);
 
 		assert!(dto.mcp_enabled);
 		assert!(dto.active);
 		assert!(dto.write_access);
+		assert_eq!(dto.operation, Some(OperationKind::SaveDocuments));
 		assert_eq!(dto.since.as_deref(), Some("2026-12-06T10:00:00Z"));
 		assert_eq!(dto.backup.as_deref(), Some("C:/data/backups/initial_1.pak"));
 		assert_eq!(
@@ -914,7 +927,7 @@ mod tests {
 			at: at(),
 		});
 
-		let dto = status_from(snapshot, true, Vec::new(), Vec::new());
+		let dto = status_from(snapshot, true, None, Vec::new(), Vec::new());
 		let pending = dto.pending.expect("запрос в статусе");
 
 		assert_eq!(pending.kind, "archive");
@@ -932,11 +945,12 @@ mod tests {
 		snapshot.grants.clear();
 		snapshot.idle_exit_at = None;
 
-		let dto = status_from(snapshot, false, Vec::new(), Vec::new());
+		let dto = status_from(snapshot, false, None, Vec::new(), Vec::new());
 
 		assert!(!dto.active);
 		assert!(!dto.write_access);
 		assert!(!dto.mcp_enabled);
+		assert!(dto.operation.is_none());
 		assert!(dto.pending.is_none());
 		assert!(dto.grants.is_empty());
 		assert!(dto.dirty.is_empty());

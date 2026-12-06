@@ -482,6 +482,9 @@ export function AiModeOverlay() {
 		return null
 	}
 
+	// Операцию показывает сам статус: событие прогресса приходит только во время
+	// пересборки и не сообщает о завершении, поэтому надпись по нему залипала.
+	const saving = status.operation === 'saveDocuments'
 	const calls = status.calls.slice(0, 5)
 
 	return (
@@ -490,9 +493,9 @@ export function AiModeOverlay() {
 				<LockOutlined className="ai-mode-overlay-icon" />
 				<Typography.Title level={3}>{texts.overlayTitle}</Typography.Title>
 				<Typography.Paragraph>{texts.overlayText}</Typography.Paragraph>
-				{progress.progress !== null && (
+				{saving && (
 					<Typography.Text type="secondary">
-						{texts.overlaySaving} {progress.progress.file ?? operations.save}
+						{texts.overlaySaving} {progress.progress?.file ?? operations.save}
 					</Typography.Text>
 				)}
 				<Typography.Text strong>{texts.overlayCalls}</Typography.Text>

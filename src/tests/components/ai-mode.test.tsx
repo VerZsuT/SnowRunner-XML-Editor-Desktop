@@ -42,6 +42,7 @@ function aiStatus(overrides: Partial<AiStatusDto> = {}): AiStatusDto {
 		sessions: [],
 		dirty: [],
 		openDocuments: [],
+		operation: null,
 		idleExitAt: null,
 		...overrides
 	}
@@ -592,6 +593,35 @@ describe('AiModeOverlay', () => {
 		expect(screen.getByText('sxmle_tool_4')).toBeInTheDocument()
 		expect(screen.queryByText('sxmle_tool_5')).not.toBeInTheDocument()
 		expect(screen.getByRole('button', { name: ai.overlayExit })).toBeInTheDocument()
+	})
+
+	it('скрывает надпись о сохранении после завершения операции', async () => {
+		let saving = true
+		const fake = client({
+			status: vi.fn(async () => aiStatus({
+				active: true,
+				writeAccess: true,
+				since: TIME,
+				operation: saving ? 'saveDocuments' : null
+			}))
+		})
+
+		render(
+			<AntApp>
+				<AiModeProvider client={fake}>
+					<AiModeOverlay />
+				</AiModeProvider>
+			</AntApp>
+		)
+
+		expect(await screen.findByText(new RegExp(ai.overlaySaving))).toBeInTheDocument()
+
+		saving = false
+
+		await waitFor(
+			() => expect(screen.queryByText(new RegExp(ai.overlaySaving))).not.toBeInTheDocument(),
+			{ timeout: 3000 }
+		)
 	})
 
 	it('выходит из режима без несохранённых документов', async () => {

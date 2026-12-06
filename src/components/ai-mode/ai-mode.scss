@@ -104,7 +104,7 @@
 	inset: 0;
 	z-index: 20;
 	display: flex;
-	align-items: center;
+	align-items: flex-start;
 	justify-content: center;
 	padding: 24px;
 	overflow: auto;
@@ -112,14 +112,21 @@
 	backdrop-filter: blur(3px);
 }
 
+/* Карточка не выше окна: при нехватке места она прокручивается целиком,
+   чтобы кнопка выхода оставалась достижимой. `margin: auto` центрирует её,
+   пока высоты хватает, и прижимает к верху прокручиваемой области, когда нет. */
 .ai-mode-overlay-card {
+	box-sizing: border-box;
 	display: flex;
 	flex-direction: column;
 	gap: 10px;
 	align-items: flex-start;
 	width: 100%;
-	max-width: 460px;
+	max-width: 508px;
+	max-height: 100%;
+	margin: auto;
 	padding: 24px;
+	overflow-y: auto;
 	background: var(--sxmle-panel, #fff);
 	border-radius: 12px;
 	box-shadow: 0 12px 32px rgb(0 0 0 / 25%);
