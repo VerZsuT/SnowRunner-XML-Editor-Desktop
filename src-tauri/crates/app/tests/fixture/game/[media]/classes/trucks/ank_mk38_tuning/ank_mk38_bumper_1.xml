@@ -1,5 +1,6 @@
 <_templates Include="trucks" />
 <TruckAddon>
+	<TruckData RepairsCapacity="600" WheelRepairsCapacity="1" />
 	<PhysicsModel Mesh="trucks/ank_mk38_tuning/ank_mk38_bumper_1">
 		<Body ImpactType="Truck" Mass="50" ModelFrame="BoneCabin_cdt">
 			<Constraint Type="Rigid" />

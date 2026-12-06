@@ -1,0 +1,199 @@
+/* Модалка массового импорта и экспорта `.epf`. */
+.epf-transfer {
+	&-choice {
+		display: flex;
+		gap: 16px;
+		padding: 8px 0;
+	}
+
+	&-action {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		gap: 6px;
+		height: 116px;
+		line-height: 1.4;
+
+		.epf-transfer-action-title {
+			font-size: 18px;
+			font-weight: 500;
+		}
+
+		.epf-transfer-action-hint {
+			color: var(--ant-color-text-secondary);
+			font-size: 12px;
+		}
+	}
+
+	&-content {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	&-toolbar {
+		display: flex;
+		gap: 8px;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	&-filters {
+		display: flex;
+		gap: 8px;
+		align-items: center;
+	}
+
+	&-filter {
+		flex: 1;
+		min-width: 0;
+	}
+
+	&-search {
+		flex: 1.2;
+		min-width: 0;
+	}
+
+	/* Галочки состава над списком: две колонки, чтобы не отнимать высоту. */
+	&-scope {
+		.epf-scope-options {
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			gap: 4px 20px;
+			margin: 0;
+		}
+	}
+
+	/* Список прокручивается вместе с телом модалки: у него нет своей высоты. */
+	&-scroll {
+		min-height: 0;
+	}
+
+	&-rows {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding: 2px;
+	}
+
+	&-row {
+		display: flex;
+		gap: 12px;
+		align-items: flex-start;
+		padding: 8px 10px;
+		cursor: pointer;
+		background: var(--ant-color-bg-container);
+		border: 1px solid var(--ant-color-border-secondary);
+		border-radius: 8px;
+		transition: background-color 0.1s ease-in-out, border-color 0.1s ease-in-out;
+
+		&:hover {
+			border-color: var(--ant-color-primary-border);
+		}
+
+		&.is-checked {
+			background: var(--ant-color-primary-bg);
+			border-color: var(--ant-color-primary-border);
+		}
+
+		&.is-disabled {
+			cursor: not-allowed;
+			opacity: 0.55;
+
+			&:hover {
+				border-color: var(--ant-color-border-secondary);
+			}
+		}
+	}
+
+	&-check {
+		display: flex;
+		align-items: center;
+		height: 48px;
+	}
+
+	&-image {
+		display: block;
+		flex: none;
+		width: 52px;
+		height: 48px;
+		object-fit: cover;
+		border-radius: 4px;
+	}
+
+	&-row-body {
+		flex: 1;
+		min-width: 0;
+	}
+
+	&-title {
+		overflow: hidden;
+		font-size: 15px;
+		font-weight: 500;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	&-tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		align-items: center;
+		margin-top: 4px;
+
+		.ant-tag {
+			margin: 0;
+		}
+	}
+
+	&-source {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		align-items: center;
+		margin-top: 6px;
+		font-size: 12px;
+	}
+
+	&-source-label,
+	&-source-info,
+	&-source-date {
+		color: var(--ant-color-text-secondary);
+	}
+
+	&-source-select {
+		min-width: 140px;
+	}
+
+	&-source-name {
+		font-weight: 500;
+	}
+
+	&-select {
+		display: flex;
+		gap: 12px;
+		align-items: center;
+		justify-content: space-between;
+	}
+
+	&-selected {
+		color: var(--ant-color-text-secondary);
+	}
+
+	&-loading,
+	&-empty {
+		display: flex;
+		justify-content: center;
+		padding: 32px 0;
+	}
+
+	&-list {
+		margin: 0;
+		padding-left: 18px;
+	}
+
+	&-hint {
+		color: var(--ant-color-text-secondary);
+		font-size: 12px;
+	}
+}

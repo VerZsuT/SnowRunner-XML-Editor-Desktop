@@ -15,6 +15,8 @@ export interface OperationTexts {
 	refresh: string
 	update: string
 	save: string
+	importEpf: string
+	exportEpf: string
 	sync: string
 	recovery: string
 
@@ -57,6 +59,10 @@ export function operationTitle(kind: OperationKind, texts: OperationTexts): stri
 			return texts.update
 		case 'saveDocuments':
 			return texts.save
+		case 'importEpf':
+			return texts.importEpf
+		case 'exportEpf':
+			return texts.exportEpf
 		case 'syncMods':
 			return texts.sync
 		case 'recovery':

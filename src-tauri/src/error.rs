@@ -326,6 +326,8 @@ impl From<sxmle_app::epf::EpfError> for CommandError {
 			EpfError::NotVehicle => {
 				Self::invalid_argument("документ не является файлом трака или прицепа")
 			}
+			EpfError::EmptyScope => Self::invalid_argument("не выбран ни один набор данных .epf"),
+			EpfError::Document(message) => Self::internal(message),
 			EpfError::Action(error) => Self::not_found(error),
 		}
 	}

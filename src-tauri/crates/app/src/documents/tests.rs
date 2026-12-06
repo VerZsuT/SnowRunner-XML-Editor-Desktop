@@ -593,9 +593,17 @@ fn экспортирует_и_импортирует_epf() {
 		.open(&files, DocumentKind::Truck, "truck")
 		.unwrap();
 	let path = dir.join("truck.epf");
-	let exported = documents.export_epf(&info.doc_id, &path).unwrap();
+	let scope = EpfScope {
+		main: true,
+		related: false,
+		addons: false,
+		actions: false,
+	};
+	let exported = documents
+		.export_epf(&files, &info.doc_id, &path, scope)
+		.unwrap();
 
-	assert_eq!(exported.attributes, 2);
+	assert_eq!(exported.attributes, 1, "только FuelCapacity");
 	assert!(path.is_file());
 	assert!(!documents.get(&info.doc_id).unwrap().info().dirty);
 
@@ -609,9 +617,16 @@ fn экспортирует_и_импортирует_epf() {
 		)
 		.unwrap();
 
-	let imported = documents.import_epf(&info.doc_id, &path).unwrap();
+	let imported = documents
+		.import_epf(
+			&files,
+			&info.doc_id,
+			&path,
+			scope,
+			&mut SharedTracker::new(),
+		)
+		.unwrap();
 
-	// Позиция сокета совпадает с файлом, изменился только FuelCapacity.
 	assert_eq!(imported.attributes, 1);
 	assert_eq!(imported.revision, 2);
 	assert!(imported.dirty);
@@ -639,11 +654,25 @@ fn импорт_отклоняется_для_чужого_файла() {
 		.open(&files, DocumentKind::Truck, "other")
 		.unwrap();
 	let path = dir.join("other.epf");
+	let scope = EpfScope {
+		main: true,
+		related: false,
+		addons: false,
+		actions: false,
+	};
 
-	documents.export_epf(&other.doc_id, &path).unwrap();
+	documents
+		.export_epf(&files, &other.doc_id, &path, scope)
+		.unwrap();
 
 	assert!(matches!(
-		documents.import_epf(&truck.doc_id, &path),
+		documents.import_epf(
+			&files,
+			&truck.doc_id,
+			&path,
+			scope,
+			&mut SharedTracker::new()
+		),
 		Err(DocumentError::Epf(crate::epf::EpfError::Missing(_)))
 	));
 

@@ -1,4 +1,4 @@
-import type { ActionResetReport, DefaultsReport, Truck } from '@/api/bindings'
+import type { ActionResetReport, DefaultsReport, EpfScope, Truck } from '@/api/bindings'
 import type { DocumentClient } from '@/api/documents'
 import { DocumentSession, documentClient } from '@/api/documents'
 import { loadAddons } from '@/api/addons'
@@ -39,10 +39,10 @@ export interface ResetSummary {
 /** Действия контекстного меню списка. */
 export interface VehicleActions {
 	/** Экспортирует параметры в `.epf`; `null` — пользователь отменил выбор файла. */
-	export(target: VehicleTarget): Promise<number | null>
+	export(target: VehicleTarget, scope: EpfScope): Promise<number | null>
 
 	/** Импортирует параметры из `.epf` и записывает файл; `null` — отмена. */
-	import(target: VehicleTarget, onStart?: () => void): Promise<number | null>
+	import(target: VehicleTarget, scope: EpfScope, onStart?: () => void): Promise<number | null>
 
 	/** Сбрасывает параметры файла, связанные документы, аддоны и действия и записывает их. */
 	reset(target: VehicleTarget): Promise<ResetSummary>
@@ -61,7 +61,7 @@ function open(target: VehicleTarget, client: DocumentClient): Promise<DocumentSe
 /** Действия через ядро: файл меняется на диске только импортом и сбросом. */
 export function createVehicleActions(client: DocumentClient = documentClient): VehicleActions {
 	return {
-		async export(target) {
+		async export(target, scope) {
 			const path = await saveDialog({
 				defaultPath: `${target.name}.epf`,
 				filters: [{ name: 'EPF', extensions: ['epf'] }]
@@ -74,13 +74,13 @@ export function createVehicleActions(client: DocumentClient = documentClient): V
 			const session = await open(target, client)
 
 			try {
-				return (await session.exportEpf(path)).attributes
+				return (await session.exportEpf(path, scope)).attributes
 			} finally {
 				await session.close(true).catch(() => false)
 			}
 		},
 
-		async import(target, onStart) {
+		async import(target, scope, onStart) {
 			const path = await openDialog({
 				multiple: false,
 				directory: false,
@@ -97,9 +97,8 @@ export function createVehicleActions(client: DocumentClient = documentClient): V
 			const session = await open(target, client)
 
 			try {
-				const report = await session.importEpf(path)
-
-				await session.save()
+				// `save = true`: команда сама записывает весь граф и пересобирает архив.
+				const report = await session.importEpf(path, scope, true)
 
 				return report.attributes
 			} finally {

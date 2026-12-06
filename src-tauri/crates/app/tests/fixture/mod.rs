@@ -93,6 +93,47 @@ impl GameFixture {
 		}
 	}
 
+	/// Синтетическая фикстура из закоммиченного дерева, даже если локальная
+	/// `initialpak/` есть: тестам с точным содержимым графа нужен CI-путь.
+	pub fn synthetic(name: &str) -> Self {
+		let dir = work_dir(name);
+
+		copy_dir(&committed_tree(), &dir).expect("копия синтетического дерева");
+
+		let archive = dir.join("initial.pak");
+
+		build_archive(&dir, &archive);
+
+		Self {
+			media: dir.join("[media]"),
+			strings: dir.join("[strings]"),
+			root: dir,
+			archive,
+		}
+	}
+
+	/// Полная копия дерева, пригодная для записи и открытия графа.
+	///
+	/// Копируются все `[media]` и `[strings]`, архив собирается рядом с копией:
+	/// тесты не соревнуются за один файл и видят только свои правки.
+	pub fn writable_all(&self, name: &str) -> Self {
+		let dir = work_dir(name);
+
+		copy_dir(&self.media, &dir.join("[media]")).expect("копия медиа фикстуры");
+		copy_dir(&self.strings, &dir.join("[strings]")).expect("копия строк фикстуры");
+
+		let archive = dir.parent().unwrap_or(&dir).join(format!("{name}.pak"));
+
+		build_archive(&dir, &archive);
+
+		Self {
+			media: dir.join("[media]"),
+			strings: dir.join("[strings]"),
+			root: dir,
+			archive,
+		}
+	}
+
 	/// Каталоги и реестр файлов игры.
 	pub fn files(&self) -> GameFiles {
 		GameFiles::new(

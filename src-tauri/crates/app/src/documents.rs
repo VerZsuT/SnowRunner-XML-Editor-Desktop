@@ -8,7 +8,7 @@
 //! Файлы шаблонов _templates читаются через TemplateCache: один файл за время
 //! жизни реестра читается один раз, отсутствие файла тоже кэшируется.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use sxmle_domain::game::entities::Truck;
 use sxmle_domain::game::inherit;
 use sxmle_domain::game::templates::Templates;
 use sxmle_domain::xml::{
@@ -29,11 +30,12 @@ use thiserror::Error;
 use crate::action_baselines::ActionBaseline;
 use crate::actions::{self, ActionError, Crane, Trailer};
 use crate::defaults::FileDefaults;
-use crate::epf::{self, EpfError, EpfExportReport, EpfImportReport};
+use crate::epf::{self, EpfError, EpfExportReport, EpfImportReport, EpfScope};
 use crate::game::{GameError, GameFiles};
+use crate::graph::{self, SharedTracker};
 
 /// Вид документа игры: определяет каталог внутри classes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum DocumentKind {
 	/// Трак.
@@ -500,6 +502,19 @@ impl Documents {
 			.ok_or_else(|| DocumentError::NotFound(doc_id.to_owned()))
 	}
 
+	/// Модель трака из эффективного вида документа.
+	///
+	/// Читается вид, а не реальное дерево: таблица показывает унаследованные
+	/// по `_parent` и шаблонам значения.
+	pub fn truck(&self, doc_id: &str) -> Result<Truck, DocumentError> {
+		let document = self.get(doc_id)?;
+		let element = document.view().element("Truck").ok_or_else(|| {
+			GameError::NotFound(format!("{}: элемент Truck", document.info().archive_name))
+		})?;
+
+		Ok(Truck::read(element, document.templates()))
+	}
+
 	/// Открытые документы в порядке идентификаторов.
 	pub fn list(&self) -> Vec<DocumentInfo> {
 		let mut items: Vec<DocumentInfo> = self
@@ -877,47 +892,114 @@ impl Documents {
 		})
 	}
 
-	/// Экспортирует параметры документа в файл `.epf`.
-	pub fn export_epf(&self, doc_id: &str, path: &Path) -> Result<EpfExportReport, DocumentError> {
-		let document = self.get(doc_id)?;
-
-		ensure_vehicle(document)?;
-
-		Ok(epf::export(document.document(), document.info(), path)?)
-	}
-
-	/// Импортирует параметры из файла `.epf` в документ.
+	/// Экспортирует профиль документа вместе со связанными документами и
+	/// установленными аддонами в файл `.epf` 4.0.
 	///
-	/// Импорт меняет дерево целиком: версия документа растёт один раз, если
-	/// применён хотя бы один атрибут или действие.
-	pub fn import_epf(
+	/// Файл дополняется: чужие профили сохраняются, профиль этого автомобиля
+	/// заменяется выбранным составом. Пишутся только редактируемые поля.
+	pub fn export_epf(
 		&mut self,
+		files: &GameFiles,
 		doc_id: &str,
 		path: &Path,
+		scope: EpfScope,
+	) -> Result<EpfExportReport, DocumentError> {
+		ensure_vehicle(self.get(doc_id)?)?;
+
+		let main = self.get(doc_id)?.info().clone();
+		let graph::CollectedVehicle {
+			vehicle,
+			missing_related,
+			missing_addons,
+		} = graph::collect_vehicle(self, files, &main, scope)?;
+		let selectors = vehicle.data.len() as u32;
+		let attributes = vehicle
+			.data
+			.values()
+			.map(|values| values.len() as u32)
+			.sum();
+		let actions = vehicle.actions_data.len() as u32;
+		let related = vehicle.related.len() as u32;
+		let addons = vehicle.addons.len() as u32;
+		let mut file = epf::read_optional(path)?;
+
+		epf::merge(&mut file, vehicle, scope);
+		epf::write_file(path, &file)?;
+
+		Ok(EpfExportReport {
+			path: path.to_string_lossy().into_owned(),
+			selectors,
+			attributes,
+			actions,
+			related,
+			addons,
+			missing_related,
+			missing_addons,
+		})
+	}
+
+	/// Импортирует профиль документа из файла `.epf` в память.
+	///
+	/// Применяется только профиль этого автомобиля из всего файла. Граф
+	/// меняется, если выбран его раздел и в профиле есть записи; файлы на диск
+	/// не пишутся — сохранение остаётся отдельной командой.
+	pub fn import_epf(
+		&mut self,
+		files: &GameFiles,
+		doc_id: &str,
+		path: &Path,
+		scope: EpfScope,
+		shared: &mut SharedTracker,
 	) -> Result<EpfImportReport, DocumentError> {
-		let document = self
-			.items
-			.get_mut(doc_id)
-			.ok_or_else(|| DocumentError::NotFound(doc_id.to_owned()))?;
+		ensure_vehicle(self.get(doc_id)?)?;
 
-		ensure_vehicle(document)?;
+		let main = self.get(doc_id)?.info().clone();
+		let file = epf::read(path)?;
+		let info = epf::info_for(&main);
+		let vehicle = file
+			.vehicles
+			.iter()
+			.find(|vehicle| vehicle.info == info)
+			.ok_or_else(|| EpfError::Missing(epf::entry_key(&info)))?;
+		let applied = graph::apply_vehicle(self, files, &main, vehicle, scope, shared)?;
+		let changed: BTreeMap<&str, &epf::EpfDocumentReport> = applied
+			.reports
+			.iter()
+			.map(|report| (report.info.doc_id.as_str(), report))
+			.collect();
+		// В отчёте — все документы графа: слой команд закрывает их и решает,
+		// какие сохранять; изменённые отличаются ненулевыми счётчиками.
+		let documents = applied
+			.documents
+			.iter()
+			.map(|info| {
+				let (attributes, actions) = changed
+					.get(info.doc_id.as_str())
+					.map_or((0, 0), |report| (report.attributes, report.actions));
 
-		let info = document.info.clone();
-		let mut report = epf::import(&mut document.document, &info, path)?;
+				epf::EpfDocumentReport {
+					info: info.clone(),
+					attributes,
+					actions,
+				}
+			})
+			.collect();
 
-		if report.attributes > 0 || report.actions > 0 {
-			document.rebuild_view();
-
-			let result = document.mutated("/Truck", None);
-
-			report.revision = result.revision;
-			report.dirty = result.dirty;
-		} else {
-			report.revision = document.info.revision;
-			report.dirty = document.info.dirty;
-		}
-
-		Ok(report)
+		Ok(EpfImportReport {
+			path: path.to_string_lossy().into_owned(),
+			attributes: applied.attributes,
+			actions: applied.actions,
+			skipped: applied.skipped,
+			related: applied.related,
+			addons: applied.addons,
+			missing_related: applied.missing_related,
+			missing_addons: applied.missing_addons,
+			shared: applied.shared,
+			overridden: applied.overridden,
+			revision: applied.revision,
+			dirty: applied.dirty,
+			documents,
+		})
 	}
 
 	/// Сохраняет документ в форматированном виде в исходной кодировке.

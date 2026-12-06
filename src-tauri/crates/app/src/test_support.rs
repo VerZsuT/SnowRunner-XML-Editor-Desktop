@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::game::{GameDirs, GameFiles};
+
 /// Уникальный пустой каталог теста; повторный запуск очищает его.
 pub(crate) fn temp_dir(prefix: &str) -> PathBuf {
 	static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -14,6 +16,58 @@ pub(crate) fn temp_dir(prefix: &str) -> PathBuf {
 	fs::create_dir_all(&dir).unwrap();
 
 	dir
+}
+
+/// Временное дерево игры для юнит-тестов сценариев `.epf` и графа.
+pub(crate) struct TestGame {
+	/// Корень дерева: от него считаются имена записей архива.
+	pub(crate) root: PathBuf,
+}
+
+impl TestGame {
+	/// Пустое дерево с каталогами игры.
+	pub(crate) fn new(prefix: &str) -> Self {
+		let root = temp_dir(prefix);
+
+		fs::create_dir_all(root.join("[media]/classes/trucks")).unwrap();
+		fs::create_dir_all(root.join("[media]/_templates")).unwrap();
+		fs::create_dir_all(root.join("mods")).unwrap();
+
+		Self { root }
+	}
+
+	/// Файлы игры поверх дерева.
+	pub(crate) fn files(&self) -> GameFiles {
+		GameFiles::new(
+			GameDirs {
+				root: self.root.clone(),
+				classes: self.root.join("[media]/classes"),
+				templates: self.root.join("[media]/_templates"),
+				dlc: self.root.join("[media]/_dlc"),
+				mods: self.root.join("mods"),
+			},
+			None,
+		)
+	}
+
+	/// Путь XML-файла внутри `[media]/classes`.
+	pub(crate) fn path(&self, folder: &str, name: &str) -> PathBuf {
+		self.root
+			.join("[media]/classes")
+			.join(folder)
+			.join(format!("{name}.xml"))
+	}
+
+	/// Пишет XML-файл внутри `[media]/classes`.
+	pub(crate) fn write(&self, folder: &str, name: &str, source: &str) {
+		let path = self.path(folder, name);
+
+		if let Some(parent) = path.parent() {
+			fs::create_dir_all(parent).unwrap();
+		}
+
+		fs::write(path, source).unwrap();
+	}
 }
 
 /// Записать little-endian u16.

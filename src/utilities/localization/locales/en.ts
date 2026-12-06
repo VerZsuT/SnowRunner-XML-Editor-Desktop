@@ -47,7 +47,8 @@ export const en: Locale = {
 		resetActionsCount: 'Actions restored: {}',
 		resetActionsSkipped: 'Actions not restored: {}',
 		cancel: 'Cancel',
-		close: 'Close'
+		close: 'Close',
+		transfer: 'Import/Export'
 	},
 
 	welcome: {
@@ -110,6 +111,8 @@ export const en: Locale = {
 		refresh: 'Re-reading the archive',
 		update: 'Updating the archive',
 		save: 'Saving documents',
+		importEpf: 'Importing parameters',
+		exportEpf: 'Exporting parameters',
 		sync: 'Syncing mods',
 		recovery: 'Restoring parameters',
 		archive: 'Building the archive…',
@@ -457,6 +460,56 @@ export const en: Locale = {
 			'The portable version is shipped as a .zip archive',
 			'Windows 10 or 11 (x64) and WebView2 are required'
 		]
+	},
+
+	/** `.epf` import and export. */
+	epf: {
+		title: 'Import and export',
+		import: 'Import',
+		export: 'Export',
+		importHint: 'Choose .epf files',
+		exportHint: 'Save to a single .epf file',
+		importTitle: 'Import from .epf',
+		exportTitle: 'Export to .epf',
+		main: 'Main file',
+		mainHint: 'Editable truck or trailer parameters',
+		related: 'Related documents',
+		relatedHint: 'Engines, gearboxes, suspensions, winches and wheels',
+		addons: 'Addons',
+		addonsHint: 'Installed truck addons',
+		actions: 'Actions',
+		actionsHint: 'Cranes, trailers and the Bandit crane',
+		needChoice: 'Select at least one data section',
+		chooseFiles: 'Choose files',
+		fileErrors: 'Failed to read .epf files',
+		noEntries: 'No entries in the selected files',
+		missing: 'Not in the archive',
+		noData: 'No data',
+		source: 'From:',
+		attributes: 'attrs',
+		relatedCount: 'related',
+		addonsCount: 'addons',
+		selected: 'Selected: {}',
+		selectAll: 'Select all',
+		clearAll: 'Clear selection',
+		importAction: 'Import',
+		exportAction: 'Export',
+		imported: 'Vehicles imported: {}. Attributes: {} (related: {}, addons: {}), actions: {}.',
+		exported: 'Vehicles exported: {}. Attributes: {} (related: {}, addons: {}).',
+		unchanged: 'No changes: the values already match',
+		backup: 'Archive copy created: {}',
+		failures: 'Errors',
+		saving: 'Saving documents and building the archive…',
+		shared: 'Skipped older shared related file records: {}',
+		overridden: 'Shared related files overwritten by newer records: {}',
+		exportedAt: 'export: {}',
+		missingRelated: 'Related documents not found: {}',
+		missingAddons: 'Addons not found: {}',
+		legacy: 'File {}: version 3.0 — only the main file is applied',
+		cancel: 'Cancel',
+		close: 'Close',
+		back: 'Back',
+		exportDefault: 'SnowRunner'
 	},
 
 	dictionaries: {

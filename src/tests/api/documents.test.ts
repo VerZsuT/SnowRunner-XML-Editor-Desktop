@@ -1,7 +1,10 @@
 import type { DocumentClient } from '@/api/documents'
 import { DocumentSession } from '@/api/documents'
-import type { ActionResetReport, DefaultsReport, DocumentInfo, EpfExportReport, EpfImportReport, MutationResult } from '@/api/bindings'
+import type { ActionResetReport, DefaultsReport, DocumentInfo, EpfExportReport, EpfImportReport, EpfScope, MutationResult } from '@/api/bindings'
 import { describe, expect, it, vi } from 'vitest'
+
+/** Состав данных `.epf` для вызовов. */
+const SCOPE: EpfScope = { main: true, related: false, addons: true, actions: false }
 
 /** Сведения об открытом документе. */
 function info(revision = 0, dirty = false): DocumentInfo {
@@ -49,12 +52,35 @@ function actionReport(): ActionResetReport {
 
 /** Отчёт об экспорте. */
 function exportReport(): EpfExportReport {
-	return { path: 'truck.epf', selectors: 1, attributes: 2, actions: 0 }
+	return {
+		path: 'truck.epf',
+		selectors: 1,
+		attributes: 2,
+		actions: 0,
+		related: 0,
+		addons: 0,
+		missingRelated: 0,
+		missingAddons: 0
+	}
 }
 
 /** Отчёт об импорте. */
-function importReport(revision: number): EpfImportReport {
-	return { path: 'truck.epf', attributes: 2, actions: 0, skipped: 0, revision, dirty: true }
+function importReport(revision: number, dirty = true): EpfImportReport {
+	return {
+		path: 'truck.epf',
+		attributes: 2,
+		actions: 0,
+		skipped: 0,
+		related: 0,
+		addons: 0,
+		missingRelated: 0,
+		missingAddons: 0,
+		shared: 0,
+		overridden: 0,
+		revision,
+		dirty,
+		documents: []
+	}
 }
 
 /** Клиент команд с подставными ответами. */
@@ -277,14 +303,14 @@ describe('DocumentSession', () => {
 
 		expect(listener).toHaveBeenCalledTimes(1)
 	})
-	it('экспортирует параметры через клиент', async () => {
+	it('экспортирует параметры с составом через клиент', async () => {
 		const exportEpf = vi.fn(async () => exportReport())
 		const client = createClient({ exportEpf })
 		const session = new DocumentSession(info(), client)
 
-		const report = await session.exportEpf('truck.epf')
+		const report = await session.exportEpf('truck.epf', SCOPE)
 
-		expect(exportEpf).toHaveBeenCalledWith('doc-1', 'truck.epf')
+		expect(exportEpf).toHaveBeenCalledWith('doc-1', 'truck.epf', SCOPE)
 		expect(report.attributes).toBe(2)
 		expect(session.dirty).toBe(false)
 	})
@@ -294,11 +320,37 @@ describe('DocumentSession', () => {
 		const client = createClient({ importEpf })
 		const session = new DocumentSession(info(), client)
 
-		await session.importEpf('truck.epf')
+		await session.importEpf('truck.epf', SCOPE)
 
-		expect(importEpf).toHaveBeenCalledWith('doc-1', 'truck.epf')
+		expect(importEpf).toHaveBeenCalledWith('doc-1', 'truck.epf', SCOPE, false)
 		expect(session.revision).toBe(3)
 		expect(session.dirty).toBe(true)
+	})
+
+	it('импорт с сохранением передаёт save и берёт чистое состояние из отчёта', async () => {
+		const importEpf = vi.fn(async () => importReport(5, false))
+		const client = createClient({ importEpf })
+		const session = new DocumentSession(info(1, true), client)
+
+		const report = await session.importEpf('truck.epf', SCOPE, true)
+
+		expect(importEpf).toHaveBeenCalledWith('doc-1', 'truck.epf', SCOPE, true)
+		expect(report.dirty).toBe(false)
+		expect(session.revision).toBe(5)
+		expect(session.dirty).toBe(false)
+	})
+
+	it('синхронизирует версию без дерева и оповещает подписчиков', () => {
+		const session = new DocumentSession(info(2, true), createClient())
+		const listener = vi.fn()
+		const unsubscribe = session.subscribe(listener)
+
+		session.sync({ revision: 9, dirty: false })
+		unsubscribe()
+
+		expect(session.revision).toBe(9)
+		expect(session.dirty).toBe(false)
+		expect(listener).toHaveBeenCalledTimes(1)
 	})
 
 	it('импорт выполняется после предыдущей правки', async () => {
@@ -307,9 +359,9 @@ describe('DocumentSession', () => {
 		const session = new DocumentSession(info(), client)
 
 		await session.setAttr({ name: 'A', selector: '/Truck', attrType: 'string', label: null, desc: null, limit: null, step: null, areas: null, options: null }, 'value')
-		await session.importEpf('truck.epf')
+		await session.importEpf('truck.epf', SCOPE)
 
-		expect(importEpf).toHaveBeenCalledWith('doc-1', 'truck.epf')
+		expect(importEpf).toHaveBeenCalledWith('doc-1', 'truck.epf', SCOPE, false)
 		expect(session.revision).toBe(4)
 	})
 })

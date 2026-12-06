@@ -1,0 +1,23 @@
+.epf-scope-options {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	margin: 4px 0 12px;
+}
+
+.epf-scope-option {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.epf-scope-hint {
+	display: block;
+	padding-left: 24px;
+	font-size: 12px;
+}
+
+.epf-scope-note {
+	display: block;
+	font-size: 12px;
+}

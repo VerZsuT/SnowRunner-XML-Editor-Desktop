@@ -1,7 +1,9 @@
-import { AppstoreOutlined, FilterOutlined, MenuOutlined } from '@ant-design/icons'
+import { AppstoreOutlined, FilterOutlined, MenuOutlined, SwapOutlined } from '@ant-design/icons'
 import { LOCALES } from '@/utilities/localization'
 import { isArchiveChanged, isConflict, unpackInitial } from '@/api/archive'
-import type { GameTexts, VehicleFile } from '@/api/bindings'
+import type { EpfScope, GameTexts, VehicleFile } from '@/api/bindings'
+import type { EpfTransferClient } from '@/api/epf'
+import { epfTransferClient } from '@/api/epf'
 import type { UserLists } from '@/api/lists'
 import { loadUserLists, toggleFavorite as toggleFavoriteFile, unmarkEdited } from '@/api/lists'
 import { describeProgress } from '@/api/operations'
@@ -11,16 +13,18 @@ import { applyConfig, fromConfigDto, useConfig } from '@/config'
 import type { VehicleCategory } from '@/api/vehicles'
 import { listVehicles } from '@/api/vehicles'
 import { useArchiveGuard } from '@/components/archive-guard'
+import { EpfScopeDialog } from '@/components/epf-scope'
 import { Header } from '@/components/header'
 import { OperationProgressModal, useOperationProgress } from '@/components/operation-progress'
 import { open } from '@tauri-apps/plugin-dialog'
 import { formatString } from '@/utilities/strings'
 import { waitMinimum } from '@/utilities/timing'
 import { App as AntApp, Button, Empty, Input, Select, Tooltip } from 'antd'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { VehicleActions, VehicleTarget } from './actions'
 import { vehicleActions } from './actions'
 import { cachedVehicles, invalidateVehicles, loadVehiclesCached } from './catalog'
+import { EpfTransferModal } from './components/epf-transfer'
 import type { ModsClient } from './components/mods-modal'
 import { ModsModal } from './components/mods-modal'
 import { ListsSkeleton } from './components/skeleton'
@@ -33,6 +37,18 @@ import './lists.scss'
 
 /** Минимальное время показа окна импорта: короткая запись не должна мигать. */
 const IMPORT_MODAL_MIN_MS = 500
+
+/** Состав данных `.epf` по умолчанию: переносятся все разделы. */
+const DEFAULT_EPF_SCOPE: EpfScope = { main: true, related: true, addons: true, actions: true }
+
+/** Одиночное действие обмена из контекстного меню: ждёт подтверждения состава. */
+interface EpfTarget {
+	/** Файл, над которым выполняется действие. */
+	file: VehicleFile
+
+	/** Действие: импорт или экспорт. */
+	action: 'import' | 'export'
+}
 
 /** Параметры страницы списков. */
 export interface ListsPageProps {
@@ -65,6 +81,9 @@ export interface ListsPageProps {
 
 	/** Клиент управления модами: подменяется в тестах. */
 	mods?: ModsClient
+
+	/** Клиент массового обмена `.epf`: подменяется в тестах. */
+	transfer?: EpfTransferClient
 }
 
 /** Страница списков траков и прицепов. */
@@ -78,13 +97,15 @@ export function ListsPage({
 	texts: loadTexts = loadGameTexts,
 	active = true,
 	filesRevision = 0,
-	mods
+	mods,
+	transfer = epfTransferClient
 }: ListsPageProps) {
 	const { message, modal } = AntApp.useApp()
 	const { reportChanged } = useArchiveGuard()
 	const ui = useConfig()
 	// Тексты читаются из состояния: смена языка видна без перезагрузки окна.
 	const texts = LOCALES[ui.lang].lists
+	const epfTexts = LOCALES[ui.lang].epf
 	const modsTexts = LOCALES[ui.lang].setup
 	const operations = LOCALES[ui.lang].operations
 	const importProgress = useOperationProgress(['saveDocuments'])
@@ -98,6 +119,10 @@ export function ListsPage({
 	const [mode, setMode] = useState<ListMode>('cards')
 	const [filtersOpen, setFiltersOpen] = useState(true)
 	const [modsOpen, setModsOpen] = useState(false)
+	const [transferOpen, setTransferOpen] = useState(false)
+	// Одиночный обмен из правого клика: сначала диалог состава, затем файл.
+	const [epfTarget, setEpfTarget] = useState<EpfTarget | null>(null)
+	const [epfScope, setEpfScope] = useState<EpfScope>({ ...DEFAULT_EPF_SCOPE })
 	const [files, setFiles] = useState<VehicleFile[] | null>(() => {
 		const cached = cachedVehicles(load, 'trucks')
 
@@ -204,6 +229,12 @@ export function ListsPage({
 		[edited, favorites, files, gameTexts, search, source, truckType]
 	)
 	const hasMods = files?.some(file => file.modName !== null) ?? false
+	// Модалке обмена нужны оба списка: вкладки категорий и сопоставление записей.
+	// Кэш общий с основным списком, после импорта он сбрасывается.
+	const transferLoad = useCallback(
+		(target: VehicleCategory) => loadVehiclesCached(load, target),
+		[load]
+	)
 
 	const categories = [
 		{ label: texts.trucksCategory, value: 'trucks' },
@@ -321,9 +352,40 @@ export function ListsPage({
 		}
 	}
 
-	async function exportFile(file: VehicleFile) {
+	/** Открывает диалог состава для одиночного экспорта файла. */
+	function requestExport(file: VehicleFile) {
+		setEpfScope({ ...DEFAULT_EPF_SCOPE })
+		setEpfTarget({ file, action: 'export' })
+	}
+
+	/** Открывает диалог состава для одиночного импорта файла. */
+	function requestImport(file: VehicleFile) {
+		setEpfScope({ ...DEFAULT_EPF_SCOPE })
+		setEpfTarget({ file, action: 'import' })
+	}
+
+	/** Подтверждение состава: системный диалог файла и операция. */
+	function confirmScope() {
+		const target = epfTarget
+
+		if (!target) {
+			return
+		}
+
+		const scope = epfScope
+
+		setEpfTarget(null)
+
+		if (target.action === 'export') {
+			void exportFile(target.file, scope)
+		} else {
+			void importFile(target.file, scope)
+		}
+	}
+
+	async function exportFile(file: VehicleFile, scope: EpfScope) {
 		try {
-			const count = await actions.export(target(file))
+			const count = await actions.export(target(file), scope)
 
 			if (count !== null) {
 				message.success(formatString(texts.exported, String(count)))
@@ -333,11 +395,11 @@ export function ListsPage({
 		}
 	}
 
-	async function importFile(file: VehicleFile) {
+	async function importFile(file: VehicleFile, scope: EpfScope) {
 		importStarted.current = 0
 
 		try {
-			const count = await actions.import(target(file), () => {
+			const count = await actions.import(target(file), scope, () => {
 				importStarted.current = Date.now()
 				importProgress.reset()
 				setImporting(true)
@@ -422,6 +484,15 @@ export function ListsPage({
 				text={texts.title}
 				extra={(
 					<>
+						<Tooltip title={texts.transfer}>
+							<Button
+								aria-label="transfer"
+								type="text"
+								shape="circle"
+								icon={<SwapOutlined />}
+								onClick={() => setTransferOpen(true)}
+							/>
+						</Tooltip>
 						<Tooltip title={texts.filtersToggle}>
 							<Button
 								aria-label="filters"
@@ -536,8 +607,8 @@ export function ListsPage({
 										texts={texts}
 										onOpen={() => onOpen(file.name, category === 'trailers' ? 'trailer' : 'truck', file.modName)}
 										onToggleFavorite={() => void toggleFavorite(file.name)}
-										onExport={() => void exportFile(file)}
-										onImport={() => void importFile(file)}
+										onExport={() => requestExport(file)}
+										onImport={() => requestImport(file)}
 										onReset={() => resetFile(file)}
 									/>
 								))}
@@ -564,6 +635,37 @@ export function ListsPage({
 				onClose={() => setModsOpen(false)}
 				onChanged={modsChanged}
 				client={mods}
+			/>
+			<EpfTransferModal
+				open={transferOpen}
+				category={category}
+				load={transferLoad}
+				gameTexts={gameTexts}
+				texts={texts}
+				epf={epfTexts}
+				operations={operations}
+				client={transfer}
+				onClose={() => setTransferOpen(false)}
+				onImported={imported => {
+					// Импорт мог затронуть обе категории: сбрасываем их кэш по списку.
+					for (const item of imported) {
+						invalidateVehicles(load, item)
+					}
+
+					setReload(value => value + 1)
+				}}
+				onArchiveChanged={reportChanged}
+			/>
+			<EpfScopeDialog
+				open={epfTarget !== null}
+				title={epfTarget?.action === 'import' ? epfTexts.importTitle : epfTexts.exportTitle}
+				texts={epfTexts}
+				scope={epfScope}
+				onScopeChange={setEpfScope}
+				okText={epfTarget?.action === 'import' ? epfTexts.importAction : epfTexts.exportAction}
+				cancelText={epfTexts.cancel}
+				onOk={confirmScope}
+				onCancel={() => setEpfTarget(null)}
 			/>
 		</div>
 	)

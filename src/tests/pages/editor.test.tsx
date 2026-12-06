@@ -5,7 +5,7 @@ import { registerConfig } from '@/config'
 import { EditorPage } from '@/pages/editor'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { App as AntApp } from 'antd'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -49,6 +49,45 @@ function actionReport(overrides: Partial<ActionResetReport> = {}): ActionResetRe
 		changed: 0,
 		skipped: [],
 		hasBaseline: true,
+		...overrides
+	}
+}
+
+/** Состав данных `.epf` по умолчанию: все разделы включены. */
+const DEFAULT_SCOPE = { main: true, related: true, addons: true, actions: true }
+
+/** Сведения об открытом документе. */
+function documentInfo(overrides: Record<string, unknown> = {}) {
+	return {
+		docId: 'doc-1',
+		kind: 'truck' as const,
+		name: 'ank_mk38',
+		path: 'ank_mk38.xml',
+		archiveName: 'ank_mk38.xml',
+		dlc: null,
+		modName: null,
+		revision: 0,
+		dirty: false,
+		...overrides
+	}
+}
+
+/** Отчёт импорта `.epf` с затронутыми документами. */
+function importReport(overrides: Record<string, unknown> = {}) {
+	return {
+		path: 'ank_mk38.epf',
+		attributes: 2,
+		actions: 1,
+		skipped: 0,
+		related: 1,
+		addons: 0,
+		missingRelated: 0,
+		missingAddons: 0,
+		shared: 0,
+		overridden: 0,
+		revision: 1,
+		dirty: true,
+		documents: [],
 		...overrides
 	}
 }
@@ -423,7 +462,16 @@ describe('EditorPage', () => {
 	})
 
 	it('экспортирует параметры в .epf', async () => {
-		const exportEpf = vi.fn(async () => ({ path: 'ank_mk38.epf', selectors: 1, attributes: 2, actions: 0 }))
+		const exportEpf = vi.fn(async () => ({
+			path: 'ank_mk38.epf',
+			selectors: 1,
+			attributes: 2,
+			actions: 0,
+			related: 0,
+			addons: 0,
+			missingRelated: 0,
+			missingAddons: 0
+		}))
 		const document = { ...client(), exportEpf } as unknown as DocumentClient
 
 		vi.mocked(save).mockResolvedValue('ank_mk38.epf')
@@ -438,12 +486,60 @@ describe('EditorPage', () => {
 		await userEvent.click(screen.getByLabelText('editor-menu'))
 		await userEvent.click(await screen.findByText('Экспорт параметров'))
 
-		await waitFor(() => expect(exportEpf).toHaveBeenCalledWith('doc-1', 'ank_mk38.epf'))
-		expect(await screen.findByText('Экспортировано атрибутов: 2')).toBeInTheDocument()
+		const dialog = await screen.findByRole('dialog')
+
+		expect(within(dialog).getByText('Экспорт в .epf')).toBeInTheDocument()
+
+		await userEvent.click(within(dialog).getByRole('button', { name: 'Экспортировать' }))
+
+		await waitFor(() => expect(exportEpf).toHaveBeenCalledWith('doc-1', 'ank_mk38.epf', DEFAULT_SCOPE))
+		expect(await screen.findByText('Экспортировано автомобилей: 1. Атрибутов: 2 (связанных: 0, аддонов: 0).'))
+			.toBeInTheDocument()
+	})
+
+	it('передаёт снятые разделы состава при экспорте', async () => {
+		const exportEpf = vi.fn(async () => ({
+			path: 'ank_mk38.epf',
+			selectors: 1,
+			attributes: 2,
+			actions: 0,
+			related: 0,
+			addons: 0,
+			missingRelated: 0,
+			missingAddons: 0
+		}))
+		const document = { ...client(), exportEpf } as unknown as DocumentClient
+
+		vi.mocked(save).mockResolvedValue('ank_mk38.epf')
+
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={document} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		await userEvent.click(screen.getByLabelText('editor-menu'))
+		await userEvent.click(await screen.findByText('Экспорт параметров'))
+
+		const dialog = await screen.findByRole('dialog')
+
+		await userEvent.click(within(dialog).getByRole('checkbox', { name: 'Действия' }))
+		await userEvent.click(within(dialog).getByRole('button', { name: 'Экспортировать' }))
+
+		await waitFor(() => expect(exportEpf).toHaveBeenCalledWith(
+			'doc-1',
+			'ank_mk38.epf',
+			{ main: true, related: true, addons: true, actions: false }
+		))
 	})
 
 	it('импортирует параметры из .epf без сохранения', async () => {
-		const importEpf = vi.fn(async () => ({ path: 'ank_mk38.epf', attributes: 2, actions: 1, skipped: 0, revision: 1, dirty: true }))
+		const importEpf = vi.fn(async () => importReport({
+			documents: [
+				{ info: documentInfo({ revision: 5, dirty: true }), attributes: 2, actions: 1 }
+			]
+		}))
 		const document = { ...client(), importEpf } as unknown as DocumentClient
 
 		vi.mocked(open).mockResolvedValue('ank_mk38.epf')
@@ -458,11 +554,88 @@ describe('EditorPage', () => {
 		await userEvent.click(screen.getByLabelText('editor-menu'))
 		await userEvent.click(await screen.findByText('Импорт параметров'))
 
-		await waitFor(() => expect(importEpf).toHaveBeenCalledWith('doc-1', 'ank_mk38.epf'))
+		const dialog = await screen.findByRole('dialog')
+
+		expect(within(dialog).getByText('Импорт из .epf')).toBeInTheDocument()
+
+		await userEvent.click(within(dialog).getByRole('button', { name: 'Импортировать' }))
+
+		await waitFor(() => expect(importEpf).toHaveBeenCalledWith(
+			'doc-1',
+			'ank_mk38.epf',
+			DEFAULT_SCOPE,
+			false
+		))
 		expect(document.saveAll).not.toHaveBeenCalled()
 		expect(await screen.findByLabelText('unsaved')).toBeInTheDocument()
-		expect(await screen.findByText('Импортировано атрибутов: 2. Не забудьте сохранить изменения'))
-			.toBeInTheDocument()
+		expect(await screen.findByText(
+			'Импортировано автомобилей: 1. Атрибутов: 2 (связанных: 1, аддонов: 0), действий: 1.'
+		)).toBeInTheDocument()
+	})
+
+	it('синхронизирует версии и скрытые документы после импорта', async () => {
+		const importEpf = vi.fn(async () => importReport({
+			documents: [
+				{ info: documentInfo({ revision: 5, dirty: false }), attributes: 2, actions: 0 },
+				{
+					info: documentInfo({
+						docId: 'doc-addon',
+						kind: 'addon',
+						name: 'addon',
+						path: 'addon.xml',
+						archiveName: 'addon.xml',
+						revision: 3,
+						dirty: true
+					}),
+					attributes: 1,
+					actions: 0
+				}
+			]
+		}))
+		const setAttr = vi.fn(async () => ({
+			docId: 'doc-1',
+			revision: 6,
+			selector: '/Truck/GameData',
+			value: null,
+			dirty: true
+		}))
+		const document = { ...client(), importEpf, setAttr } as unknown as DocumentClient
+
+		vi.mocked(open).mockResolvedValue('ank_mk38.epf')
+
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={document} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		await userEvent.click(screen.getByLabelText('editor-menu'))
+		await userEvent.click(await screen.findByText('Импорт параметров'))
+
+		const dialog = await screen.findByRole('dialog')
+
+		await userEvent.click(within(dialog).getByRole('button', { name: 'Импортировать' }))
+
+		// Скрытый импортом аддон учитывается в dirty и сохранении.
+		expect(await screen.findByLabelText('unsaved')).toBeInTheDocument()
+
+		await userEvent.click(screen.getByRole('button', { name: 'save' }))
+
+		await waitFor(() => expect(document.saveAll).toHaveBeenCalledWith(true))
+		await waitFor(() => expect(document.close).toHaveBeenCalledWith('doc-addon', true))
+
+		// Версия показанного документа обновлена: правка идёт с revision импорта.
+		await userEvent.click(await screen.findByRole('button', { name: 'Разблокировка' }))
+		fireEvent.contextMenu(screen.getByRole('button', { name: 'Разблокировка' }))
+		fireEvent.click(await screen.findByText('Сбросить "Разблокировка"'))
+
+		await waitFor(() => expect(setAttr).toHaveBeenCalled())
+		// Первая правка после импорта использует версию из отчёта, а не старую.
+		const first = setAttr.mock.calls[0] as unknown as [string, number]
+
+		expect(first[0]).toBe('doc-1')
+		expect(first[1]).toBe(5)
 	})
 
 	it('сбрасывает документ и показывает число полей', async () => {

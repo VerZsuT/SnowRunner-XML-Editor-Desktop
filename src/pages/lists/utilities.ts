@@ -197,6 +197,20 @@ function matchesSearch(file: VehicleFile, tokens: string[], label: string): bool
 }
 
 /**
+ * Подходит ли файл поисковому запросу списка.
+ *
+ * Общая функция для основного списка и модалки импорта/экспорта: правила
+ * поиска у них одинаковые, но фильтры независимые.
+ * @param file Файл автомобиля.
+ * @param search Строка поиска.
+ * @param label Название для человека.
+ * @returns Подходит ли файл запросу.
+ */
+export function matchesVehicleSearch(file: VehicleFile, search: string, label: string): boolean {
+	return matchesSearch(file, searchTokens(search), label)
+}
+
+/**
  * Источник файла: мод, DLC или основная игра.
  * @param file Файл автомобиля.
  * @returns Источник файла.

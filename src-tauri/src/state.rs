@@ -319,6 +319,8 @@ mod tests {
 			OperationKind::SyncMods,
 			OperationKind::Recovery,
 			OperationKind::LegacyImport,
+			OperationKind::ImportEpf,
+			OperationKind::ExportEpf,
 		] {
 			let control = OperationControl::default();
 			let _guard = control.try_start(kind).expect("старт");

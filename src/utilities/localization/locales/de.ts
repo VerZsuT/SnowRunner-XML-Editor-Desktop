@@ -47,7 +47,8 @@ export const de: Locale = {
 		resetActionsCount: 'Aktionen zurückgesetzt: {}',
 		resetActionsSkipped: 'Aktionen nicht zurückgesetzt: {}',
 		cancel: 'Abbrechen',
-		close: 'Schließen'
+		close: 'Schließen',
+		transfer: 'Import/Export'
 	},
 
 	welcome: {
@@ -110,6 +111,8 @@ export const de: Locale = {
 		refresh: 'Archiv wird neu eingelesen',
 		update: 'Archiv wird aktualisiert',
 		save: 'Dokumente werden gespeichert',
+		importEpf: 'Parameter werden importiert',
+		exportEpf: 'Parameter werden exportiert',
 		sync: 'Mods werden synchronisiert',
 		recovery: 'Parameter werden wiederhergestellt',
 		archive: 'Archiv wird erstellt…',
@@ -457,6 +460,56 @@ export const de: Locale = {
 			'Die portable Version wird als .zip-Archiv geliefert',
 			'Erfordert Windows 10 oder 11 (x64) und WebView2'
 		]
+	},
+
+	/** Import und Export von `.epf`. */
+	epf: {
+		title: 'Import und Export',
+		import: 'Import',
+		export: 'Export',
+		importHint: '.epf-Dateien auswählen',
+		exportHint: 'In eine einzelne .epf-Datei speichern',
+		importTitle: 'Import aus .epf',
+		exportTitle: 'Export nach .epf',
+		main: 'Hauptdatei',
+		mainHint: 'Bearbeitbare LKW- oder Anhängerparameter',
+		related: 'Verbundene Dokumente',
+		relatedHint: 'Motoren, Getriebe, Federungen, Seilwinden und Räder',
+		addons: 'Addons',
+		addonsHint: 'Installierte Addons des LKW',
+		actions: 'Aktionen',
+		actionsHint: 'Kräne, Anhänger und der Bananen-Kran',
+		needChoice: 'Wählen Sie mindestens einen Datenbereich',
+		chooseFiles: 'Dateien auswählen',
+		fileErrors: '.epf-Dateien konnten nicht gelesen werden',
+		noEntries: 'In den ausgewählten Dateien gibt es keine Einträge',
+		missing: 'Nicht im Archiv',
+		noData: 'Keine Daten',
+		source: 'Aus:',
+		attributes: 'Attr.',
+		relatedCount: 'verb.',
+		addonsCount: 'Addons',
+		selected: 'Ausgewählt: {}',
+		selectAll: 'Alle auswählen',
+		clearAll: 'Auswahl aufheben',
+		importAction: 'Importieren',
+		exportAction: 'Exportieren',
+		imported: 'Importierte Fahrzeuge: {}. Attribute: {} (verbunden: {}, Addons: {}), Aktionen: {}.',
+		exported: 'Exportierte Fahrzeuge: {}. Attribute: {} (verbunden: {}, Addons: {}).',
+		unchanged: 'Keine Änderungen: Die Werte stimmen bereits überein',
+		backup: 'Archivkopie erstellt: {}',
+		failures: 'Fehler',
+		saving: 'Dokumente werden gespeichert und das Archiv wird erstellt…',
+		shared: 'Ältere Aufzeichnungen gemeinsamer verbundener Dateien übersprungen: {}',
+		overridden: 'Gemeinsame verbundene Dateien durch neuere Aufzeichnungen überschrieben: {}',
+		exportedAt: 'Export: {}',
+		missingRelated: 'Verbundene Dokumente nicht gefunden: {}',
+		missingAddons: 'Addons nicht gefunden: {}',
+		legacy: 'Datei {}: Version 3.0 — nur die Hauptdatei wird angewendet',
+		cancel: 'Abbrechen',
+		close: 'Schließen',
+		back: 'Zurück',
+		exportDefault: 'SnowRunner'
 	},
 
 	dictionaries: {

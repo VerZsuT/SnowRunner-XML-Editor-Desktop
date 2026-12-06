@@ -1,4 +1,5 @@
 <TruckAddon IsChassisFullOcclusion="true">
+	<TruckData FuelCapacity="50" />
 	<PhysicsModel Mesh="trucks/addons/ank_mk38_sideboard_2">
 		<Body Mass="600">
 			<Constraint Type="Rigid" />

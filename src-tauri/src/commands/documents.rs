@@ -402,19 +402,12 @@ pub async fn save_document(
 		.operation()
 		.try_start(OperationKind::SaveDocuments)
 		.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?;
+	let saved = persist_documents(&app, &state, vec![info], OperationKind::SaveDocuments).await?;
 
-	ensure_initial_unchanged(&state, std::slice::from_ref(&info))?;
-
-	// Снимок старого файла читается до записи: иначе на диске уже новое дерево.
-	let snapshots = snapshots(&state, std::slice::from_ref(&info));
-	let saved = state.documents().save(&doc_id)?;
-
-	save_journal(&state, &snapshots)?;
-	mark_edited(&state, std::slice::from_ref(&saved))?;
-
-	update_archives(&app, &state, vec![info]).await?;
-
-	Ok(saved)
+	saved
+		.into_iter()
+		.next()
+		.ok_or_else(|| CommandError::conflict("документ не изменён: сохранять нечего"))
 }
 
 /// Сохраняет все изменённые документы и сразу обновляет их архивы.
@@ -433,29 +426,78 @@ pub async fn save_all_documents(
 		.operation()
 		.try_start(OperationKind::SaveDocuments)
 		.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?;
-	// Без правок при force архив всё равно пересобирается: проверяем все документы.
+	// При force проверяются все открытые документы: архив пересобирается и без правок.
 	let checked = if force {
 		state.documents().list()
 	} else {
 		state.documents().dirty()
 	};
-
-	ensure_initial_unchanged(&state, &checked)?;
-
-	let dirty = state.documents().dirty();
-	let snapshots = snapshots(&state, &dirty);
-	let saved = state.documents().save_all()?;
-
-	save_journal(&state, &snapshots)?;
-	mark_edited(&state, &saved)?;
+	let saved =
+		persist_documents(&app, &state, checked.clone(), OperationKind::SaveDocuments).await?;
 
 	if saved.is_empty() && !force {
 		return Ok(saved);
 	}
 
-	let documents = state.documents().list();
+	// Правок нет, но force: архив всё равно пересобирается.
+	if force && saved.is_empty() {
+		ensure_initial_unchanged(&state, &checked)?;
+		update_archives(&app, &state, checked, OperationKind::SaveDocuments).await?;
+	}
 
-	update_archives(&app, &state, documents).await?;
+	Ok(saved)
+}
+
+/// Сохраняет перечисленные документы одним сценарием: проверка архива, журнал
+/// полей, запись изменённых, метка «изменён» и пересборка их архивов.
+///
+/// Сохраняются только изменённые документы из списка; `documents` — полный
+/// список затронутых документов, по нему выбираются архивы для пересборки
+/// (`save_all(force)` пересобирает архив и без правок). Импорт `.epf` передаёт
+/// сюда изменённые документы графа, чтобы пересобрать каждый архив один раз.
+pub(crate) async fn persist_documents(
+	app: &AppHandle,
+	state: &AppState,
+	documents: Vec<DocumentInfo>,
+	kind: OperationKind,
+) -> AppResult<Vec<SaveResult>> {
+	let dirty: Vec<DocumentInfo> = {
+		let open = state.documents();
+
+		documents
+			.iter()
+			.filter_map(|info| {
+				let document = open.get(&info.doc_id).ok()?;
+
+				document.info().dirty.then(|| document.info().clone())
+			})
+			.collect()
+	};
+
+	if dirty.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	// Проверка отпечатка до записи: в изменившийся архив писать нельзя.
+	ensure_initial_unchanged(state, &documents)?;
+
+	// Снимок старого файла читается до записи: иначе на диске уже новое дерево.
+	let snapshots = snapshots(state, &dirty);
+	let saved = {
+		let mut open = state.documents();
+		let mut saved = Vec::with_capacity(dirty.len());
+
+		for info in &dirty {
+			saved.push(open.save(&info.doc_id)?);
+		}
+
+		saved
+	};
+
+	save_journal(state, &snapshots)?;
+	mark_edited(state, &saved)?;
+
+	update_archives(app, state, documents, kind).await?;
 
 	Ok(saved)
 }
@@ -463,7 +505,10 @@ pub async fn save_all_documents(
 /// Проверяет основной архив до записи файлов документов.
 ///
 /// Модовые документы не блокируются сменой основного архива: у них свой `.pak`.
-fn ensure_initial_unchanged(state: &AppState, documents: &[DocumentInfo]) -> AppResult<()> {
+pub(crate) fn ensure_initial_unchanged(
+	state: &AppState,
+	documents: &[DocumentInfo],
+) -> AppResult<()> {
 	if documents.iter().all(|document| document.mod_name.is_some()) {
 		return Ok(());
 	}
@@ -533,10 +578,15 @@ fn archive_targets(state: &AppState, documents: &[DocumentInfo]) -> AppResult<Ve
 }
 
 /// Пересобирает архивы из распакованных каталогов в фоне.
+///
+/// Для `SaveDocuments` прогресс идёт по записям архива; для `ImportEpf`
+/// поштучный прогресс не шлётся (только `0/0` перед сборкой), иначе интерфейс
+/// показал бы кнопку отмены, которой на этом этапе нет.
 async fn update_archives(
 	app: &AppHandle,
 	state: &AppState,
 	documents: Vec<DocumentInfo>,
+	kind: OperationKind,
 ) -> AppResult<()> {
 	let targets = archive_targets(state, &documents)?;
 
@@ -547,9 +597,10 @@ async fn update_archives(
 	let store = state.paths().archive_fingerprint();
 	let main = state.config().initial_path.map(PathBuf::from);
 	let updated_main = targets.iter().any(|target| target.main);
+	let per_record = kind == OperationKind::SaveDocuments;
 
 	// Пересборка архива не отменяется: интерфейс показывает «Сборка архива…».
-	emit_progress(app, OperationKind::SaveDocuments, 0, 0, None);
+	emit_progress(app, kind, 0, 0, None);
 
 	let progress_app = app.clone();
 
@@ -561,14 +612,8 @@ async fn update_archives(
 			// промежуточные, но последнее отправляем всегда.
 			let mut throttle = ProgressThrottle::new();
 			let mut progress = |current: usize, total: usize| {
-				if throttle.should_emit(current, total) {
-					emit_progress(
-						&progress_app,
-						OperationKind::SaveDocuments,
-						current,
-						total,
-						None,
-					);
+				if per_record && throttle.should_emit(current, total) {
+					emit_progress(&progress_app, kind, current, total, None);
 				}
 			};
 

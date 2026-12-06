@@ -5,10 +5,10 @@ import { ContextMenu } from '@/components/context-menu'
 import type { Locale } from '@/utilities/localization'
 import type { MenuProps } from 'antd'
 import { Tag, Tooltip } from 'antd'
-import { Fragment, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { vehicleImage } from '../images'
 import { loadModPreview } from '../mod-preview'
-import { searchSegments } from '../utilities'
+import { Highlight } from './highlight'
 
 /** Вид списка: карточки с обложкой или строки с миниатюрой. */
 export type ListMode = 'cards' | 'list'
@@ -205,20 +205,5 @@ export function VehicleItem({
 				</div>
 			</div>
 		</div>
-	)
-}
-
-/** Имя с подсветкой совпадения поиска. */
-function Highlight({ text, search }: { text: string, search: string }) {
-	const segments = searchSegments(text, search)
-
-	return (
-		<>
-			{segments.map((segment, index) => (
-				segment.match
-					? <span key={index} className="lists-match">{segment.text}</span>
-					: <Fragment key={index}>{segment.text}</Fragment>
-			))}
-		</>
 	)
 }

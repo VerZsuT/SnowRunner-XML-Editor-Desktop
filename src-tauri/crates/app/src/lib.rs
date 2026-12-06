@@ -11,6 +11,7 @@ pub mod documents;
 pub mod editable;
 pub mod epf;
 pub mod game;
+pub mod graph;
 pub mod integrity;
 pub mod legacy;
 pub mod lists;

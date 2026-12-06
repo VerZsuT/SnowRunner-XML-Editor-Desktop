@@ -12,6 +12,7 @@ import type {
 	AddonFile,
 	DefaultsReport,
 	DefaultValue,
+	EpfScope,
 	GameTexts,
 	SaveResult,
 	Truck,
@@ -26,6 +27,7 @@ import { openPath } from '@/api/system'
 import { loadGameTexts, translate } from '@/api/texts'
 import { describeProgress } from '@/api/operations'
 import { useArchiveGuard } from '@/components/archive-guard'
+import { EpfScopeDialog } from '@/components/epf-scope'
 import { Header } from '@/components/header'
 import { OperationProgressModal, useOperationProgress } from '@/components/operation-progress'
 import { useConfig } from '@/config'
@@ -104,6 +106,14 @@ const DEFAULT_RESET_SCOPE: ResetScope = {
 	actions: true
 }
 
+/** По умолчанию в диалоге состава `.epf` включены все разделы. */
+const DEFAULT_EPF_SCOPE: EpfScope = {
+	main: true,
+	related: true,
+	addons: true,
+	actions: true
+}
+
 /** Откладывает реакцию на события watcher. */
 function suppressWatcher(ms = WATCH_SUPPRESSION): void {
 	suppressWatcherUntil = Date.now() + ms
@@ -147,6 +157,7 @@ export function EditorPage({
 	const config = useConfig()
 	const { readOnly, reportChanged } = useArchiveGuard()
 	const operations = LOCALES[config.lang].operations
+	const epfTexts = LOCALES[config.lang].epf
 	const externalTexts = LOCALES[config.lang].editor.externalChange
 	const saveProgress = useOperationProgress(['saveDocuments'])
 	const [data, setData] = useState<EditorData | null>(null)
@@ -166,15 +177,22 @@ export function EditorPage({
 	const [defaults, setDefaults] = useState<DefaultsStore>({})
 	// Скрытые аддоны: открыты только для сброса, в группе «Содержимое аддонов» их нет.
 	const [hiddenAddons, setHiddenAddonsState] = useState<DocumentSession[]>([])
+	// Документы, изменённые импортом `.epf`, но не показанные в таблице: аддоны
+	// и связанные файлы, которые пользователь не открывал. Входят в `sessions`,
+	// поэтому участвуют в `dirty`, сохранении и закрытии редактора.
+	const [hiddenImports, setHiddenImportsState] = useState<DocumentSession[]>([])
 	const [resetOpen, setResetOpen] = useState(false)
 	const [resetScope, setResetScope] = useState<ResetScope>({ ...DEFAULT_RESET_SCOPE })
 	const [resetBusy, setResetBusy] = useState(false)
+	const [epfAction, setEpfAction] = useState<'import' | 'export' | null>(null)
+	const [epfScope, setEpfScope] = useState<EpfScope>({ ...DEFAULT_EPF_SCOPE })
 	const [, forceRender] = useReducer((value: number) => value + 1, 0)
 	const opening = useRef(new Set<string>())
 	// Актуальная модель для обработчиков: подписки не пересоздаются на каждую правку.
 	const dataRef = useRef<EditorData | null>(null)
 	// Скрытые сессии нужны эффектам закрытия: смена документа и выход из редактора.
 	const hiddenRef = useRef<DocumentSession[]>([])
+	const hiddenImportsRef = useRef<DocumentSession[]>([])
 	// Метка «изменён» снята после полного сброса: после сохранения снимаем повторно.
 	const pendingUnmark = useRef<{ name: string, revision: number } | null>(null)
 	const identity = `${kind}:${name}:${modName ?? ''}`
@@ -184,9 +202,10 @@ export function EditorPage({
 			data.session,
 			...data.related.map(item => item.session),
 			...data.addons.map(item => item.session),
-			...hiddenAddons
+			...hiddenAddons,
+			...hiddenImports
 		]
-		: hiddenAddons
+		: [...hiddenAddons, ...hiddenImports]
 
 	/** Закрывает открытые документы, которых нет в показанной модели. */
 	function closeUnused(opened: DocumentSession[]): void {
@@ -221,10 +240,22 @@ export function EditorPage({
 		await Promise.all(opened.map(session => session.close(true).catch(() => false)))
 	}
 
+	/** Закрывает скрытые после импорта документы, не записывая файлы. */
+	async function closeHiddenImports(): Promise<void> {
+		const opened = hiddenImports
+
+		setHiddenImportsState([])
+		await Promise.all(opened.map(session => session.close(true).catch(() => false)))
+	}
+
 	// Закрытие и смена документа выполняются в эффектах: им нужен актуальный список.
 	useEffect(() => {
 		hiddenRef.current = hiddenAddons
 	}, [hiddenAddons])
+
+	useEffect(() => {
+		hiddenImportsRef.current = hiddenImports
+	}, [hiddenImports])
 
 	useEffect(() => {
 		let cancelled = false
@@ -237,10 +268,17 @@ export function EditorPage({
 			void session.close(true).catch(() => false)
 		}
 
+		for (const session of hiddenImportsRef.current) {
+			void session.close(true).catch(() => false)
+		}
+
 		hiddenRef.current = []
+		hiddenImportsRef.current = []
 		// Смена документа: скрытые сессии закрываются, их состояние сбрасывается.
 		// oxlint-disable-next-line react/set-state-in-effect
 		setHiddenAddonsState([])
+		// oxlint-disable-next-line react/set-state-in-effect
+		setHiddenImportsState([])
 		pendingUnmark.current = null
 		setResetOpen(false)
 
@@ -297,9 +335,10 @@ export function EditorPage({
 				data.session,
 				...data.related.map(item => item.session),
 				...data.addons.map(item => item.session),
-				...hiddenAddons
+				...hiddenAddons,
+				...hiddenImports
 			]
-			: hiddenAddons
+			: [...hiddenAddons, ...hiddenImports]
 		const unsubscribers = opened.map(session => session.subscribe(forceRender))
 
 		return () => {
@@ -307,7 +346,7 @@ export function EditorPage({
 				unsubscribe()
 			}
 		}
-	}, [data, hiddenAddons])
+	}, [data, hiddenAddons, hiddenImports])
 
 	// Закрытие редактора: скрытые аддоны закрываются без записи файлов.
 	useEffect(() => () => {
@@ -315,7 +354,12 @@ export function EditorPage({
 			void session.close(true).catch(() => false)
 		}
 
+		for (const session of hiddenImportsRef.current) {
+			void session.close(true).catch(() => false)
+		}
+
 		hiddenRef.current = []
+		hiddenImportsRef.current = []
 	}, [])
 
 	const watchKey = data
@@ -589,6 +633,35 @@ export function EditorPage({
 			return
 		}
 
+		// Аддон уже изменён импортом `.epf`: сессия скрытая, переносим её в таблицу.
+		const imported = hiddenImports.find(session => session.path === addon.path)
+
+		if (imported) {
+			opening.current.add(addon.path)
+
+			try {
+				const model = await imported.readAddon()
+
+				setHiddenImportsState(hiddenImports.filter(session => session !== imported))
+				setData(previous => {
+					if (!previous || previous.addons.some(item => item.addon.path === addon.path)) {
+						return previous
+					}
+
+					return {
+						...previous,
+						addons: [...previous.addons, { addon, session: imported, model }]
+					}
+				})
+			} catch (reason) {
+				message.error(toMessage(reason))
+			} finally {
+				opening.current.delete(addon.path)
+			}
+
+			return
+		}
+
 		// Скрыто сброшенный аддон уже открыт: переносим сессию без второго openAt.
 		const hidden = hiddenAddons.find(session => session.path === addon.path)
 
@@ -782,6 +855,8 @@ export function EditorPage({
 
 			// Скрытые аддоны уже в архиве: держать их открытыми незачем.
 			await closeHiddenAddons()
+			// Изменённые импортом скрытые документы тоже записаны в архив.
+			await closeHiddenImports()
 
 			// Сохранение снова помечает трак изменённым: метку снимаем повторно,
 			// если документ не правили с момента полного сброса.
@@ -826,7 +901,7 @@ export function EditorPage({
 	}
 
 	/** Экспортирует параметры трака в файл `.epf`. */
-	async function exportEpf() {
+	async function exportEpf(scope: EpfScope) {
 		if (!data) {
 			return
 		}
@@ -843,9 +918,15 @@ export function EditorPage({
 		setBusy(true)
 
 		try {
-			const report = await data.session.exportEpf(path)
+			const report = await data.session.exportEpf(path, scope)
 
-			message.success(formatString(texts.exported, String(report.attributes)))
+			message.success(formatString(
+				epfTexts.exported,
+				'1',
+				String(report.attributes),
+				String(report.related),
+				String(report.addons)
+			))
 		} catch (reason) {
 			message.error(toMessage(reason))
 		}
@@ -853,8 +934,14 @@ export function EditorPage({
 		setBusy(false)
 	}
 
-	/** Импортирует параметры в трак и перечитывает модель; файл пишется сохранением. */
-	async function importEpf() {
+	/**
+	 * Импортирует параметры в трак и перечитывает модель; файл пишется сохранением.
+	 *
+	 * Документы, уже показанные в редакторе, получают новую версию через
+	 * `sync`; изменённые, но не открытые аддоны и связанные файлы попадают
+	 * в `hiddenImports` и сохраняются общей кнопкой сохранения.
+	 */
+	async function importEpf(scope: EpfScope) {
 		if (!data) {
 			return
 		}
@@ -879,19 +966,88 @@ export function EditorPage({
 
 		try {
 			// Импорт меняет только память: на диск файл попадает обычным сохранением.
-			const report = await data.session.importEpf(path)
+			const report = await data.session.importEpf(path, scope, false)
+			const known = new Map(sessions.map(session => [session.docId, session]))
+			const added: DocumentSession[] = []
+
+			for (const document of report.documents) {
+				const info = document.info
+				const session = known.get(info.docId)
+
+				if (session) {
+					// Сервер импортировал документ: версия в очереди правок устарела.
+					session.sync({ revision: info.revision, dirty: info.dirty })
+
+					continue
+				}
+
+				const created = new Session(info, client)
+
+				known.set(info.docId, created)
+				added.push(created)
+			}
+
+			if (added.length > 0) {
+				setHiddenImportsState(current => [
+					...current,
+					...added.filter(session => !current.some(item => item.docId === session.docId))
+				])
+			}
 
 			await refreshAll()
 			message.success(formatString(
-				report.dirty ? texts.importedUnsaved : texts.imported,
-				String(report.attributes)
+				epfTexts.imported,
+				'1',
+				String(report.attributes),
+				String(report.related),
+				String(report.addons),
+				String(report.actions)
 			))
+
+			if (report.missingRelated > 0) {
+				message.warning(formatString(epfTexts.missingRelated, String(report.missingRelated)))
+			}
+
+			if (report.missingAddons > 0) {
+				message.warning(formatString(epfTexts.missingAddons, String(report.missingAddons)))
+			}
 		} catch (reason) {
-			message.error(toMessage(reason))
+			if (isArchiveChanged(reason)) {
+				reportChanged()
+			} else {
+				message.error(toMessage(reason))
+			}
 		}
 
 		setBusy(false)
 		forceRender()
+	}
+
+	/** Открывает диалог состава `.epf` перед системным диалогом файла. */
+	function openEpf(action: 'import' | 'export') {
+		// Импорт в режиме чтения сразу показывает, что запись в архив запрещена.
+		if (action === 'import' && readOnly) {
+			reportChanged()
+
+			return
+		}
+
+		setEpfScope({ ...DEFAULT_EPF_SCOPE })
+		setEpfAction(action)
+	}
+
+	/** Подтверждение состава: системный диалог файла и операция. */
+	function confirmEpf() {
+		const action = epfAction
+		const scope = epfScope
+
+		setEpfAction(null)
+
+		if (action === 'export') {
+			void exportEpf(scope)
+		} else if (action === 'import') {
+			void importEpf(scope)
+		}
 	}
 
 	/** Оставляет правки: события этих путей игнорируются до сохранения. */
@@ -930,6 +1086,7 @@ export function EditorPage({
 		setExternal(null)
 		await Promise.all(sessions.map(async session => session.close(true).catch(() => false)))
 		setHiddenAddons([])
+		setHiddenImportsState([])
 		pendingUnmark.current = null
 		onBack()
 	}
@@ -1197,13 +1354,13 @@ export function EditorPage({
 			key: 'export',
 			label: menuLabel(texts.exportEpf, <ExportOutlined />),
 			disabled: !data,
-			onClick: () => void exportEpf()
+			onClick: () => openEpf('export')
 		},
 		{
 			key: 'import',
 			label: menuLabel(texts.importEpf, <ImportOutlined />),
 			disabled: !data,
-			onClick: () => void importEpf()
+			onClick: () => openEpf('import')
 		}
 	]
 
@@ -1337,6 +1494,17 @@ export function EditorPage({
 				onChange={setResetScope}
 				onConfirm={() => void confirmReset()}
 				onCancel={() => setResetOpen(false)}
+			/>
+			<EpfScopeDialog
+				open={epfAction !== null}
+				title={epfAction === 'import' ? epfTexts.importTitle : epfTexts.exportTitle}
+				texts={epfTexts}
+				scope={epfScope}
+				onScopeChange={setEpfScope}
+				okText={epfAction === 'import' ? epfTexts.importAction : epfTexts.exportAction}
+				cancelText={epfTexts.cancel}
+				onOk={confirmEpf}
+				onCancel={() => setEpfAction(null)}
 			/>
 			{external && (
 				<ExternalChangeDialog

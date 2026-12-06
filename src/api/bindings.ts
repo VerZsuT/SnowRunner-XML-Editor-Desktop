@@ -204,10 +204,48 @@ export const commands = {
 	documentDefaults: (docId: string, options?: InvokeOptions) => typedError<DefaultValue[], CommandError>(__TAURI_INVOKE("document_defaults", { docId }, options)),
 	/**  Сбрасывает поля документа к значениям игры из встроенной выгрузки. */
 	resetDocumentDefaults: (docId: string, options?: InvokeOptions) => typedError<DefaultsReport, CommandError>(__TAURI_INVOKE("reset_document_defaults", { docId }, options)),
-	/**  Экспортирует параметры документа в файл `.epf`, дополняя совместимый файл. */
-	exportEpf: (docId: string, path: string, options?: InvokeOptions) => typedError<EpfExportReport, CommandError>(__TAURI_INVOKE("export_epf", { docId, path }, options)),
-	/**  Импортирует параметры из файла `.epf` в открытый документ. */
-	importEpf: (docId: string, path: string, options?: InvokeOptions) => typedError<EpfImportReport, CommandError>(__TAURI_INVOKE("import_epf", { docId, path }, options)),
+	/**
+	 *  Читает выбранные файлы `.epf` для списка импорта.
+	 * 
+	 *  Документы не открываются: ошибка одного файла не прерывает остальные и
+	 *  приходит в отчёте. Нужен модалке массового импорта.
+	 */
+	scanEpf: (paths: string[], options?: InvokeOptions) => typedError<EpfScanReport, CommandError>(__TAURI_INVOKE("scan_epf", { paths }, options)),
+	/**
+	 *  Экспортирует профиль открытого автомобиля с графом в `.epf` 4.0.
+	 * 
+	 *  Файл дополняется: чужие профили сохраняются, профиль этого автомобиля
+	 *  заменяется выбранным составом. Пишутся только редактируемые поля.
+	 */
+	exportEpf: (docId: string, path: string, scope: EpfScope | null, options?: InvokeOptions) => typedError<EpfExportReport, CommandError>(__TAURI_INVOKE("export_epf", { docId, path, scope }, options)),
+	/**
+	 *  Импортирует профиль открытого автомобиля с графом из файла `.epf`.
+	 * 
+	 *  Применяется только профиль этого автомобиля; остальные профили файла
+	 *  игнорируются. `save = true` (список) сразу пишет изменённые документы графа
+	 *  и пересобирает архивы: бэкапа нет, поведение списка не меняется.
+	 *  `save = false` (редактор) меняет только память — сохранение отдельной
+	 *  командой.
+	 */
+	importEpf: (docId: string, path: string, scope: EpfScope | null, save: boolean | null, options?: InvokeOptions) => typedError<EpfImportReport, CommandError>(__TAURI_INVOKE("import_epf", { docId, path, scope, save }, options)),
+	/**
+	 *  Пакетный импорт выбранных автомобилей с графом.
+	 * 
+	 *  Одна блокировка операции и один сценарий записи на весь пакет: документы
+	 *  применяются в памяти, при необходимости делается датированная копия
+	 *  `initial.pak`, затем все изменённые документы пишутся и их архивы
+	 *  пересобираются по одному разу. Отмена до бэкапа/записи закрывает документы
+	 *  без сохранения; после старта бэкапа операция доводится до конца.
+	 */
+	importEpfMany: (items: EpfImportItem[], scope: EpfScope, options?: InvokeOptions) => typedError<EpfImportManyReport, CommandError>(__TAURI_INVOKE("import_epf_many", { items, scope }, options)),
+	/**
+	 *  Пакетный экспорт выбранных автомобилей в один файл `.epf`.
+	 * 
+	 *  Документы открываются по одному и закрываются сразу; файл пишется один раз
+	 *  в конце, поэтому отмена до записи не оставляет частичного файла. Архив и
+	 *  документы не меняются.
+	 */
+	exportEpfMany: (path: string, items: EpfExportItem[], scope: EpfScope, options?: InvokeOptions) => typedError<EpfExportManyReport, CommandError>(__TAURI_INVOKE("export_epf_many", { path, items, scope }, options)),
 	/**  Открывает ссылку в браузере по умолчанию. */
 	openUrl: (url: string, options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("open_url", { url }, options)),
 	/**  Открывает файл или каталог программой по умолчанию. */
@@ -584,32 +622,208 @@ export type Engine = {
 	gameData: BaseGameData | null,
 };
 
+/**  Затронутый документ: нужен редактору для синхронизации сессий. */
+export type EpfDocumentReport = {
+	/**  Сведения о документе после импорта. */
+	info: DocumentInfo,
+	/**  Сколько редактируемых атрибутов записано. */
+	attributes: number,
+	/**  Сколько действий записано. */
+	actions: number,
+};
+
+/**  Запись автомобиля для пакетного экспорта. */
+export type EpfExportItem = {
+	/**  Имя автомобиля без расширения. */
+	name: string,
+	/**  Вид документа. */
+	kind: DocumentKind,
+	/**  Мод источника. */
+	modName: string | null,
+};
+
+/**  Отчёт пакетного экспорта. */
+export type EpfExportManyReport = {
+	/**  Путь файла `.epf`. */
+	path: string,
+	/**  Сколько автомобилей экспортировано. */
+	exported: number,
+	/**  Сколько узлов основных файлов записано. */
+	selectors: number,
+	/**  Сколько атрибутов основных файлов записано. */
+	attributes: number,
+	/**  Сколько блоков действий записано. */
+	actions: number,
+	/**  Сколько записей связанных документов записано. */
+	related: number,
+	/**  Сколько записей аддонов записано. */
+	addons: number,
+	/**  Сколько связанных документов не удалось открыть. */
+	missingRelated: number,
+	/**  Сколько аддонов не удалось открыть. */
+	missingAddons: number,
+	/**  Операция отменена. */
+	cancelled: boolean,
+	/**  Ошибки отдельных автомобилей. */
+	errors: EpfImportFailure[],
+};
+
 /**  Отчёт об экспорте параметров. */
 export type EpfExportReport = {
 	/**  Путь файла `.epf`. */
 	path: string,
-	/**  Сколько узлов записано. */
+	/**  Сколько узлов основного файла записано. */
 	selectors: number,
-	/**  Сколько атрибутов записано. */
+	/**  Сколько атрибутов основного файла записано. */
 	attributes: number,
-	/**  Сколько блоков доп. действий записано. */
+	/**  Сколько блоков действий записано. */
 	actions: number,
+	/**  Сколько записей связанных документов записано. */
+	related: number,
+	/**  Сколько записей аддонов записано. */
+	addons: number,
+	/**  Сколько связанных документов не удалось открыть. */
+	missingRelated: number,
+	/**  Сколько аддонов не удалось открыть. */
+	missingAddons: number,
 };
 
-/**  Отчёт об импорте параметров. */
-export type EpfImportReport = {
+/**  Неудачный автомобиль в пакетной операции. */
+export type EpfImportFailure = {
+	/**  Имя автомобиля. */
+	name: string,
+	/**  Сообщение об ошибке. */
+	message: string,
+};
+
+/**  Запись автомобиля для пакетного импорта. */
+export type EpfImportItem = {
 	/**  Путь файла `.epf`. */
 	path: string,
-	/**  Сколько атрибутов применено. */
+	/**  Имя автомобиля без расширения. */
+	name: string,
+	/**  Вид документа. */
+	kind: DocumentKind,
+	/**  Мод источника. */
+	modName: string | null,
+};
+
+/**  Отчёт пакетного импорта. */
+export type EpfImportManyReport = {
+	/**  Сколько автомобилей импортировано. */
+	imported: number,
+	/**  Сколько автомобилей не дали изменений. */
+	unchanged: number,
+	/**  Сколько редактируемых атрибутов применено. */
 	attributes: number,
 	/**  Сколько действий применено. */
 	actions: number,
-	/**  Сколько значений пропущено: узла нет или значение не скалярное. */
+	/**  Сколько значений пропущено. */
 	skipped: number,
-	/**  Версия документа после импорта. */
+	/**  Сколько записей связанных документов применено. */
+	related: number,
+	/**  Сколько записей аддонов применено. */
+	addons: number,
+	/**  Сколько связанных документов не найдено. */
+	missingRelated: number,
+	/**  Сколько аддонов не найдено. */
+	missingAddons: number,
+	/**  Сколько записей пропущено из-за даты. */
+	shared: number,
+	/**  Сколько записей применено повторно более свежей датой. */
+	overridden: number,
+	/**  Операция отменена. */
+	cancelled: boolean,
+	/**  Имя созданной копии архива, если она понадобилась. */
+	backup: string | null,
+	/**  Ошибки отдельных автомобилей. */
+	errors: EpfImportFailure[],
+};
+
+/**  Отчёт об импорте одного профиля. */
+export type EpfImportReport = {
+	/**  Путь файла `.epf`. */
+	path: string,
+	/**  Сколько редактируемых атрибутов применено. */
+	attributes: number,
+	/**  Сколько действий применено. */
+	actions: number,
+	/**  Сколько значений пропущено: нередактируемое, нет узла, не скаляр. */
+	skipped: number,
+	/**  Сколько записей связанных документов применено. */
+	related: number,
+	/**  Сколько записей аддонов применено. */
+	addons: number,
+	/**  Сколько связанных документов не найдено у цели. */
+	missingRelated: number,
+	/**  Сколько аддонов не найдено у цели. */
+	missingAddons: number,
+	/**  Сколько записей пропущено из-за более старой/равной даты. */
+	shared: number,
+	/**  Сколько записей применено повторно более свежей датой. */
+	overridden: number,
+	/**  Версия основного документа после импорта. */
 	revision: number,
 	/**  Есть несохранённые правки. */
 	dirty: boolean,
+	/**  Изменённые документы графа. */
+	documents: EpfDocumentReport[],
+};
+
+/**  Запись автомобиля внутри файла `.epf` для списка импорта/экспорта. */
+export type EpfScanEntry = {
+	/**  Имя файла автомобиля без расширения. */
+	name: string,
+	/**  Файл является прицепом. */
+	isTrailer: boolean,
+	/**  DLC источника. */
+	dlc: string | null,
+	/**  Мод источника. */
+	modName: string | null,
+	/**  Дата экспорта профиля, RFC 3339 UTC; None — 3.0/старый файл. */
+	exportedAt: string | null,
+	/**  Сколько путей основного файла записано. */
+	selectors: number,
+	/**  Сколько атрибутов основного файла записано. */
+	attributes: number,
+	/**  Сколько блоков действий записано. */
+	actions: number,
+	/**  Сколько записей связанных документов с данными. */
+	related: number,
+	/**  Сколько записей аддонов с данными. */
+	addons: number,
+};
+
+/**  Прочитанный файл `.epf` вместе с записями. */
+export type EpfScanFile = {
+	/**  Путь файла. */
+	path: string,
+	/**  Имя файла для показа в интерфейсе. */
+	name: string,
+	/**  Версия формата; None — файл не прочитан. */
+	version: string | null,
+	/**  Ошибка чтения файла: остальные файлы не прерываются. */
+	error: string | null,
+	/**  Записи автомобилей файла. */
+	entries: EpfScanEntry[],
+};
+
+/**  Итог сканирования выбранных файлов `.epf`. */
+export type EpfScanReport = {
+	/**  Прочитанные файлы в порядке выбора. */
+	files: EpfScanFile[],
+};
+
+/**  Состав данных `.epf`, который переносится. */
+export type EpfScope = {
+	/**  Значения основного файла. */
+	main: boolean,
+	/**  Связанные документы: двигатели, коробки, подвески, лебёдки, колёса. */
+	related: boolean,
+	/**  Установленные аддоны. */
+	addons: boolean,
+	/**  Действия основного трака. */
+	actions: boolean,
 };
 
 /**  Категория ошибки: по ней UI выбирает сообщение и реакцию. */
@@ -914,7 +1128,11 @@ export type OperationKind =
 /**  Восстановление параметров после обновления игры. */
 "recovery" | 
 /**  Импорт данных 1.4.0. */
-"legacyImport";
+"legacyImport" | 
+/**  Пакетный импорт параметров из `.epf` с графом автомобиля. */
+"importEpf" | 
+/**  Пакетный экспорт параметров в `.epf` с графом автомобиля. */
+"exportEpf";
 
 /**  Прогресс длительной операции. */
 export type OperationProgress = {

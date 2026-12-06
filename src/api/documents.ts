@@ -18,6 +18,7 @@ import type {
 	Engine,
 	EpfExportReport,
 	EpfImportReport,
+	EpfScope,
 	Gearbox,
 	MutationResult,
 	SaveResult,
@@ -117,11 +118,11 @@ export interface DocumentClient {
 	/** Читает документ заново с диска. */
 	reset(docId: string): Promise<DocumentInfo>
 
-	/** Экспортирует параметры документа в файл `.epf`. */
-	exportEpf(docId: string, path: string): Promise<EpfExportReport>
+	/** Экспортирует выбранные разделы документа с графом в файл `.epf`. */
+	exportEpf(docId: string, path: string, scope: EpfScope): Promise<EpfExportReport>
 
-	/** Импортирует параметры из файла `.epf` в документ. */
-	importEpf(docId: string, path: string): Promise<EpfImportReport>
+	/** Импортирует параметры из файла `.epf`; `save` сразу пишет граф и архив. */
+	importEpf(docId: string, path: string, scope: EpfScope, save?: boolean): Promise<EpfImportReport>
 
 	/** Наблюдает за файлами открытых документов. */
 	watch?(paths: string[], onChange: (paths: string[]) => void): Promise<() => void>
@@ -157,8 +158,8 @@ export const documentClient: DocumentClient = {
 	readDefaults: docId => call(commands.documentDefaults(docId)),
 	resetDefaults: docId => call(commands.resetDocumentDefaults(docId)),
 	reset: docId => call(commands.resetDocument(docId)),
-	exportEpf: (docId, path) => call(commands.exportEpf(docId, path)),
-	importEpf: (docId, path) => call(commands.importEpf(docId, path)),
+	exportEpf: (docId, path, scope) => call(commands.exportEpf(docId, path, scope)),
+	importEpf: (docId, path, scope, save = false) => call(commands.importEpf(docId, path, scope, save)),
 	watch: (paths, onChange) => watchDocuments(paths, onChange)
 }
 
@@ -450,20 +451,31 @@ export class DocumentSession {
 		})
 	}
 
-	/** Экспортирует параметры документа в файл `.epf`. */
-	exportEpf(path: string): Promise<EpfExportReport> {
-		return this.enqueue(async () => this.client.exportEpf(this.docId, path))
+	/** Экспортирует выбранные разделы документа с графом в файл `.epf`. */
+	exportEpf(path: string, scope: EpfScope): Promise<EpfExportReport> {
+		return this.enqueue(async () => this.client.exportEpf(this.docId, path, scope))
 	}
 
-	/** Импортирует параметры из файла `.epf`; версия документа растёт. */
-	importEpf(path: string): Promise<EpfImportReport> {
+	/**
+	 * Импортирует параметры из файла `.epf`; `save` сразу пишет граф и архив.
+	 * Версия и флаг изменений берутся из отчёта: при `save` отчёт уже чистый.
+	 */
+	importEpf(path: string, scope: EpfScope, save = false): Promise<EpfImportReport> {
 		return this.enqueue(async () => {
-			const report = await this.client.importEpf(this.docId, path)
+			const report = await this.client.importEpf(this.docId, path, scope, save)
 
 			this.update({ revision: report.revision, dirty: report.dirty })
 
 			return report
 		})
+	}
+
+	/**
+	 * Синхронизирует версию и флаг изменений после серверного импорта графа,
+	 * не перечитывая дерево и не вставая в очередь правок.
+	 */
+	sync(info: Pick<DocumentInfo, 'revision' | 'dirty'>): void {
+		this.update(info)
 	}
 
 	/** Закрывает документ в реестре Rust. */

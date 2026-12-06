@@ -47,7 +47,8 @@ export const ch: Locale = {
 		resetActionsCount: '已恢复操作：{}',
 		resetActionsSkipped: '未能恢复操作：{}',
 		cancel: '取消',
-		close: '关闭'
+		close: '关闭',
+		transfer: '导入/导出'
 	},
 
 	welcome: {
@@ -110,6 +111,8 @@ export const ch: Locale = {
 		refresh: '正在重新读取压缩包',
 		update: '正在更新压缩包',
 		save: '正在保存文档',
+		importEpf: '正在导入参数',
+		exportEpf: '正在导出参数',
 		sync: '正在同步模组',
 		recovery: '正在恢复参数',
 		archive: '正在打包压缩包…',
@@ -457,6 +460,56 @@ export const ch: Locale = {
 			'便携版以 .zip 压缩包提供',
 			'需要 Windows 10 或 11（x64）和 WebView2'
 		]
+	},
+
+	/** `.epf` 导入和导出。 */
+	epf: {
+		title: '导入和导出',
+		import: '导入',
+		export: '导出',
+		importHint: '选择 .epf 文件',
+		exportHint: '保存到单个 .epf 文件',
+		importTitle: '从 .epf 导入',
+		exportTitle: '导出到 .epf',
+		main: '主文件',
+		mainHint: '卡车或拖车的可编辑参数',
+		related: '相关文档',
+		relatedHint: '发动机、变速箱、悬挂、绞盘和车轮组',
+		addons: '附加组件',
+		addonsHint: '卡车已安装的附加组件',
+		actions: '操作',
+		actionsHint: '起重机、拖车和强盗起重机',
+		needChoice: '请至少选择一个数据部分',
+		chooseFiles: '选择文件',
+		fileErrors: '无法读取 .epf 文件',
+		noEntries: '所选文件中没有记录',
+		missing: '不在压缩包中',
+		noData: '无数据',
+		source: '来源：',
+		attributes: '属性',
+		relatedCount: '相关',
+		addonsCount: '附加',
+		selected: '已选择：{}',
+		selectAll: '全选',
+		clearAll: '取消选择',
+		importAction: '导入',
+		exportAction: '导出',
+		imported: '已导入车辆：{}。属性：{}（相关：{}，附加组件：{}），操作：{}。',
+		exported: '已导出车辆：{}。属性：{}（相关：{}，附加组件：{}）。',
+		unchanged: '无变化：值已一致',
+		backup: '已创建压缩包副本：{}',
+		failures: '错误',
+		saving: '正在保存文档并构建压缩包…',
+		shared: '已跳过较旧的共享相关文件记录：{}',
+		overridden: '共享相关文件已被较新记录覆盖：{}',
+		exportedAt: '导出：{}',
+		missingRelated: '未找到相关文档：{}',
+		missingAddons: '未找到附加组件：{}',
+		legacy: '文件 {}：版本 3.0 — 仅应用主文件',
+		cancel: '取消',
+		close: '关闭',
+		back: '返回',
+		exportDefault: 'SnowRunner'
 	},
 
 	dictionaries: {

@@ -179,11 +179,12 @@ UI не парсит `selector`: он передаёт его обратно в 
 | `paths` | режим данных, каталоги, json-файлы (включая `action-baselines.json`), URL сайта и релизов, смена режима |
 | `action_baselines` | снимки пяти переключателей действий в `jsons/action-baselines.json` |
 | `game` | `GameDirs`, `GameFiles`, приоритет DLC → мод → `classes`, списки траков/прицепов/аддонов, `UiDesc/region:default` и `ui_icon` для списков |
-| `documents` | реестр `Documents`, `docId`, `revision`, `dirty`, сохранение/сброс, снимок действий и `reset_actions`, EPF |
+| `documents` | реестр `Documents`, `docId`, `revision`, `dirty`, сохранение/сброс, снимок действий и `reset_actions`, EPF-обёртки |
 | `defaults` | выгрузка значений по умолчанию: формат v3 (значения полей и базовые действия траков), проверка метаданных и контрольных сумм, поиск по `archive_name` |
 | `archive` | распаковка по спискам, обновление из каталога, атомарные бэкап и восстановление |
 | `actions` | краны, прицепы, «Банан бандита»: правки сокетов и блокировок, снимок состояния |
-| `epf` | экспорт/импорт `.epf` версии 3.0 |
+| `epf` | формат `.epf` 4.0, чтение 3.0 и миграция, `collect_fields`/`apply_fields`, `merge`, `scan`, `EpfScope` |
+| `graph` | граф автомобиля: открытие связанных документов и установленных аддонов, `collect_vehicle`/`apply_vehicle`, `SharedTracker` |
 | `mods` | `mods.json`, распаковка `.pak`, санитайзинг имён, синхронизация, PNG-превью из `ui/textures` |
 | `texts` | `strings_<язык>.str` игры и модов, UTF-16LE |
 | `lists` | избранное и изменённые файлы, атомарная запись |
@@ -238,6 +239,113 @@ UI не парсит `selector`: он передаёт его обратно в 
 атомарной заменой; кодировка и BOM сохраняются. `save_all` сохраняет только `dirty`-документы.
 Сам реестр архив не трогает: команды Tauri после записи пересобирают `initial.pak` или `.pak` мода;
 команда `save_all_documents` с `force = true` обновляет архивы и без правок.
+
+### Граф автомобиля
+
+`sxmle-app::graph` открывает автомобиль целиком — основной файл, связанные документы по
+сокетам и установленные аддоны; `epf` остаётся чистым форматом:
+
+```rust
+pub struct VehicleGraph {
+    pub main: DocumentInfo,
+    pub related: Vec<DocumentInfo>,
+    pub addons: Vec<DocumentInfo>,
+    /// Документы, которые трак упоминает, но открыть не удалось.
+    pub missing: Vec<(DocumentKind, String)>,
+}
+
+pub fn open_graph(
+    documents: &mut Documents,
+    files: &GameFiles,
+    main: &DocumentInfo,
+    related: bool,
+    addons: bool,
+) -> Result<VehicleGraph, DocumentError>;
+
+pub fn collect_vehicle(
+    documents: &mut Documents,
+    files: &GameFiles,
+    main: &DocumentInfo,
+    scope: EpfScope,
+) -> Result<CollectedVehicle, EpfError>;
+
+pub fn apply_vehicle(
+    documents: &mut Documents,
+    files: &GameFiles,
+    main: &DocumentInfo,
+    vehicle: &EpfVehicle,
+    scope: EpfScope,
+    shared: &mut SharedTracker,
+) -> Result<AppliedVehicle, EpfError>;
+```
+
+* `open_graph` ищет связанные так же, как редактор: `Type` сокетов `EngineSocket`,
+  `GearboxSocket`, `SuspensionSocket`, `WinchUpgradeSocket` (значение поля или значение
+  по умолчанию, имена через запятую) и `Type` каждого `CompatibleWheels`; одинаковые
+  `(kind, name)` открываются один раз. Аддоны — `files.addon_files(&main.name)`, только
+  `installed`, через `Documents::open_at`. Отсутствующий файл пропускается и попадает
+  в `missing`; `related = false`/`addons = false` соответствующую часть не открывают.
+* `collect_vehicle` собирает `EpfVehicle`: `data` — `epf::collect_fields` по правилам
+  вида (только при `scope.main`), `actions` — прежний `collect_actions` (только для
+  `Truck` и `scope.actions`), `exported_at = now_rfc3339()` у профиля и каждой записи.
+  Для `related`/`addons` открывает нужную часть графа и пишет записи с
+  `kind/name/dlc/mod/archiveName/exportedAt`; пустые записи не создаются. Закрывает
+  только документы, которые открыл сам: открытые в редакторе не трогает. Возвращает
+  `CollectedVehicle { vehicle, missing_related, missing_addons }`.
+* `apply_vehicle` применяет основной `data` (`apply_fields`, только разрешённые правила)
+  и `actions`; при `scope.related`/`scope.addons` открывает часть графа цели,
+  сопоставляет записи (точный `kind + archiveName`, иначе уникальное `kind + name`),
+  считает `missingRelated`/`missingAddons`, а `SharedTracker` разрешает конфликты по
+  `exportedAt`. Возвращает `AppliedVehicle { main, documents, reports, attributes,
+  actions, skipped, related, addons, missing_related, missing_addons, shared, overridden,
+  revision, dirty }`: `documents` — все затронутые документы для сохранения/закрытия,
+  `reports` — изменённые из них. Сама документы не закрывает — это делает слой команд.
+* `SharedTracker` — `BTreeMap<docId, (vehicleKey, Option<String>)>` на пакет: запись
+  попадает в карту при любом совпадении (даже без изменения значений); более поздняя
+  `exportedAt` применяется повторно (`overridden`), старая/равная/пустая пропускается
+  (`shared`); при равных датах побеждает первое выбранное авто.
+* `Documents::truck(doc_id)` читает модель `Truck` через эффективный вид; им пользуются и
+  команда `document_truck`, и граф, чтобы не дублировать код.
+
+### Обмен `.epf`
+
+`sxmle-app::epf`:
+
+* `VERSION = "4.0"`, `LEGACY_VERSION = "3.0"`;
+* `EpfScope { main, related, addons, actions }` — состав данных, по умолчанию все `true`,
+  `any()` — есть что переносить; все сняты — `EpfError::EmptyScope`;
+* `read(path)` — JSON 4.0 или 3.0 (конвертируется в профили без графа), иначе
+  `EpfError::Version`; `read_optional(path)` — нет файла или неизвестная версия дают
+  пустой 4.0 (экспорт заменяет файл), а битый JSON — ошибка: молча терять файл нельзя;
+  `write_file(path, &EpfFile)` — атомарно;
+* `merge(&mut EpfFile, EpfVehicle, EpfScope)` заменяет только выбранные разделы профиля,
+  ищет его по ключу `name|isTrailer|dlc|mod`, схлопывает дубликаты ключа, чужие профили
+  и их даты не трогает;
+* `now_rfc3339()` — текущий момент UTC с точностью до секунды; `is_newer(candidate,
+  current)` — сравнение дат: `None`/невалидная самая старая, равные не новее;
+* `entry_key(&EpfInfo)` — ключ профиля, общий для сканирования, миграции и UI;
+* `collect_fields(&XmlDocument, DocumentKind)` — редактируемые поля документа по
+  `editable::collect`, сгруппированные в `SelectorData`;
+* `apply_fields(&mut XmlDocument, DocumentKind, &SelectorData)` — применяет только
+  разрешённые правилами атрибуты, возвращает `(применено, пропущено)`;
+  нередактируемые, отсутствующие и нескалярные значения считаются пропущенными;
+* `scan(&[PathBuf]) -> EpfScanReport` — читает файлы без открытия документов; ошибка
+  одного файла не прерывает остальные, 3.0 даёт `related = addons = 0` и
+  `exportedAt = null`, записи `info` дедуплицируются по ключу.
+
+Перед записью `normalize_exported` фильтрует `data`/`related`/`addons` **экспортируемого**
+профиля правилами `editable` и убирает пустые записи; чужие профили в том же файле не
+переписываются (3.0-профили конвертируются структурно, 4.0-профили сохраняются как есть).
+`read_optional` (экспорт) чужие профили не фильтрует, `read` (импорт) не фильтрует
+ничего: импорт остаётся всеядным по формату, но применяет только редактируемые поля.
+
+`Documents::export_epf(files, doc_id, path, scope)` собирает граф и сразу
+дополняет/заменяет профиль в файле (`read_optional` → `merge` → `write_file`);
+`Documents::import_epf(files, doc_id, path, scope, shared)` читает файл, находит точный
+профиль и применяет его в памяти. Сбор/применение графа делает `graph`, реестр только
+держит документы и растит `revision` через `edit`. Импорт не пишет файл: список
+сохраняет граф командой [`persist_documents`](#сохранение-и-архивы-графа), редактор —
+обычным сохранением. Старые `epf::export`/`epf::import` с обходом `walk_element` удалены.
 
 ### Базовые действия и снимки
 
@@ -325,7 +433,15 @@ UI не парсит `selector`: он передаёт его обратно в 
   первое событие проходит, промежуточные — не чаще интервала, последнее
   (`current >= total`) — всегда; `emit_progress`/`cancel_operation` и событие
   `operation-progress`. Ограничитель применён во всех длительных сценариях распаковки,
-  пересборки, сохранения, восстановления, синхронизации модов и импорта 1.4.0;
+  пересборки, сохранения, восстановления, синхронизации модов и импорта 1.4.0.
+  В `OperationKind` добавлены `ImportEpf`/`ExportEpf`, оба отменяемые: отмена — до
+  бэкапа/записи, после неё команда доводит операцию до конца;
+* `commands/documents.rs` — `persist_documents`: проверка архива, журнал, запись
+  документов, метка «изменён», пересборка архивов; им пользуются `save_document`,
+  `save_all_documents` и импорт `.epf`;
+* `commands/epf.rs` — `scan_epf`, `import_epf` (`scope`, `save`), `export_epf`,
+  `import_epf_many`, `export_epf_many`: тонкий слой над `sxmle-app::epf`/`graph`,
+  операциями и `persist_documents`;
 * `commands/app.rs` — `uninstall_app`: отклоняет удаление при идущей операции (`conflict`),
   скрывает окно, запускает деинсталлятор отложенно через `system::run_after_exit` и
   завершает процесс `std::process::exit(0)`; портативной сборке без `uninstall.exe` —
@@ -338,6 +454,26 @@ UI не парсит `selector`: он передаёт его обратно в 
 * `watcher.rs` — `notify` за файлами открытых документов и событие `documents-changed`;
 * `lib.rs` — `specta_builder()`, регистрация типов, событий и `invoke_handler`;
 * `bin/typegen.rs` — запись `src/api/bindings.ts`.
+
+### Сохранение и архивы графа
+
+`persist_documents(app, state, documents, kind)` вынесен из `save_document`/
+`save_all_documents` и сохраняет перечисленные документы одним сценарием:
+
+1. `ensure_initial_unchanged` — проверка отпечатка до записи;
+2. снимки журнала полей по диску;
+3. `documents.save` для грязных документов из списка;
+4. `save_journal` и `mark_edited` (метка — только тракам/прицепам);
+5. `update_archives(kind)`: группировка по `modName`, каждый затронутый архив
+   (`initial.pak` или `.pak` мода) пересобирается один раз.
+
+Для `SaveDocuments` прогресс пересборки идёт по записям (`total > 0`), как раньше;
+для `ImportEpf` поштучный прогресс не шлётся (перед ним отправляется `ImportEpf 0/0`),
+иначе `total > 0` вернул бы неуправляемую кнопку отмены. Пакетный импорт перед
+`persist_documents` делает датированную копию `initial.pak` (если среди изменённых есть
+документ основной игры/DLC) и `backups::prune`; модовые документы пишутся без копии.
+Порядок «проверка архива → бэкап → запись» не даёт записать документы в изменившийся
+архив.
 
 Контракт описан в [ipc-contract.md](ipc-contract.md).
 

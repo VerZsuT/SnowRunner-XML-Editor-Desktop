@@ -103,17 +103,30 @@ pub enum OperationKind {
 
 	/// Импорт данных 1.4.0.
 	LegacyImport,
+
+	/// Пакетный импорт параметров из `.epf` с графом автомобиля.
+	ImportEpf,
+
+	/// Пакетный экспорт параметров в `.epf` с графом автомобиля.
+	ExportEpf,
 }
 
 impl OperationKind {
 	/// Операцию можно прервать между файлами (пересборку архива прерывать нельзя).
 	///
-	/// Истинно для `Unpack`, `Refresh`, `SyncMods`, `Recovery`, `LegacyImport`;
-	/// ложно для `UpdateArchive`, `SaveDocuments`, `Restore`.
+	/// Истинно для `Unpack`, `Refresh`, `SyncMods`, `Recovery`, `LegacyImport`,
+	/// `ImportEpf`, `ExportEpf`; ложно для `UpdateArchive`, `SaveDocuments`,
+	/// `Restore`.
 	pub fn cancellable(self) -> bool {
 		matches!(
 			self,
-			Self::Unpack | Self::Refresh | Self::SyncMods | Self::Recovery | Self::LegacyImport
+			Self::Unpack
+				| Self::Refresh
+				| Self::SyncMods
+				| Self::Recovery
+				| Self::LegacyImport
+				| Self::ImportEpf
+				| Self::ExportEpf
 		)
 	}
 }

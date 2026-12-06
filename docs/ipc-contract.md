@@ -49,7 +49,7 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 | `archive` | сценарий архива: нет каталога, пустой каталог | проверить распаковку |
 | `archiveChanged` | архив изменился или отпечаток неизвестен | показать окно «Перечитать архив» |
 | `xml` | разбор/запись XML, кодировка | показать файл, не сохранять |
-| `invalidArgument` | плохой путь, имя мода, версия `.epf` | исправить ввод |
+| `invalidArgument` | плохой путь, имя мода, версия `.epf`, пустой состав данных `.epf` | исправить ввод |
 | `notFound` | нет документа, файла, элемента, сокета | обновить список |
 | `conflict` | устаревшая `revision`, изменённый документ, занятая длительная операция, устаревший план восстановления | перечитать/подтвердить закрытие, дождаться окончания операции, перестроить план |
 | `update` | сеть, HTTP, версия, загрузка | повторить позже |
@@ -143,9 +143,11 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 Все длительные сценарии занимают `OperationControl` до конца команды; повторный запуск
 операции во время операции возвращает `conflict` («другая операция уже выполняется»).
 `OperationKind`: `unpack`, `refresh`, `updateArchive`, `saveDocuments`, `restore`,
-`syncMods`, `recovery`, `legacyImport`. Отмена между файлами работает для `unpack`,
-`refresh`, `syncMods`, `recovery`, `legacyImport`; не отменяются `updateArchive`,
-`saveDocuments`, `restore` — для них `cancel_operation` возвращает `false`.
+`syncMods`, `recovery`, `legacyImport`, `importEpf`, `exportEpf`. Отмена между файлами
+работает для `unpack`, `refresh`, `syncMods`, `recovery`, `legacyImport`; не отменяются
+`updateArchive`, `saveDocuments`, `restore` — для них `cancel_operation` возвращает `false`.
+У `importEpf` и `exportEpf` отмена доступна до старта бэкапа/записи; если флаг выставлен
+после него, команда доводит операцию до конца и возвращает `cancelled: false`.
 Отдельной `cancel_recovery` больше нет: восстановление параметров отменяется тем же
 `cancel_operation`.
 
@@ -238,8 +240,8 @@ CSP уже разрешает `data:` в `img-src`, поэтому webview не 
 | `reset_document` | `docId` | `DocumentInfo` (перечитать с диска) |
 | `document_defaults` | `docId` | `DefaultValue[]` |
 | `reset_document_defaults` | `docId` | `DefaultsReport` |
-| `export_epf` | `docId`, `path` | `EpfExportReport` |
-| `import_epf` | `docId`, `path` | `EpfImportReport` |
+| `export_epf` | `docId`, `path`, `scope?` | `EpfExportReport` |
+| `import_epf` | `docId`, `path`, `scope?`, `save?` | `EpfImportReport` |
 | `watch_documents` | `paths` | — |
 
 `DocumentKind`: `truck`, `trailer`, `engines`, `gearboxes`, `suspensions`, `winches`,
@@ -290,6 +292,84 @@ CSP уже разрешает `data:` в `img-src`, поэтому webview не 
 после распаковки, перечитывания и восстановления архива, а также импорта 1.4.0: они
 относятся к прежней версии файлов игры. Для модов и файлов вне выгрузки без снимка
 `hasBaseline = false`.
+
+### Обмен параметрами `.epf`
+
+| Команда | Аргументы | Результат |
+|---|---|---|
+| `scan_epf` | `paths` | `EpfScanReport` |
+| `import_epf` | `docId`, `path`, `scope?`, `save?` | `EpfImportReport` |
+| `export_epf` | `docId`, `path`, `scope?` | `EpfExportReport` |
+| `import_epf_many` | `items`, `scope` | `EpfImportManyReport` |
+| `export_epf_many` | `path`, `items`, `scope` | `EpfExportManyReport` |
+
+`scope` — состав данных `EpfScope { main, related, addons, actions }`; `null` у одиночных
+команд означает все четыре набора включёнными. Все четыре сняты — ошибка `invalidArgument`
+(«не выбран ни один набор данных .epf»), в интерфейсе кнопка подтверждения выключена.
+`save = null` у `import_epf` трактуется как `false`: редактор применяет значения только
+в памяти; `save = true` — список применяет граф и сразу пишет документы и архивы
+(бэкапа нет, поведение списка не меняется). Формат `scan_epf` и пакетных команд —
+`items` с путём и именем файла; одиночные `import_epf`/`export_epf` и `*_many` используют
+общий сценарий графа, отдельной реализации нет.
+
+`scan_epf` читает выбранные файлы, **не открывая документы**: ошибка одного файла не
+прерывает остальные и приходит в `EpfScanFile.error` (записей у него нет). DTO:
+
+* `EpfScanReport { files }`; `EpfScanFile { path, name, version, error, entries }`:
+  `version` — прочитанная версия (`"4.0"`/`"3.0"`; у неподдерживаемой — её значение,
+  у битого JSON — `null`), `error` — текст ошибки; у битого или неизвестного файла
+  `entries` пуст;
+* `EpfScanEntry { name, isTrailer, dlc, modName, exportedAt, selectors, attributes,
+  actions, related, addons }` — запись профиля; у файла 3.0 `related = addons = 0`,
+  `exportedAt = null`; дубликаты `info` схлопнуты по ключу.
+
+`import_epf` применяет **только профиль выбранного автомобиля** и его граф, остальные
+профили файла игнорируются; из старых файлов применяются только редактируемые поля.
+`EpfImportReport`:
+
+| Поле | Значение |
+|---|---|
+| `path` | путь `.epf` |
+| `attributes` | применённых редактируемых значений |
+| `actions` | добавленных действий |
+| `skipped` | нередактируемых, отсутствующих и нескалярных значений |
+| `related`, `addons` | применённых записей связанных документов и аддонов |
+| `missingRelated`, `missingAddons` | записей, которых нет у цели или имя неоднозначно |
+| `shared`, `overridden` | пропущенных по дате и повторно применённых более свежих записей (пакет) |
+| `revision`, `dirty` | версия и несохранённые правки основного документа |
+| `documents` | `EpfDocumentReport[]` — изменённые документы графа: редактор синхронизирует их сессии |
+
+`EpfDocumentReport { info, attributes, actions }`. `import_epf_many` возвращает
+`EpfImportManyReport`:
+
+| Поле | Значение |
+|---|---|
+| `imported`, `unchanged` | применённых автомобилей и автомобилей без изменений |
+| `attributes`, `actions`, `skipped`, `related`, `addons`, `missingRelated`, `missingAddons`, `shared`, `overridden` | агрегаты по применённым автомобилям |
+| `cancelled` | отменён до записи: документы закрыты, на диске ничего не изменилось |
+| `backup` | имя созданной копии `initial.pak` или `null` |
+| `errors` | `EpfImportFailure { name, message }[]`; ошибка одного автомобиля не отменяет остальные |
+
+`export_epf` пишет профиль одного автомобиля с графом в `.epf` 4.0; файл дополняется
+записями выбранного автомобиля, чужие профили сохраняются. Отчёт `EpfExportReport`:
+`path`, `selectors` (селекторов с редактируемыми полями), `attributes`, `actions`,
+`related`/`addons` (записей с непустыми `data`), `missingRelated`/`missingAddons`
+(связанных документов и аддонов, которые не удалось открыть). `export_epf_many`
+возвращает `EpfExportManyReport { path, exported, selectors, attributes, actions, related,
+addons, missingRelated, missingAddons, cancelled, errors }`; файл пишется один раз в конце.
+
+`EpfImportItem { path, name, kind, modName }`, `EpfExportItem { name, kind, modName }`.
+Модель файла `EpfVehicle`/`EpfDocument` (`sxmle-app::epf`) в IPC не передаётся; формат —
+в [data-and-archive.md](data-and-archive.md).
+
+При пакетном импорте, если выбранные автомобили целятся в один связанный файл,
+сравниваются даты `exportedAt` записей: более свежая применяется повторно
+(`overridden`), старая/равная/пустая пропускается (`shared`); при равных датах побеждает
+первое выбранное авто. Ошибки: `invalidArgument` — неизвестная версия импортируемого
+файла (у `import_epf`), пустой `scope` или пустой `items` у `*_many`; `notFound` — в файле
+нет профиля выбранного автомобиля (`import_epf`); `conflict` — идёт другая длительная
+операция или у `*_many` не пуст реестр документов; `archiveChanged` — архив изменился
+до записи (документы не меняются).
 
 ### Восстановление после обновления игры
 
@@ -418,11 +498,15 @@ DTO:
 
 `operation-progress` заменяет прежний `recovery-progress`: `operation` называет вид
 операции (`unpack`, `refresh`, `updateArchive`, `saveDocuments`, `restore`, `syncMods`,
-`recovery`, `legacyImport`), `file` — обрабатываемый файл или мод. События ограничены
-частотой: первое проходит, промежуточные — не чаще одного раза в 100 мс, последнее
-(`current >= total`) отправляется всегда. Счётчик `current / total`, `total = 0` —
+`recovery`, `legacyImport`, `importEpf`, `exportEpf`), `file` — обрабатываемый файл или мод.
+События ограничены частотой: первое проходит, промежуточные — не чаще одного раза в 100 мс,
+последнее (`current >= total`) отправляется всегда. Счётчик `current / total`, `total = 0` —
 «Сборка архива…» без процентов. Для сохранения документов `saveDocuments` приходит
-с реальным `total > 0` — числом записей пересборки. Подписка —
+с реальным `total > 0` — числом записей пересборки. Пакетный импорт сообщает прогресс
+по автомобилям (`importEpf`), а перед бэкапом и записью отправляет `importEpf 0/0`:
+окно прячет проценты и кнопку отмены и показывает «Сохранение документов и сборка
+архива…»; поштучного прогресса пересборки у `importEpf` нет, чтобы `total > 0` не вернул
+неуправляемую отмену. Пакетный экспорт сообщает прогресс по автомобилям. Подписка —
 `onOperationProgress` в [operations.ts](../src/api/operations.ts). Отмена — командой
 `cancel_operation` (для восстановления параметров обёртка `cancelRecovery` в
 [recovery.ts](../src/api/recovery.ts) вызывает её же).

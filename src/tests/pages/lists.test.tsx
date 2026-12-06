@@ -1,4 +1,4 @@
-import type { ActionResetReport, DefaultsReport, GameTexts, Truck, VehicleFile } from '@/api/bindings'
+import type { ActionResetReport, DefaultsReport, EpfScope, GameTexts, Truck, VehicleFile } from '@/api/bindings'
 import type { DocumentClient } from '@/api/documents'
 import { ArchiveGuardProvider } from '@/components/archive-guard'
 import { CommandFailure } from '@/api/invoke'
@@ -8,6 +8,7 @@ import { registerConfig } from '@/config'
 import { ListsPage } from '@/pages/lists'
 import type { ResetSummary, VehicleActions, VehicleTarget } from '@/pages/lists/actions'
 import { createVehicleActions } from '@/pages/lists/actions'
+import type { EpfTransferClient } from '@/api/epf'
 import type { ModsClient } from '@/pages/lists/components/mods-modal'
 import type { ListMode } from '@/pages/lists/components/vehicle-item'
 import { VehicleItem } from '@/pages/lists/components/vehicle-item'
@@ -20,11 +21,14 @@ import {
 	vehicleSource
 } from '@/pages/lists/utilities'
 import { Lang, LOCALES } from '@/utilities/localization'
-import { open } from '@tauri-apps/plugin-dialog'
+import { open, save } from '@tauri-apps/plugin-dialog'
 import { App as AntApp } from 'antd'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+/** Состав данных `.epf` по умолчанию: все разделы включены. */
+const DEFAULT_SCOPE: EpfScope = { main: true, related: true, addons: true, actions: true }
 
 const addonsMocks = vi.hoisted(() => ({ loadAddons: vi.fn() }))
 
@@ -162,8 +166,70 @@ function client(overrides: Partial<DocumentClient> = {}): DocumentClient {
 		save: vi.fn(async () => ({ docId: 'doc-1', path: 'ank_mk38.xml', bytes: 10, revision: 1 })),
 		saveAll: vi.fn(async () => []),
 		close: vi.fn(async () => true),
+		exportEpf: vi.fn(async () => ({
+			path: 'ank_mk38.epf',
+			selectors: 1,
+			attributes: 3,
+			actions: 0,
+			related: 0,
+			addons: 0,
+			missingRelated: 0,
+			missingAddons: 0
+		})),
+		importEpf: vi.fn(async () => ({
+			path: 'ank_mk38.epf',
+			attributes: 2,
+			actions: 0,
+			skipped: 0,
+			related: 0,
+			addons: 0,
+			missingRelated: 0,
+			missingAddons: 0,
+			shared: 0,
+			overridden: 0,
+			revision: 1,
+			dirty: false,
+			documents: []
+		})),
 		...overrides
 	} as unknown as DocumentClient
+}
+
+/** Клиент массового обмена `.epf` с подставными ответами. */
+function transferClient(overrides: Partial<EpfTransferClient> = {}): EpfTransferClient {
+	return {
+		scan: vi.fn(async () => ({ files: [] })),
+		importMany: vi.fn(async () => ({
+			imported: 1,
+			unchanged: 0,
+			attributes: 4,
+			actions: 0,
+			skipped: 0,
+			related: 0,
+			addons: 0,
+			missingRelated: 0,
+			missingAddons: 0,
+			shared: 0,
+			overridden: 0,
+			cancelled: false,
+			backup: null,
+			errors: []
+		})),
+		exportMany: vi.fn(async () => ({
+			path: 'SnowRunner.epf',
+			exported: 1,
+			selectors: 1,
+			attributes: 3,
+			actions: 0,
+			related: 0,
+			addons: 0,
+			missingRelated: 0,
+			missingAddons: 0,
+			cancelled: false,
+			errors: []
+		})),
+		...overrides
+	}
 }
 
 describe('ListsPage', () => {
@@ -634,15 +700,68 @@ describe('ListsPage', () => {
 		fireEvent.contextMenu(await screen.findByText('ANK MK38'))
 		await userEvent.click(await screen.findByText('Экспорт'))
 
-		expect(fake.export).toHaveBeenCalledWith({ name: 'ank_mk38', kind: 'truck', modName: null })
+		const dialog = await screen.findByRole('dialog')
+
+		expect(within(dialog).getByText('Экспорт в .epf')).toBeInTheDocument()
+		expect(fake.export).not.toHaveBeenCalled()
+
+		await userEvent.click(within(dialog).getByRole('button', { name: 'Экспортировать' }))
+
+		expect(fake.export).toHaveBeenCalledWith(
+			{ name: 'ank_mk38', kind: 'truck', modName: null },
+			DEFAULT_SCOPE
+		)
 		expect(await screen.findByText('Экспортировано атрибутов: 3')).toBeInTheDocument()
+	})
+
+	it('не открывает файл импорта, если состав не подтверждён', async () => {
+		const fake = actions()
+
+		render(
+			<AntApp>
+				<ListsPage
+					lists={async () => ({ favorites: [], edited: [] })}
+					load={async () => [file('ank_mk38')]}
+					actions={fake}
+					onOpen={() => {}}
+				/>
+			</AntApp>
+		)
+
+		fireEvent.contextMenu(await screen.findByText('ANK MK38'))
+		await userEvent.click(await screen.findByText('Импорт'))
+
+		const dialog = await screen.findByRole('dialog')
+
+		await userEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }))
+
+		expect(fake.import).not.toHaveBeenCalled()
+	})
+
+	it('открывает модалку массового обмена из шапки', async () => {
+		render(
+			<AntApp>
+				<ListsPage
+					lists={async () => ({ favorites: [], edited: [] })}
+					load={async () => [file('ank_mk38')]}
+					transfer={transferClient()}
+					onOpen={() => {}}
+				/>
+			</AntApp>
+		)
+
+		await userEvent.click(await screen.findByLabelText('transfer'))
+
+		expect(await screen.findByText('Импорт и экспорт')).toBeInTheDocument()
+		expect(screen.getByText('Выбрать файлы .epf')).toBeInTheDocument()
+		expect(screen.getByText('Сохранить в один файл .epf')).toBeInTheDocument()
 	})
 
 	it('показывает окно импорта, пока файл записывается', async () => {
 		let done: (count: number) => void = () => {}
 
 		const fake = actions({
-			import: vi.fn((_target: VehicleTarget, onStart?: () => void) => {
+			import: vi.fn((_target: VehicleTarget, _scope: EpfScope, onStart?: () => void) => {
 				onStart?.()
 
 				return new Promise<number | null>(resolve => {
@@ -665,6 +784,15 @@ describe('ListsPage', () => {
 		fireEvent.contextMenu(await screen.findByText('ANK MK38'))
 		await userEvent.click(await screen.findByText('Импорт'))
 
+		const dialog = await screen.findByRole('dialog')
+
+		await userEvent.click(within(dialog).getByRole('button', { name: 'Импортировать' }))
+
+		expect(fake.import).toHaveBeenCalledWith(
+			{ name: 'ank_mk38', kind: 'truck', modName: null },
+			DEFAULT_SCOPE,
+			expect.any(Function)
+		)
 		expect(await screen.findByText('Сборка архива…')).toBeInTheDocument()
 
 		await act(async () => {
@@ -847,28 +975,42 @@ describe('ListsPage', () => {
 describe('действия импорта', () => {
 	beforeEach(() => {
 		vi.mocked(open).mockReset()
+		vi.mocked(save).mockReset()
 	})
 
-	it('сохраняет документ и сообщает о начале записи после выбора файла', async () => {
+	it('передаёт состав, сохраняет документ командой и сообщает о начале записи', async () => {
 		const importEpf = vi.fn(async () => ({
 			path: 'ank_mk38.epf',
 			attributes: 4,
 			actions: 1,
 			skipped: 0,
+			related: 1,
+			addons: 0,
+			missingRelated: 0,
+			missingAddons: 0,
+			shared: 0,
+			overridden: 0,
 			revision: 1,
-			dirty: true
+			dirty: false,
+			documents: []
 		}))
 		const fake = client({ importEpf })
 		const session = createVehicleActions(fake)
 		const onStart = vi.fn()
+		const scope = { ...DEFAULT_SCOPE, actions: false }
 
 		vi.mocked(open).mockResolvedValue('ank_mk38.epf')
 
-		const count = await session.import({ name: 'ank_mk38', kind: 'truck', modName: null }, onStart)
+		const count = await session.import(
+			{ name: 'ank_mk38', kind: 'truck', modName: null },
+			scope,
+			onStart
+		)
 
 		expect(onStart).toHaveBeenCalledTimes(1)
-		expect(importEpf).toHaveBeenCalledWith('doc-1', 'ank_mk38.epf')
-		expect(fake.save).toHaveBeenCalled()
+		expect(importEpf).toHaveBeenCalledWith('doc-1', 'ank_mk38.epf', scope, true)
+		// Запись графа и архива — внутри команды: отдельный session.save не нужен.
+		expect(fake.save).not.toHaveBeenCalled()
 		expect(count).toBe(4)
 		expect(fake.close).toHaveBeenCalledWith('doc-1', true)
 	})
@@ -880,11 +1022,32 @@ describe('действия импорта', () => {
 
 		vi.mocked(open).mockResolvedValue(null)
 
-		const count = await session.import({ name: 'ank_mk38', kind: 'truck', modName: null }, onStart)
+		const count = await session.import(
+			{ name: 'ank_mk38', kind: 'truck', modName: null },
+			DEFAULT_SCOPE,
+			onStart
+		)
 
 		expect(count).toBeNull()
 		expect(onStart).not.toHaveBeenCalled()
-		expect(fake.save).not.toHaveBeenCalled()
+		expect(fake.importEpf).not.toHaveBeenCalled()
+	})
+
+	it('экспортирует с выбранным составом', async () => {
+		const fake = client()
+		const session = createVehicleActions(fake)
+		const scope = { ...DEFAULT_SCOPE, related: false, addons: false }
+
+		vi.mocked(save).mockResolvedValue('ank_mk38.epf')
+
+		const count = await session.export(
+			{ name: 'ank_mk38', kind: 'truck', modName: null },
+			scope
+		)
+
+		expect(fake.exportEpf).toHaveBeenCalledWith('doc-1', 'ank_mk38.epf', scope)
+		expect(count).toBe(3)
+		expect(fake.close).toHaveBeenCalledWith('doc-1', true)
 	})
 })
 
