@@ -65,6 +65,118 @@ export function searchTokens(search: string): string[] {
 	return normalizeSearch(search).split(/\s+/).filter(Boolean)
 }
 
+/** Отрезок названия: совпавшая с поиском часть или обычный текст. */
+export interface SearchSegment {
+	/** Текст отрезка. */
+	text: string
+
+	/** Отрезок совпал с поиском. */
+	match: boolean
+}
+
+/**
+ * Делит название на отрезки для подсветки. Запрос целиком подсвечивается,
+ * если встречается подряд («western star»); иначе подсвечивается каждое слово
+ * отдельно — так же, как фильтр ищет слова независимо («zikz 6» в «ZiKZ 5368»).
+ * @param text Название.
+ * @param search Строка поиска.
+ * @returns Отрезки названия по порядку; пустой поиск даёт один обычный отрезок.
+ */
+export function searchSegments(text: string, search: string): SearchSegment[] {
+	const tokens = searchTokens(search)
+	const haystack = normalizeSearch(text)
+
+	// Вне ASCII `toLowerCase` может менять длину строки — тогда индексы не совпадут.
+	if (tokens.length === 0 || haystack.length !== text.length) {
+		return [{ text, match: false }]
+	}
+
+	const ranges = tokenRanges(haystack, tokens)
+
+	return ranges.length === 0 ? [{ text, match: false }] : splitRanges(text, mergeRanges(ranges))
+}
+
+/**
+ * Диапазоны совпадений: сначала поиск всего запроса подряд, иначе — по словам.
+ * @param haystack Название для сравнения.
+ * @param tokens Слова запроса.
+ * @returns Диапазоны в названии.
+ */
+function tokenRanges(haystack: string, tokens: string[]): Array<[number, number]> {
+	const phrase = allRanges(haystack, tokens.join(' '))
+
+	return phrase.length > 0 ? phrase : tokens.flatMap(token => allRanges(haystack, token))
+}
+
+/**
+ * Все вхождения образца в текст.
+ * @param haystack Текст.
+ * @param needle Образец.
+ * @returns Диапазоны вхождений.
+ */
+function allRanges(haystack: string, needle: string): Array<[number, number]> {
+	const ranges: Array<[number, number]> = []
+
+	if (!needle) {
+		return ranges
+	}
+
+	for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + needle.length)) {
+		ranges.push([at, at + needle.length])
+	}
+
+	return ranges
+}
+
+/**
+ * Объединяет пересекающиеся диапазоны: слова запроса могут вкладываться друг в друга.
+ * @param ranges Диапазоны в произвольном порядке.
+ * @returns Отсортированные непересекающиеся диапазоны.
+ */
+function mergeRanges(ranges: Array<[number, number]>): Array<[number, number]> {
+	const sorted = [...ranges].sort((left, right) => left[0] - right[0] || left[1] - right[1])
+	const merged: Array<[number, number]> = []
+
+	for (const [start, end] of sorted) {
+		const last = merged.at(-1)
+
+		if (last && start <= last[1]) {
+			last[1] = Math.max(last[1], end)
+			continue
+		}
+
+		merged.push([start, end])
+	}
+
+	return merged
+}
+
+/**
+ * Режет название по диапазонам совпадений.
+ * @param text Название.
+ * @param ranges Непересекающиеся диапазоны по порядку.
+ * @returns Отрезки названия.
+ */
+function splitRanges(text: string, ranges: Array<[number, number]>): SearchSegment[] {
+	const segments: SearchSegment[] = []
+	let at = 0
+
+	for (const [start, end] of ranges) {
+		if (start > at) {
+			segments.push({ text: text.slice(at, start), match: false })
+		}
+
+		segments.push({ text: text.slice(start, end), match: true })
+		at = end
+	}
+
+	if (at < text.length) {
+		segments.push({ text: text.slice(at), match: false })
+	}
+
+	return segments
+}
+
 /**
  * Подходит ли файл поисковому запросу: каждое слово запроса должно найтись
  * в имени файла или в названии для человека. Пробел в названии трака

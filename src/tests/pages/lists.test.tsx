@@ -12,7 +12,13 @@ import type { ModsClient } from '@/pages/lists/components/mods-modal'
 import type { ListMode } from '@/pages/lists/components/vehicle-item'
 import { VehicleItem } from '@/pages/lists/components/vehicle-item'
 import { invalidateModPreviews } from '@/pages/lists/mod-preview'
-import { filterVehicles, sortVehicles, vehicleName, vehicleSource } from '@/pages/lists/utilities'
+import {
+	filterVehicles,
+	searchSegments,
+	sortVehicles,
+	vehicleName,
+	vehicleSource
+} from '@/pages/lists/utilities'
 import { Lang, LOCALES } from '@/utilities/localization'
 import { open } from '@tauri-apps/plugin-dialog'
 import { App as AntApp } from 'antd'
@@ -1020,6 +1026,51 @@ describe('фильтры списка', () => {
 	})
 })
 
+describe('подсветка поиска', () => {
+	/** Текст отрезков без разметки: склейка обязана дать исходное название. */
+	const plain = (text: string, search: string) => searchSegments(text, search)
+		.map(segment => segment.text)
+		.join('')
+
+	it('подсвечивает запрос целиком, если он идёт подряд', () => {
+		expect(searchSegments('Western Star 6900XD', 'western star')).toEqual([
+			{ text: 'Western Star', match: true },
+			{ text: ' 6900XD', match: false }
+		])
+	})
+
+	it('подсвечивает слова по отдельности, когда подряд их нет', () => {
+		expect(searchSegments('ZiKZ 5368', 'zikz 6')).toEqual([
+			{ text: 'ZiKZ', match: true },
+			{ text: ' 53', match: false },
+			{ text: '6', match: true },
+			{ text: '8', match: false }
+		])
+	})
+
+	it('считает `_` разделителем, как фильтр списка', () => {
+		expect(searchSegments('western_star_6900', 'star 6900')).toEqual([
+			{ text: 'western_', match: false },
+			{ text: 'star_6900', match: true }
+		])
+		expect(plain('western_star_6900', 'western_star')).toBe('western_star_6900')
+	})
+
+	it('не подсвечивает то, чего нет в названии', () => {
+		expect(searchSegments('ZiKZ 5368', 'kenworth')).toEqual([{ text: 'ZiKZ 5368', match: false }])
+		expect(searchSegments('ZiKZ 5368', '  ')).toEqual([{ text: 'ZiKZ 5368', match: false }])
+	})
+
+	it('сливает пересекающиеся слова и повторные вхождения', () => {
+		expect(searchSegments('605R 605R', '60 605')).toEqual([
+			{ text: '605', match: true },
+			{ text: 'R ', match: false },
+			{ text: '605', match: true },
+			{ text: 'R', match: false }
+		])
+	})
+})
+
 describe('название автомобиля', () => {
 	const texts: GameTexts = {
 		main: { UI_ANK: 'Анк МК38' },
@@ -1047,18 +1098,18 @@ describe('VehicleItem', () => {
 	})
 
 	/** Рисует элемент списка в нужном виде. */
-	function item(fileValue: VehicleFile, mode: ListMode = 'cards') {
+	function item(fileValue: VehicleFile, mode: ListMode = 'cards', search = '', name = 'Название') {
 		return (
 			<AntApp>
 				<VehicleItem
 					file={fileValue}
 					category="trucks"
 					mode={mode}
-					name="Название"
+					name={name}
 					typeLabel={null}
 					favorite={false}
 					edited={false}
-					search=""
+					search={search}
 					texts={texts}
 					onOpen={() => {}}
 					onToggleFavorite={() => {}}
@@ -1117,5 +1168,20 @@ describe('VehicleItem', () => {
 		await waitFor(() => expect(container.querySelector('.lists-row-image'))
 			.toHaveAttribute('src', 'data:image/png;base64,BBBB'))
 		expect(container.querySelector('.lists-row-tags .lists-mark-mod')).not.toBeNull()
+	})
+
+	it('подсвечивает слова поиска, даже если они не идут подряд', () => {
+		const { container } = render(item(file('zikz_5368'), 'cards', 'zikz 6', 'ZiKZ 5368'))
+
+		expect([...container.querySelectorAll('.lists-match')].map(node => node.textContent))
+			.toEqual(['ZiKZ', '6'])
+		expect(container.querySelector('.lists-card-title')?.textContent).toBe('ZiKZ 5368')
+	})
+
+	it('не подсвечивает ничего без поиска', () => {
+		const { container } = render(item(file('zikz_5368'), 'cards', '', 'ZiKZ 5368'))
+
+		expect(container.querySelectorAll('.lists-match')).toHaveLength(0)
+		expect(container.querySelector('.lists-card-title')?.textContent).toBe('ZiKZ 5368')
 	})
 })

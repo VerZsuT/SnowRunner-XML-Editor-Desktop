@@ -5,9 +5,10 @@ import { ContextMenu } from '@/components/context-menu'
 import type { Locale } from '@/utilities/localization'
 import type { MenuProps } from 'antd'
 import { Tag, Tooltip } from 'antd'
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { vehicleImage } from '../images'
 import { loadModPreview } from '../mod-preview'
+import { searchSegments } from '../utilities'
 
 /** Вид списка: карточки с обложкой или строки с миниатюрой. */
 export type ListMode = 'cards' | 'list'
@@ -35,7 +36,7 @@ export interface VehicleItemProps {
 	/** Файл изменён. */
 	edited: boolean
 
-	/** Подстрока поиска: совпадение подсвечивается. */
+	/** Строка поиска: найденные слова в названии подсвечиваются. */
 	search: string
 
 	/** Тексты страницы. */
@@ -209,19 +210,15 @@ export function VehicleItem({
 
 /** Имя с подсветкой совпадения поиска. */
 function Highlight({ text, search }: { text: string, search: string }) {
-	// Пробел и `_` считаются одним разделителем — как в фильтре списка.
-	const query = search.trim().toLowerCase().replaceAll('_', ' ')
-	const index = query ? text.toLowerCase().replaceAll('_', ' ').indexOf(query) : -1
-
-	if (index < 0) {
-		return <>{text}</>
-	}
+	const segments = searchSegments(text, search)
 
 	return (
 		<>
-			{text.slice(0, index)}
-			<span className="lists-match">{text.slice(index, index + query.length)}</span>
-			{text.slice(index + query.length)}
+			{segments.map((segment, index) => (
+				segment.match
+					? <span key={index} className="lists-match">{segment.text}</span>
+					: <Fragment key={index}>{segment.text}</Fragment>
+			))}
 		</>
 	)
 }

@@ -253,6 +253,29 @@ cargo test --manifest-path src-tauri/Cargo.toml -p sxmle-app
 
 `package` не публикует релиз автоматически: файлы нужно приложить к GitHub Release.
 
+## Проверка в собранном окне
+
+Интерфейс проверяется в собранном exe инструментом `win_gui` (правила — `AGENTS.md`,
+раздел «GUI-проверки»). Окно показывает встроенный в бинарник `dist`, поэтому после правок
+фронтенда нужен пересбор бинарника, а не только `vite build`.
+
+```powershell
+# закрыть запущенный экземпляр: иначе новый запуск лишь сфокусирует старое окно
+Get-Process SnowRunnerXMLEditor -ErrorAction SilentlyContinue | ForEach-Object { $_.CloseMainWindow() | Out-Null }
+Start-Sleep -Seconds 3
+npx tauri build --no-bundle
+(Get-Item src-tauri/target/release/SnowRunnerXMLEditor.exe).LastWriteTime
+Start-Process src-tauri/target/release/SnowRunnerXMLEditor.exe
+```
+
+`cargo build` обновляет только `sxmle.exe`, а `SnowRunnerXMLEditor.exe` переименовывает Tauri
+CLI, поэтому после `cargo build` запускается старая сборка. Признак — `LastWriteTime` exe
+раньше правок; проверять лучше у файла запущенного процесса:
+`(Get-Item (Get-Process SnowRunnerXMLEditor).Path).LastWriteTime`.
+
+Возвращать окно в исходное состояние перед отчётом не нужно: вид списка, строка поиска
+и фильтры — состояние сеанса, а не данные. Достаточно закрыть окно, и даже это не обязательно.
+
 ## Ручной чек-лист
 
 Полный чек-лист с идентификаторами, воротами приёмки и журналом замечаний —

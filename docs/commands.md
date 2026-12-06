@@ -64,6 +64,21 @@ npm run tauri:build
 * `src-tauri/target/release/SnowRunnerXMLEditor.exe`;
 * `src-tauri/target/release/bundle/nsis/SnowRunnerXMLEditor_<версия>_x64-setup.exe`.
 
+`cargo build` даёт только `sxmle.exe`: имя `SnowRunnerXMLEditor.exe` присваивает Tauri CLI.
+Поэтому окно, запущенное после `cargo build`, остаётся прежним, и правка интерфейса в нём
+не видна. Для проверки UI пересобери бинарник без установщика (несколько секунд) и сверь
+время файла:
+
+```powershell
+npx tauri build --no-bundle
+(Get-Item src-tauri/target/release/SnowRunnerXMLEditor.exe).LastWriteTime
+(Get-Item (Get-Process SnowRunnerXMLEditor).Path).LastWriteTime
+```
+
+Последняя команда показывает сборку, которая реально запущена: при работающем экземпляре
+новый запуск лишь фокусирует его окно (single instance), поэтому старую программу нужно
+закрыть до проверки.
+
 Размер поставки: в `[profile.release]` стоит `opt-level = "s"` — exe 16.4 МБ вместо
 19.6 МБ при `opt-level = 3`. Релизный пакет собирается ещё меньше, с LTO и одним
 codegen-unit (14.9 МБ):
