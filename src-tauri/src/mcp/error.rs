@@ -174,7 +174,7 @@ impl ToolError {
 			codes::AI_MODE_REQUIRED,
 			"Write access is disabled: AI mode is off.",
 		)
-		.with_hint("Ask the user to enable AI mode in the AI menu of SnowRunner XML Editor.")
+		.with_hint("Call `sxmle_request_write_access`; the app shows the request to the user and waits for the decision.")
 	}
 
 	/// Ошибка «программа не запущена».

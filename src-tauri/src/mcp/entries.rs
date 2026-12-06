@@ -65,7 +65,7 @@ pub(crate) fn archive_path(state: &AppState) -> Result<PathBuf, ToolError> {
 	match state.config().initial_path {
 		Some(path) => Ok(PathBuf::from(path)),
 		None => Err(
-			ToolError::conflict("No initial.pak is selected in the editor.")
+			ToolError::conflict("No initial.pak is selected in the app.")
 				.with_hint("Ask the user to unpack the game archive first."),
 		),
 	}
@@ -77,7 +77,7 @@ pub(crate) fn main_temp(state: &AppState) -> Result<PathBuf, ToolError> {
 
 	if !dir.is_dir() {
 		return Err(ToolError::conflict("The game archive is not unpacked yet.")
-			.with_hint("Ask the user to unpack the game files in the editor."));
+			.with_hint("Ask the user to unpack the game files in the app."));
 	}
 
 	Ok(dir)

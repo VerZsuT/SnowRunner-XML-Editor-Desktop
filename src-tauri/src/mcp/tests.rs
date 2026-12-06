@@ -188,6 +188,49 @@ fn описания_укладываются_в_бюджеты() {
 }
 
 #[test]
+fn документация_не_ссылается_на_правила_редактора() {
+	// Агент видит tools/list и гайд, но не интерфейс: «как в редакторе» ему ничего
+	// не объясняет. Правило проверяется по описаниям, схемам и главам `api-*`.
+	const BANNED: [&str; 8] = [
+		"same rules as the editor",
+		"editor rules",
+		"editor window",
+		"ai menu",
+		"interface action",
+		"editor document",
+		"editor documents",
+		"unpack list",
+	];
+
+	let mut texts: Vec<(String, String)> = Vec::new();
+	for tool in tools::all() {
+		let schema = serde_json::to_string(&(tool.schema)()).expect("схема инструмента");
+
+		texts.push((
+			tool.name.to_owned(),
+			format!("{} {} {}", tool.title, tool.description, schema),
+		));
+	}
+	for chapter in crate::mcp::guide_app::chapters() {
+		texts.push((
+			chapter.id.to_owned(),
+			format!("{} {} {}", chapter.title, chapter.summary, chapter.text),
+		));
+	}
+
+	for (name, text) in texts {
+		let text = text.to_lowercase();
+
+		for phrase in BANNED {
+			assert!(
+				!text.contains(phrase),
+				"{name}: ссылка на правила редактора «{phrase}»"
+			);
+		}
+	}
+}
+
+#[test]
 fn инструмент_ищется_по_имени() {
 	let tool: Option<&ToolDef> = tools::find("sxmle_status");
 

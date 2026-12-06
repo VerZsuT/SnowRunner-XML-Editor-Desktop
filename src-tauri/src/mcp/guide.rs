@@ -1152,9 +1152,10 @@ mod tests {
 		let ids: Vec<&str> = topics.iter().map(|chapter| chapter.id.as_str()).collect();
 
 		assert_eq!(
-			ids[..6],
+			ids[..7],
 			[
 				"start",
+				"api-actions",
 				"api-addons",
 				"api-wheels",
 				"api-fields",
@@ -1163,17 +1164,17 @@ mod tests {
 			]
 		);
 		assert!(
-			topics[..6]
+			topics[..7]
 				.iter()
 				.all(|chapter| chapter.source == "app" && chapter.level == 0)
 		);
 		assert!(
 			topics
 				.iter()
-				.skip(6)
+				.skip(7)
 				.all(|chapter| chapter.source == "guide" && chapter.level == 0)
 		);
-		assert_eq!(topics.len(), 6 + top_level_ids().len());
+		assert_eq!(topics.len(), 7 + top_level_ids().len());
 	}
 
 	#[test]
@@ -1585,6 +1586,7 @@ mod tests {
 
 		// id из блока «Task router» главы `start`: опечатка отправит агента в пустоту.
 		for id in [
+			"api-actions",
 			"api-addons",
 			"api-fields",
 			"api-wheels",

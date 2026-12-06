@@ -35,7 +35,7 @@ pub fn defs() -> Vec<ToolDef> {
 		ToolDef {
 			name: "sxmle_status",
 			title: "Editor status",
-			description: "Report the editor state for planning: MCP settings, AI mode and write access, archive availability, data mode, open and unsaved documents, installed mods and connected clients. Call it first - it changes nothing and does not re-read the archive. Check `archive.writable` before saving: while SnowRunner is running the archive cannot be rebuilt.",
+			description: "Report the app state for planning: MCP availability, AI mode and write access, archive availability, game data mode, open and unsaved documents, installed mods and connected clients. Call it first - it changes nothing and does not re-read the archive. Check `archive.writable` before saving: while SnowRunner is running the archive cannot be rebuilt.",
 			schema: no_arguments,
 			write: false,
 			handler: status,
@@ -43,7 +43,7 @@ pub fn defs() -> Vec<ToolDef> {
 		ToolDef {
 			name: "sxmle_request_write_access",
 			title: "Request write access",
-			description: "Ask the user to enable AI mode and wait for the decision (up to 90 seconds). Call it when a write tool returns `aiModeRequired`; the editor window is raised and the request appears in the AI menu. Returns `granted: true` once write access is on, otherwise `busy`, `denied` or `timeout`. Only the user can enable AI mode - this tool never grants it.",
+			description: "Ask the user to enable AI mode and wait for the decision (up to 90 seconds). Call it when a write tool returns `aiModeRequired`; the app shows the request to the user and waits for the answer. Returns `granted: true` once write access is on, otherwise `busy`, `denied` or `timeout`. Only the user can enable AI mode - this tool never grants it.",
 			schema: request_write_access_schema,
 			write: false,
 			handler: request_write_access,
@@ -51,7 +51,7 @@ pub fn defs() -> Vec<ToolDef> {
 		ToolDef {
 			name: "sxmle_backup",
 			title: "Create archive backup",
-			description: "Create a dated copy of initial.pak in the editor backups folder and prune old copies according to the user's backup limit. Use it before risky structural edits; at most one backup per minute. It only copies the archive - it does not save documents or rebuild the archive.",
+			description: "Create a dated copy of initial.pak in the app's backups folder; copies beyond the configured limit are pruned. Use it before risky structural edits; at most one backup per minute. It only copies the archive - it does not save documents or rebuild the archive.",
 			schema: no_arguments,
 			write: true,
 			handler: backup,
@@ -59,7 +59,7 @@ pub fn defs() -> Vec<ToolDef> {
 		ToolDef {
 			name: "sxmle_list_backups",
 			title: "List archive backups",
-			description: "List archive backups available in the editor, newest first, with name, size and modification time. Use it to find a rollback point. It does not restore or change anything: restoring a backup is an interface action the agent cannot perform.",
+			description: "List the archive backups available in the app, newest first, with name, size and modification time. Use it to find a rollback point. The agent cannot restore a backup: ask the user to restore it.",
 			schema: no_arguments,
 			write: false,
 			handler: list_backups,
@@ -180,7 +180,7 @@ fn backup(app: AppHandle, _args: Value) -> ToolFuture {
 			let Some(archive_path) = config.initial_path.clone() else {
 				return Err(ToolError::new(
 					codes::CONFLICT,
-					"No initial.pak is selected in the editor.",
+					"No initial.pak is selected in the app.",
 				)
 				.with_hint("Ask the user to unpack the game archive first."));
 			};

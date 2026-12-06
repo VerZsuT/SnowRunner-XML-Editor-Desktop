@@ -21,13 +21,19 @@ pub struct AppChapter {
 }
 
 /// Главы API в порядке выдачи агенту.
-pub fn chapters() -> [AppChapter; 6] {
+pub fn chapters() -> [AppChapter; 7] {
 	[
 		AppChapter {
 			id: "start",
 			title: "Getting Started",
 			summary: "Task router and API contract: call order, names, permissions, saving. Read once.",
 			text: START,
+		},
+		AppChapter {
+			id: "api-actions",
+			title: "Vehicle Actions",
+			summary: "The five `sxmle_set_action` presets: XML types, required opposite socket, swap order, dryRun.",
+			text: API_ACTIONS,
 		},
 		AppChapter {
 			id: "api-addons",
@@ -79,7 +85,7 @@ Task router
 - Tune a value (torque, mass, fuel capacity, price) -> `api-fields`.
 - Swap engine, gearbox, suspension or winch -> `sxmle_set_socket`; attributes in `api-fields`; tags in `9-suspensionsetvariants`, `10-enginevariants`, `11-gearboxvariants`.
 - Wheels and wheel sets -> `api-wheels`; tags in `4-description-of-wheels`, `12-truckwheel`, `13-truckwheels`.
-- Crane, trailer or Bandit action -> `sxmle_set_action`; `17-addons-selected-info`, `20-powered-constraints`.
+- Crane, trailer or Bandit action -> `api-actions`; what each preset changes, which socket it needs and the swap order.
 - Truck XML tag reference -> `8-truck`; all `<TruckData>` tags in `8-1-truckdata`; drill down with `sxmle_guide_topics {parent:"8-truck"}`.
 - Addon XML classes -> `14-truckaddon`, `5-4-classes-of-the-truck-addons-tags`.
 - XML syntax, templates, inheritance -> `5-xml-structure`.
@@ -97,11 +103,11 @@ Documentation layers
 - Every topics row carries `summary` and the number of direct subtopics; read the summary before opening the text. PDF images and 3D-editor screenshots are not included.
 
 Names are resolved, not guessed
-Every `name`, `vehicle`, `addon`, `value` and `socket` argument goes through one resolver: exact name (case-insensitive) -> localized UI name -> all words of the query inside the name or caption -> transliteration.
+Every `name`, `vehicle`, `addon`, `value` and `socket` argument goes through one resolver: exact name (case-insensitive) -> localized name -> all words of the query inside the name or caption -> transliteration.
 - One match: use it; the response echoes `resolved {name, uiNameText, kind, mod?, dlc?}`.
 - `ambiguous`: `valid[]` has up to 5 full addresses and nothing was applied. Ask the user, or repeat with `mod`.
 - `notFound`: `valid[]` has the nearest names; call `sxmle_search` instead of inventing a name.
-- Write paths accept only reliable levels: exact name, UI name, unique word match.
+- Write paths accept only reliable levels: exact name, localized name, unique word match.
 
 Permissions
 - Reading documents and listing archive entries works whenever MCP is enabled.
@@ -133,11 +139,46 @@ Safety
 - `internal` means a bug or I/O failure: report the message to the user; do not loop.
 "#;
 
+/// `api-actions`: пресеты `sxmle_set_action`, их XML-типы и порядок переключения.
+const API_ACTIONS: &str = r#"Vehicle Actions
+
+What sxmle_set_action does
+- `sxmle_set_action {vehicle, action, enabled}` toggles one built-in action preset on a truck. Presets work on addon sockets in `<Truck>/<GameData>/<AddonSockets>`: they add or remove the addon type in `<Socket Names="...">`, mirror it in every `<NamesBlock>`, and duplicate or remove matching `<AddonsShift Types="...">`. They do not touch engines, gearboxes, wheels, physics or `TruckData`.
+- The tool never invents a socket. Enabling reuses the socket of the opposite type, including its `Offset`, `ParentFrame` and shifts; if that socket is absent the call returns `notFound` with a hint.
+- Only the real document tree is read and changed: sockets inherited from `_parent` are not edited and are not reflected in `actions`.
+- The call is idempotent: enabling an installed action, or disabling an absent one, returns `changed:false` and writes nothing.
+
+Arguments and result
+- `vehicle` (required), `action` (required), `enabled` (required), `dryRun?`, `save?`.
+- `dryRun:true` applies the action to a copy and returns `changed`, `actions` and `dryRun:true` without changing memory or disk. It still needs AI mode because this is a write tool; use it to check preconditions before asking the user for access.
+- Result: `changed`, `actions:{craneRu, craneUs, trailerScout, trailerTruck, bandit}`, `revision`, `hash`, `unsaved`; `next:"sxmle_save"` when the document is dirty.
+- `actions` is the state after the call: a key is true when its addon type is present in some socket `Names`.
+
+The five actions
+- `craneRu` - RU minicrane, XML type `MinicraneRU`. Enable only while `MinicraneUS` is installed: the RU name is appended to the US socket, every NamesBlock that lists US also gets RU, and every AddonsShift that lists US is duplicated for RU. Disable removes `MinicraneRU` from its Names, from every NamesBlock and from all shifts.
+- `craneUs` - US minicrane, `MinicraneUS`; requires `MinicraneRU`; otherwise the same.
+- `trailerScout` - scout (small) trailers, XML type `ScautTrailer` (game spelling, not `ScoutTrailer`). Enable only while the conventional `Trailer` socket exists: the scout name is appended to that socket, and its NamesBlock and AddonsShift entries are mirrored for the scout type, so the truck starts accepting scout trailers.
+- `trailerTruck` - conventional trailers, `Trailer`; requires `ScautTrailer`.
+- `bandit` - "Bandit banana" crane, `CraneKrs58Bandit`, intended for `zikz_605r` only. Enable adds the name to the `zikz605rTrunk` NamesBlock, an AddonsShift for `CraneKrs58Bandit` with `Offset="(-0.5; 0; 0)"` to the `ZikzFrameAddon` socket, and a separate `AddonSockets` block with `Offset="(-1.25; 0; 0)"`, `NamesBlock` of Zikz addons and `ParentFrame="BoneAddonAttachment_cdt"`. Disable removes all three and empty AddonSockets blocks. Requires the KRS 58 Bandit DLC; the tool cannot check DLC ownership.
+- Cranes and trailer types are pairs: both keys can be true at once, and disabling removes only the named type.
+
+Swapping and removing
+- To switch cranes: enable the other crane first, then disable the current one. Enabling needs the opposite socket to clone; disabling the last crane first leaves nothing to attach the new one to.
+- To switch trailer types: same order. Do not disable the last trailer type: the tool does not guard this, and an explicit disable can leave the truck with no trailer socket.
+- Before disabling a crane, ask the user to remove it from the truck in game: the action deletes the socket from XML, and a crane installed in a save may then be lost.
+- For `bandit`, use `zikz_605r`. On another truck the socket block is inserted, but the game has no matching frame, so the crane will not work.
+
+Errors
+- `notFound` - the required opposite socket is absent; the hint names the missing type. Check `sxmle_get_vehicle` sockets before retrying.
+- `invalidArgument` - the document has no `Truck` or `GameData` element, or `action`/`enabled` is invalid.
+- `aiModeRequired` - see `api-permissions`. Saving the result can return `archiveLocked`/`archiveChanged`; see `api-errors`.
+"#;
+
 /// `api-addons`: установка, снятие, сокеты и типы.
 const API_ADDONS: &str = r#"Addon API
 
-Adressing addons
-- In `sxmle_install_addon`/`sxmle_uninstall_addon` pass `addon` as a name resolved by the resolver (UI name or file stem are both fine).
+Addressing addons
+- In `sxmle_install_addon`/`sxmle_uninstall_addon` pass `addon` as a name resolved by the resolver (localized name or file stem are both fine).
 - In document tools (`read_file`, `read_fields`, `write_file`) use `{kind:"addon", path}`: `path` is the archive name from `sxmle_search` (`kind:"addon"`) or from `addons[]` of `sxmle_get_vehicle`, for example `classes/addons/fuel_tank_extra.xml`. Do not construct paths by hand.
 - `sxmle_get_vehicle.addons[]` lists only installed addons; `addonsTotal` is the number of available candidates. Call `sxmle_list_available` with `kind:"addons"` to browse them before installing.
 
@@ -208,7 +249,7 @@ const API_FIELDS: &str = r#"Field Reference
 
 How fields are addressed
 - `sxmle_read_fields` returns `fields[]` with `selector`, `attribute`, `value`, `label`, `defaultValue?` and the document `revision`.
-- `selector` = path inside the document (`/EngineVariants/Engine`, `/TruckData/Wheels/Wheel`); `attribute` = XML attribute name (`Torque`, `Mass`); `label` = stable UI key (`engine.torque`, `truckWheel.mass`).
+- `selector` = path inside the document (`/EngineVariants/Engine`, `/TruckData/Wheels/Wheel`); `attribute` = XML attribute name (`Torque`, `Mass`); `label` = stable label key (`engine.torque`, `truckWheel.mass`).
 - `sxmle_set_fields` accepts `fields[{selector, attribute, value, expect?}]`; `expect` is compare-and-swap: a mismatch returns `conflict` with `current`/`expected`.
 - Use `fields:"changed"` in `read_fields` to get only values that differ from the game defaults.
 - Inherited fields from `_templates`/`_parent` are materialized by `set_fields`; the result reports `before`/`after`.
@@ -265,11 +306,11 @@ Rules of use
 /// `api-errors`: коды, поля и что делать дальше.
 const API_ERRORS: &str = r#"Error Codes
 
-An error result has `code` (stable, for the UI), `message` (English), and optionally `hint`, `valid[]`, `current`/`expected`. The text is `[code] message`; act on `code`, do not parse `message`.
+An error result has `code` (stable), `message` (English), and optionally `hint`, `valid[]`, `current`/`expected`. The text is `[code] message`; act on `code`, do not parse `message`.
 
 Codes
-- `mcpDisabled` - MCP server is off in settings. Ask the user to enable it and restart the app.
-- `appUnavailable` - the editor did not start or did not answer. The bridge starts a closed editor on the first call; if the error remains, ask the user to start it; the next call reconnects.
+- `mcpDisabled` - MCP server is disabled. Ask the user to enable it and restart the app.
+- `appUnavailable` - the app did not start or did not answer. The bridge starts a closed app on the first call; if the error remains, ask the user to start it; the next call reconnects.
 - `aiModeRequired` - edit requires AI mode. Call `sxmle_request_write_access`.
 - `operationBusy` - another long operation is running. Retry after it finishes.
 - `archiveChanged` - the archive changed on disk. Re-read status and the document.

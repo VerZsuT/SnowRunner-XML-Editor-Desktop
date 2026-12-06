@@ -35,9 +35,10 @@ pub fn defs() -> Vec<ToolDef> {
 			name: "sxmle_list_archive",
 			title: "List archive entries",
 			description: "List names from the initial.pak central directory with size, compression \
-method and flags: `managed` means the entry is in the editor unpack list, `document` means it is \
-an editor document and needs no access approval. Filter by the user's words with query; total and \
-hasMore show the full count. It only lists names and never reads entry contents.",
+method and two flags: `document` marks a game document the app manages - use the document tools and \
+no access grant is needed; `managed` marks an entry the app unpacks with the game files. Filter by \
+the user's words with query; total and hasMore show the full count. It only lists names and never \
+reads entry contents.",
 			schema: list_archive_schema,
 			write: false,
 			handler: list_archive,
@@ -46,9 +47,9 @@ hasMore show the full count. It only lists names and never reads entry contents.
 			name: "sxmle_read_entry",
 			title: "Read archive entry",
 			description: "Read one existing text entry of initial.pak as text with encoding, CRC32 \
-hash and size. Entries outside the editor documents need the user's approval: call \
-sxmle_request_archive_access with mode read first. The entry is extracted into the unpacked game \
-folder on demand. Responses are limited to 128 KiB and binary entries are rejected.",
+hash and size. Entries that are not documents (templates, strings, GameData) need the user's \
+approval: call sxmle_request_archive_access with mode read first. The entry is extracted into the \
+unpacked game folder on demand. Responses are limited to 128 KiB and binary entries are rejected.",
 			schema: read_entry_schema,
 			write: false,
 			handler: read_entry,
@@ -68,10 +69,10 @@ Does not create or delete entries.",
 		ToolDef {
 			name: "sxmle_request_archive_access",
 			title: "Request archive access",
-			description: "Ask the user for permission to read or write archive entries outside the \
-editor documents (templates, strings, GameData). Blocks up to 90 seconds: the editor window is \
-raised and the request appears in the AI menu. Use [\"*\"] with mode read for any entry, or list \
-up to 20 exact names; write access is always per entry. Does not grant anything itself.",
+			description: "Ask the user for permission to read or write archive entries that are not \
+documents (templates, strings, GameData). Blocks up to 90 seconds: the app shows the request to the \
+user and waits for the decision. Use [\"*\"] with mode read for any entry, or list up to 20 exact \
+names; write access is always per entry. Does not grant anything itself.",
 			schema: request_archive_access_schema,
 			write: false,
 			handler: request_archive_access,
@@ -129,7 +130,7 @@ fn write_entry_schema() -> Value {
 			},
 			"dryRun": {
 				"type": "boolean",
-				"description": "Preview only: validate the text and compute the new hash without writing mainTemp or queueing the edit.",
+				"description": "Preview only: validate the text and compute the new hash without writing files or queueing the edit.",
 			},
 		}),
 		&["archiveName", "text"],
@@ -317,7 +318,7 @@ fn request_archive_access(app: AppHandle, args: Value) -> ToolFuture {
 
 			if mode == GrantMode::Write && !state.ai().is_active() {
 				return Err(ToolError::ai_mode_required().with_hint(
-					"Ask the user to enable AI mode in the AI menu, then request write access for the entries.",
+					"Call `sxmle_request_write_access` first; the user must enable AI mode before write access to entries.",
 				));
 			}
 
@@ -331,10 +332,10 @@ fn request_archive_access(app: AppHandle, args: Value) -> ToolFuture {
 
 			let fallback = match mode {
 				GrantMode::Read => {
-					"The agent asks to read archive entries outside the editor documents."
+					"The agent asks to read archive entries that are not managed documents."
 				}
 				GrantMode::Write => {
-					"The agent asks to edit archive entries outside the editor documents."
+					"The agent asks to edit archive entries that are not managed documents."
 				}
 			};
 			let reason = archive_entries::request_reason(reason, fallback);

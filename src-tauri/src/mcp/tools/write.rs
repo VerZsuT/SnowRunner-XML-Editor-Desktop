@@ -1645,7 +1645,7 @@ pub fn defs() -> Vec<ToolDef> {
 		ToolDef {
 			name: "sxmle_set_fields",
 			title: "Set document fields",
-			description: "Set known editable fields of a document by XML selector and attribute. Validates each field against the editor rules: an unknown field returns invalidArgument with valid attributes for the selector. `expect` is compare-and-swap: a mismatch returns conflict and changes nothing. Repeating the current value returns changed:false. Use dryRun to preview on a copy. Prefer this over sxmle_write_file for one known field; edits stay in memory until sxmle_save.",
+			description: "Set known editable fields of a document by XML selector and attribute. Validates each field against the known editable fields of the document: an unknown selector or attribute returns invalidArgument with the valid attribute names. `expect` is compare-and-swap: a mismatch returns conflict and changes nothing. Repeating the current value returns changed:false. Use dryRun to preview on a copy. Prefer this over sxmle_write_file for one known field; edits stay in memory until sxmle_save.",
 			schema: || {
 				object_schema(
 					json!({
@@ -1664,7 +1664,7 @@ pub fn defs() -> Vec<ToolDef> {
 		ToolDef {
 			name: "sxmle_set_action",
 			title: "Toggle vehicle action",
-			description: "Enable or disable one of the known vehicle actions: craneRu, craneUs, trailerScout, trailerTruck or bandit (\"Bandit Banana\"). Uses the same socket rules as the editor, so do not edit AddonSockets by hand. Returns the actual actions state, changed flag and revision. Edits stay in memory until sxmle_save.",
+			description: "Enable or disable a known vehicle action: craneRu, craneUs, trailerScout, trailerTruck or bandit. It edits addon socket Names, NamesBlock and AddonsShift; adding reuses the opposite type's socket (craneRu needs craneUs, trailerScout needs trailerTruck). `dryRun` previews on a copy and changes nothing. See guide `api-actions`; edits stay in memory until sxmle_save.",
 			schema: || {
 				object_schema(
 					json!({
@@ -1672,7 +1672,8 @@ pub fn defs() -> Vec<ToolDef> {
 						"mod": { "type": "string" },
 						"action": { "type": "string", "enum": ["craneRu", "craneUs", "trailerScout", "trailerTruck", "bandit"] },
 						"enabled": { "type": "boolean" },
-						"save": { "type": "boolean", "description": "Save all unsaved documents and entries right away. Default false." }
+						"save": { "type": "boolean", "description": "Save all unsaved documents and entries right away. Default false." },
+						"dryRun": { "type": "boolean", "description": "Preview on a copy: return the resulting actions without changing memory or disk. Still needs AI mode." }
 					}),
 					&["vehicle", "action", "enabled"],
 				)
@@ -1683,7 +1684,7 @@ pub fn defs() -> Vec<ToolDef> {
 		ToolDef {
 			name: "sxmle_save",
 			title: "Save documents",
-			description: "Write unsaved document edits (or the listed docIds) to disk, update their .pak archives, fill the field journal and refresh the archive fingerprint. Also includes pending archive entries. By default saves all dirty documents and all pending entries. Returns archiveLocked before writing any file when SnowRunner holds the archive, and archiveChanged when the archive was replaced. Call it once at the end of a task.",
+			description: "Write unsaved document edits (or the listed docIds) to disk, update their .pak archives and refresh the archive fingerprint. Also includes pending archive entries. By default saves all dirty documents and all pending entries. Returns archiveLocked before writing any file when SnowRunner holds the archive, and archiveChanged when the archive was replaced. Call it once at the end of a task.",
 			schema: || {
 				object_schema(
 					json!({
@@ -2151,6 +2152,18 @@ mod tests {
 		assert!(!document.dirty);
 
 		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn set_action_схема_объявляет_dry_run() {
+		let tool = crate::mcp::tools::find("sxmle_set_action").expect("инструмент есть");
+		let schema = (tool.schema)();
+
+		assert!(
+			schema["properties"]["dryRun"].is_object(),
+			"dryRun реализован, но не объявлен в схеме"
+		);
+		assert!(tool.description.contains("api-actions"));
 	}
 
 	#[test]
