@@ -605,7 +605,13 @@ export function EpfTransferModal({
 						flex: '1 1 auto',
 						minHeight: 0,
 						overflowY: 'auto',
-						scrollbarGutter: 'stable'
+						scrollbarGutter: 'stable',
+						// У контейнера модалки отступ 24px, и трек полосы
+						// прокрутки отрывается от края окна. Отрицательный
+						// отступ выводит её на 10px правее, `paddingRight`
+						// сохраняет прежнюю ширину содержимого.
+						marginRight: -10,
+						paddingRight: 10
 					},
 					footer: { flex: 'none' }
 				}}
