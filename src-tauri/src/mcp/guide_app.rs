@@ -243,7 +243,7 @@ An error result has `code` (stable, for the UI), `message` (English), and option
 
 Codes
 - `mcpDisabled` - MCP server is off in settings. Ask the user to enable it and restart the app.
-- `appUnavailable` - the editor is not running. Ask the user to start it; the next call reconnects.
+- `appUnavailable` - the editor did not start or did not answer. The bridge starts a closed editor on the first call; if the error remains, ask the user to start it; the next call reconnects.
 - `aiModeRequired` - edit requires AI mode. Call `sxmle_request_write_access`.
 - `operationBusy` - another long operation is running. Retry after it finishes.
 - `archiveChanged` - the archive changed on disk. Re-read status and the document.

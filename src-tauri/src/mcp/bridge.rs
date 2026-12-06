@@ -1,10 +1,10 @@
 //! Мост `SnowRunnerXMLEditor.exe --mcp`: MCP-сервер на stdio (план 14, §4.3, §8.3).
 //!
-//! Мост не инициализирует Tauri, не создаёт окно и не участвует в single instance.
-//! Он поднимается, даже если редактор ещё не открыт: `initialize`, `tools/list` и
-//! `ping` работают без приложения, а `tools/call` возвращает `appUnavailable`.
-//! Приложение в этом случае не запущено, но канал переподключается при следующем
-//! вызове без перезапуска клиента.
+//! Мост не инициализирует Tauri и не создаёт своё окно. Он поднимается, даже если
+//! редактор ещё не открыт: `initialize`, `tools/list` и `ping` работают без
+//! приложения, а первый `tools/call` запускает редактор тем же exe без `--mcp`,
+//! ждёт канал и выполняет вызов. Если редактор не открыл канал за отведённое
+//! время, вызов возвращает `appUnavailable`; следующий вызов переподключится.
 //!
 //! ```text
 //! клиент ──stdio──► SnowRunnerXMLEditor.exe --mcp ──named pipe──► приложение (Tauri)
@@ -18,9 +18,10 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 use sxmle_app::config::{Config, ConfigStore};
@@ -29,6 +30,7 @@ use tokio::io::{AsyncWriteExt, BufReader, ReadHalf, WriteHalf};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 use tokio::sync::oneshot;
 
+use crate::mcp::error::codes;
 use crate::mcp::pipe::{channel_name, wire};
 use crate::mcp::tools;
 
@@ -54,7 +56,7 @@ const SERVER_NAME: &str = "sxmle";
 ///
 /// Это не документация, а «как не ошибиться на первом шаге»: порядок вызовов,
 /// запрет угадывать имена, права записи и отношение к содержимому файлов.
-const INSTRUCTIONS: &str = r#"1. Call `sxmle_status` first. If `writeAccess` is false, ask the user to enable AI mode via `sxmle_request_write_access` and wait for the answer.
+const INSTRUCTIONS: &str = r#"1. Call `sxmle_status` first; a closed editor is started automatically. If `writeAccess` is false, ask the user to enable AI mode via `sxmle_request_write_access` and wait for the answer.
 2. Call `sxmle_search` with the user's wording ("ank", "fuel tank", "torque"); never guess a name. One result — use it; several (`total` > 1) — ask the user which one.
 3. Discover with `sxmle_get_vehicle` and `sxmle_list_available`; take `ref`, `selector` and `archiveName` from the response instead of inventing them.
 4. Edit with `sxmle_apply` (batch) or one accelerator (`sxmle_set_fields`, `sxmle_set_socket`, `sxmle_set_wheels`, `sxmle_install_addon`); use `sxmle_write_file` only for structure.
@@ -72,6 +74,15 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Сколько ждём подтверждения `hello` при подключении.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Сколько ждём, пока запущенный редактор откроет канал.
+const APP_START_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Пауза между попытками подключения к запускающемуся редактору.
+const APP_CONNECT_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Не чаще одной попытки запуска за это время: не плодим процессы.
+const APP_LAUNCH_PAUSE: Duration = Duration::from_secs(10);
 
 /// Код JSON-RPC: строка не разобрана.
 const PARSE_ERROR: i64 = -32700;
@@ -279,6 +290,31 @@ impl Default for ClientInfo {
 	}
 }
 
+/// Запуск редактора, если он ещё закрыт.
+trait AppLauncher: Send + Sync {
+	/// Запускает процесс редактора; ошибка — процесс не создан.
+	fn launch(&self) -> io::Result<()>;
+}
+
+/// Запуск того же exe без `--mcp`: обычное окно программы.
+struct ProcessLauncher {
+	/// Путь к исполняемому файлу моста.
+	exe: PathBuf,
+}
+
+impl AppLauncher for ProcessLauncher {
+	fn launch(&self) -> io::Result<()> {
+		// stdio моста не наследуется: иначе GUI держал бы канал клиента открытым
+		// после завершения моста, и MCP-клиент ждал бы EOF.
+		Command::new(&self.exe)
+			.stdin(Stdio::null())
+			.stdout(Stdio::null())
+			.stderr(Stdio::null())
+			.spawn()
+			.map(|_| ())
+	}
+}
+
 /// Состояние моста: MCP-протокол на stdio и ленивое подключение к приложению.
 struct Bridge {
 	/// Путь к `config.json`: флаг `aiMcp` перечитывается перед каждым вызовом.
@@ -292,18 +328,33 @@ struct Bridge {
 
 	/// Соединение с приложением: одно и то же, пока оно живо.
 	connection: tokio::sync::Mutex<Option<Arc<Connection>>>,
+
+	/// Запуск редактора; `None` — не запускать (тесты).
+	launcher: Option<Arc<dyn AppLauncher>>,
+
+	/// Момент последней попытки запуска: защита от потока процессов.
+	launched_at: Mutex<Option<Instant>>,
+
+	/// Предел ожидания запуска; в тестах сокращается.
+	start_timeout: Duration,
 }
 
 impl Bridge {
 	/// Мост по окружению процесса: те же пути и имя канала, что у приложения.
 	fn new() -> Self {
 		let paths = paths_from_env();
+		let launcher = std::env::current_exe()
+			.ok()
+			.map(|exe| Arc::new(ProcessLauncher { exe }) as Arc<dyn AppLauncher>);
 
 		Self {
 			config: paths.json("config"),
 			pipe: channel_name(&paths.data_root),
 			client: Mutex::new(ClientInfo::default()),
 			connection: tokio::sync::Mutex::new(None),
+			launcher,
+			launched_at: Mutex::new(None),
+			start_timeout: APP_START_TIMEOUT,
 		}
 	}
 
@@ -427,7 +478,7 @@ impl Bridge {
 			return tool_error_result(&wire::WireError::mcp_disabled());
 		}
 
-		let connection = match self.connection().await {
+		let connection = match self.connect().await {
 			Ok(connection) => connection,
 			Err(error) => return tool_error_result(&error),
 		};
@@ -442,8 +493,94 @@ impl Bridge {
 		}
 	}
 
+	/// Соединение с приложением; если редактор закрыт — запускает его и ждёт канал.
+	async fn connect(&self) -> Result<Arc<Connection>, wire::WireError> {
+		match self.connection().await {
+			Ok(connection) => Ok(connection),
+			Err(error) if error.code.as_str() == codes::APP_UNAVAILABLE => {
+				if !self.launch_app() {
+					return Err(error);
+				}
+
+				self.wait_for_app(self.start_timeout).await
+			}
+			Err(error) => Err(error),
+		}
+	}
+
+	/// Ждёт, пока запущенный редактор откроет канал, и подключается к нему.
+	async fn wait_for_app(&self, limit: Duration) -> Result<Arc<Connection>, wire::WireError> {
+		let deadline = tokio::time::Instant::now() + limit;
+
+		loop {
+			match self.connection_quiet().await {
+				Ok(connection) => return Ok(connection),
+				Err(error) if error.code.as_str() == codes::APP_UNAVAILABLE => {}
+				Err(error) => return Err(error),
+			}
+
+			let now = tokio::time::Instant::now();
+
+			if now >= deadline {
+				eprintln!(
+					"MCP мост: редактор не открыл канал за {} с",
+					limit.as_secs()
+				);
+
+				return Err(wire::WireError::app_unavailable());
+			}
+
+			tokio::time::sleep(APP_CONNECT_INTERVAL.min(deadline - now)).await;
+		}
+	}
+
+	/// Запускает редактор; `true` — стоит ждать канал (запуск сделан или недавно был).
+	fn launch_app(&self) -> bool {
+		let Some(launcher) = &self.launcher else {
+			return false;
+		};
+		let mut launched_at = self
+			.launched_at
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner);
+
+		if launched_at.is_some_and(|at| at.elapsed() < APP_LAUNCH_PAUSE) {
+			return true;
+		}
+
+		*launched_at = Some(Instant::now());
+		drop(launched_at);
+
+		match launcher.launch() {
+			Ok(()) => {
+				eprintln!("MCP мост: редактор закрыт, запускаю его");
+
+				true
+			}
+			Err(error) => {
+				eprintln!("MCP мост: не удалось запустить редактор: {error}");
+				*self
+					.launched_at
+					.lock()
+					.unwrap_or_else(PoisonError::into_inner) = None;
+
+				false
+			}
+		}
+	}
+
 	/// Живое соединение с приложением; при обрыве — новое подключение и `hello`.
 	async fn connection(&self) -> Result<Arc<Connection>, wire::WireError> {
+		self.connection_logged(true).await
+	}
+
+	/// Соединение без сообщений о неудачных попытках: опрос запуска редактора.
+	async fn connection_quiet(&self) -> Result<Arc<Connection>, wire::WireError> {
+		self.connection_logged(false).await
+	}
+
+	/// Соединение; `log` — писать ли диагностику неудачных попыток.
+	async fn connection_logged(&self, log: bool) -> Result<Arc<Connection>, wire::WireError> {
 		let mut slot = self.connection.lock().await;
 
 		if let Some(connection) = slot.as_ref()
@@ -453,11 +590,14 @@ impl Bridge {
 		}
 
 		if slot.is_some() {
-			eprintln!("MCP мост: соединение с приложением потеряно, переподключаюсь");
+			if log {
+				eprintln!("MCP мост: соединение с приложением потеряно, переподключаюсь");
+			}
+
 			*slot = None;
 		}
 
-		let connection = Arc::new(Connection::open(&self.pipe, &self.client()).await?);
+		let connection = Arc::new(Connection::open(&self.pipe, &self.client(), log).await?);
 
 		*slot = Some(Arc::clone(&connection));
 
@@ -595,9 +735,15 @@ impl Drop for Connection {
 
 impl Connection {
 	/// Открывает канал, запускает чтение ответов и шлёт `hello`.
-	async fn open(name: &str, client: &ClientInfo) -> Result<Self, wire::WireError> {
+	///
+	/// `log` — писать ли ошибку открытия канала: опрос запуска редактора
+	/// (`wait_for_app`) не должен засорять stderr каждой попыткой.
+	async fn open(name: &str, client: &ClientInfo, log: bool) -> Result<Self, wire::WireError> {
 		let pipe = ClientOptions::new().open(name).map_err(|error| {
-			eprintln!("MCP мост: приложение не слушает канал {name}: {error}");
+			if log {
+				eprintln!("MCP мост: приложение не слушает канал {name}: {error}");
+			}
+
 			wire::WireError::app_unavailable()
 		})?;
 		let (read_half, write_half) = tokio::io::split(pipe);
@@ -770,6 +916,92 @@ mod tests {
 		std::fs::create_dir_all(&dir).expect("временный каталог");
 
 		dir
+	}
+
+	/// Поддельный запуск: считает вызовы, процесс не создаёт.
+	struct CountingLauncher {
+		/// Число попыток запуска.
+		calls: Arc<std::sync::atomic::AtomicUsize>,
+	}
+
+	impl AppLauncher for CountingLauncher {
+		fn launch(&self) -> io::Result<()> {
+			self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+
+			Ok(())
+		}
+	}
+
+	/// Поддельный запуск с ошибкой процесса.
+	struct FailingLauncher;
+
+	impl AppLauncher for FailingLauncher {
+		fn launch(&self) -> io::Result<()> {
+			Err(io::Error::other("процесс не создан"))
+		}
+	}
+
+	/// Поддельный запуск: создаёт канал «редактора» и отвечает на `hello`/`call`.
+	struct PipeLauncher {
+		/// Имя канала, который создаёт «редактор».
+		name: String,
+
+		/// Число попыток запуска.
+		calls: Arc<std::sync::atomic::AtomicUsize>,
+	}
+
+	impl AppLauncher for PipeLauncher {
+		fn launch(&self) -> io::Result<()> {
+			use tokio::io::AsyncBufReadExt as _;
+
+			self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+
+			let server = tokio::net::windows::named_pipe::ServerOptions::new()
+				.first_pipe_instance(true)
+				.create(&self.name)?;
+
+			tokio::spawn(async move {
+				if server.connect().await.is_err() {
+					return;
+				}
+
+				let (read, mut write) = tokio::io::split(server);
+				let mut reader = BufReader::new(read);
+				let mut line = String::new();
+
+				loop {
+					line.clear();
+
+					match reader.read_line(&mut line).await {
+						Ok(0) | Err(_) => break,
+						Ok(_) => {}
+					}
+
+					let Ok(request) = serde_json::from_str::<Value>(line.trim()) else {
+						continue;
+					};
+					let id = request.get("id").cloned().unwrap_or(Value::Null);
+					let result = if request.get("method").and_then(Value::as_str) == Some("hello") {
+						json!({ "appVersion": "2.0.0" })
+					} else {
+						json!({ "echo": "sxmle_status" })
+					};
+					let response = json!({ "v": 1, "id": id, "ok": true, "result": result });
+
+					if write
+						.write_all(format!("{response}\n").as_bytes())
+						.await
+						.is_err()
+					{
+						break;
+					}
+
+					let _ = write.flush().await;
+				}
+			});
+
+			Ok(())
+		}
 	}
 
 	#[test]
@@ -974,6 +1206,8 @@ mod tests {
 
 		bridge.config = config;
 		bridge.pipe = format!(r"\\.\pipe\sxmle-mcp-test-{}", std::process::id());
+		// Запуском редактора здесь занимается отдельная проверка.
+		bridge.launcher = None;
 
 		for _ in 0..2 {
 			let result = bridge.call_tool("sxmle_status".to_owned(), json!({})).await;
@@ -981,6 +1215,89 @@ mod tests {
 			assert_eq!(result["isError"], true);
 			assert_eq!(result["structuredContent"]["code"], "appUnavailable");
 		}
+
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[tokio::test]
+	async fn вызов_при_закрытом_редакторе_запускает_его_и_ждёт() {
+		let dir = temp_dir("launch");
+		let config = dir.join("config.json");
+
+		std::fs::write(&config, br#"{"aiMcp":true}"#).expect("запись конфигурации");
+
+		let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+		let mut bridge = Bridge::new();
+
+		bridge.config = config;
+		bridge.pipe = format!(r"\\.\pipe\sxmle-mcp-launch-{}", std::process::id());
+		bridge.launcher = Some(Arc::new(CountingLauncher {
+			calls: Arc::clone(&calls),
+		}));
+		// Не ждём канал: запуск должен произойти, а приложения в тесте нет.
+		bridge.start_timeout = Duration::ZERO;
+
+		let result = bridge.call_tool("sxmle_status".to_owned(), json!({})).await;
+
+		assert_eq!(result["structuredContent"]["code"], "appUnavailable");
+		assert_eq!(
+			calls.load(std::sync::atomic::Ordering::SeqCst),
+			1,
+			"редактор запускается один раз"
+		);
+
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn повторный_запуск_не_плодит_процессы() {
+		let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+		let mut bridge = Bridge::new();
+
+		bridge.launcher = Some(Arc::new(CountingLauncher {
+			calls: Arc::clone(&calls),
+		}));
+
+		assert!(bridge.launch_app(), "первая попытка запуска");
+		assert!(bridge.launch_app(), "во время паузы ждём тот же запуск");
+		assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+		bridge.launcher = Some(Arc::new(FailingLauncher));
+		*bridge.launched_at.lock().expect("замок") = None;
+
+		assert!(!bridge.launch_app(), "процесс не создан — ждать нечего");
+	}
+
+	#[tokio::test]
+	async fn запуск_редактора_подключается_к_появившемуся_каналу() {
+		static SEQUENCE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+		let dir = temp_dir("launch-pipe");
+		let config = dir.join("config.json");
+
+		std::fs::write(&config, br#"{"aiMcp":true}"#).expect("запись конфигурации");
+
+		let name = format!(
+			r"\\.\pipe\sxmle-mcp-launch-pipe-{}-{}",
+			std::process::id(),
+			SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+		);
+		let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+		let mut bridge = Bridge::new();
+
+		bridge.config = config;
+		bridge.pipe = name.clone();
+		bridge.launcher = Some(Arc::new(PipeLauncher {
+			name,
+			calls: Arc::clone(&calls),
+		}));
+		bridge.start_timeout = Duration::from_secs(5);
+
+		let result = bridge.call_tool("sxmle_status".to_owned(), json!({})).await;
+
+		assert_eq!(result["isError"], false);
+		assert_eq!(result["structuredContent"]["echo"], "sxmle_status");
+		assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
 
 		let _ = std::fs::remove_dir_all(&dir);
 	}

@@ -275,6 +275,25 @@ describe('AiModeModal', () => {
 		expect(await screen.findByText(/ank_mk38/)).toBeInTheDocument()
 	})
 
+	it('не предупреждает о закрытии документов в активном режиме', async () => {
+		// Документы открыл агент: они закроются при выходе, а не мешают входу.
+		const fake = client({
+			status: vi.fn(async () => aiStatus({
+				active: true,
+				writeAccess: true,
+				since: TIME,
+				openDocuments: [documentInfo('ank_mk38', false)]
+			}))
+		})
+
+		renderModal(fake)
+
+		await openModal()
+
+		expect(screen.queryByText(new RegExp(ai.enterBlocked))).not.toBeInTheDocument()
+		expect(screen.queryByText(/ank_mk38/)).not.toBeInTheDocument()
+	})
+
 	it('показывает карточку разрешений и отзывает доступ', async () => {
 		const grant = {
 			mode: 'write',
@@ -422,6 +441,46 @@ describe('AiModeDialogs', () => {
 		await userEvent.click(screen.getByRole('button', { name: ai.deny }))
 
 		await waitFor(() => expect(fake.deny).toHaveBeenCalledTimes(1))
+	})
+
+	it('показывает запрос агента без открытой модалки', async () => {
+		const pending = {
+			kind: 'mode',
+			reason: 'Нужно поменять момент двигателя',
+			at: TIME,
+			client: 'Cursor',
+			entries: null,
+			mode: null
+		}
+		let answered = false
+		const fake = client({
+			// Первый опрос — без запроса: агент обращается позже, модалка закрыта.
+			status: vi.fn(async () => {
+				if (answered) {
+					return aiStatus({ pending })
+				}
+
+				answered = true
+
+				return aiStatus()
+			})
+		})
+
+		render(
+			<AntApp>
+				<AiModeProvider client={fake}>
+					<AiModeDialogs />
+				</AiModeProvider>
+			</AntApp>
+		)
+
+		expect(
+			await screen.findByText(
+				formatString(ai.requestMode, pending.reason),
+				{},
+				{ timeout: 3000 }
+			)
+		).toBeInTheDocument()
 	})
 
 	it('показывает запрос доступа к записям архива и разрешает его', async () => {

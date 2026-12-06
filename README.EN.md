@@ -41,7 +41,8 @@ need to unpack the archive or guess field names.
 
 **How to enable.** Settings → “MCP server for AI agents” → restart the program. Then
 **AI → AI mode**: it shows the status, the exe path and the “Copy configuration” button.
-While the checkbox is off, the program has no MCP surface at all.
+While the checkbox is off, the program has no MCP surface at all. If the editor is closed,
+the first MCP tool call starts it and waits for the channel.
 
 One client configuration (Claude Desktop, Cursor and other `mcpServers` clients) — the
 ready JSON with the exe path is on the AI screen:

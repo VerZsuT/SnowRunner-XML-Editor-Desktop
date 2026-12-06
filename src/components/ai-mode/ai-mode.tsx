@@ -220,7 +220,9 @@ function WarningsCard() {
 				<Typography.Text type="secondary">{status?.backup ?? texts.backupMissing}</Typography.Text>
 			</div>
 			{gameRunning && <Alert type="warning" showIcon title={texts.gameRunning} />}
-			{open.length > dirty.length && (
+			{/* В активном режиме документы реестра открыл агент: они закроются
+			    при выходе, и предупреждение о входе к ним не относится. */}
+			{!status?.active && open.length > dirty.length && (
 				<Alert
 					type="warning"
 					showIcon

@@ -9,7 +9,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from 'react'
 import { copyConfigJson } from './clients'
 
-/** Период опроса статуса, пока открыта модалка или активен режим. */
+/** Период опроса статуса: запрос доступа приходит от агента в любой момент. */
 export const AI_POLL_MS = 1000
 
 /** Открытый диалог режима AI. */
@@ -170,9 +170,10 @@ export interface AiModeProviderProps {
 /**
  * Состояние режима AI и MCP.
  *
- * Опрос `ai_status` идёт раз в секунду, пока открыта модалка или активен режим
- * (план 14, §9.4). После собственных команд статус обновляется сразу; выход
- * увеличивает счётчик перечитывания списков через {@link AiModeProviderProps.onFilesChanged}.
+ * Опрос `ai_status` идёт раз в секунду постоянно (план 14, §9.4): запрос доступа
+ * агента приходит без действий пользователя. После собственных команд статус
+ * обновляется сразу; выход увеличивает счётчик перечитывания списков через
+ * {@link AiModeProviderProps.onFilesChanged}.
  */
 export function AiModeProvider({
 	children,
@@ -192,8 +193,6 @@ export function AiModeProvider({
 	const [dialog, setDialog] = useState<AiDialog>(null)
 	const setupLoading = useRef(false)
 
-	const active = status?.active ?? false
-
 	const refresh = useCallback(() => {
 		void client.status().then(
 			next => setStatus(next),
@@ -203,16 +202,11 @@ export function AiModeProvider({
 		)
 	}, [client])
 
-	// Статус нужен меню и оверлею до открытия модалки: границы режима
-	// и выключенный MCP видны сразу после запуска.
+	// Опрос идёт всё время, пока живёт провайдер: запрос доступа агента приходит
+	// без действий пользователя, когда модалка закрыта и режим ещё не активен
+	// (план 14, §9.4). `ai_status` не читает архив и дёшев для опроса.
 	useEffect(() => {
 		refresh()
-	}, [refresh])
-
-	useEffect(() => {
-		if (!modalOpen && !active) {
-			return
-		}
 
 		let cancelled = false
 		const timer = setInterval(() => {
@@ -232,7 +226,7 @@ export function AiModeProvider({
 			cancelled = true
 			clearInterval(timer)
 		}
-	}, [active, client, modalOpen])
+	}, [client, refresh])
 
 	useEffect(() => {
 		if (!modalOpen || setup !== null || setupLoading.current) {
