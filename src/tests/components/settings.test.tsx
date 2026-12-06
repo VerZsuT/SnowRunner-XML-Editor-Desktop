@@ -2,11 +2,14 @@ import type { Config, DocumentInfo, LegacyCandidateDto, PathsDto } from '@/api/b
 import type { SettingsClient } from '@/components/settings'
 import { SettingsModal } from '@/components/settings'
 import { applyConfig, registerConfig } from '@/config'
-import { Lang } from '@/utilities/localization'
+import { Lang, LOCALES } from '@/utilities/localization'
 import { App as AntApp } from 'antd'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+/** Тексты режима AI русского интерфейса. */
+const ai = LOCALES[Lang.ru].ai
 
 /** Пути программы для отрисовки. */
 function paths(): PathsDto {
@@ -43,7 +46,8 @@ function config(): Config {
 		checkUpdates: true,
 		useMods: true,
 		openWhatsNew: false,
-		advancedMode: false
+		advancedMode: false,
+		aiMcp: false
 	}
 }
 
@@ -118,7 +122,52 @@ describe('SettingsModal', () => {
 		}
 
 		expect(screen.queryByText('Оптимизировать распаковку')).not.toBeInTheDocument()
-		expect(screen.getAllByRole('switch')).toHaveLength(4)
+		expect(screen.getAllByRole('switch')).toHaveLength(5)
+	})
+
+	it('показывает чекбокс MCP-сервера с пояснением', async () => {
+		render(
+			<AntApp>
+				<SettingsModal open onClose={() => {}} client={client()} />
+			</AntApp>
+		)
+
+		expect(await screen.findByText(ai.mcpSetting)).toBeInTheDocument()
+		expect(screen.getByText(ai.mcpHint)).toBeInTheDocument()
+		expect(screen.getAllByRole('switch')[3]).not.toBeChecked()
+	})
+
+	it('сохраняет aiMcp и перезапускает программу по подтверждению', async () => {
+		const fake = client()
+
+		render(
+			<AntApp>
+				<SettingsModal open onClose={() => {}} client={fake} />
+			</AntApp>
+		)
+
+		await userEvent.click((await screen.findAllByRole('switch'))[3])
+
+		await waitFor(() => expect(fake.saveConfig).toHaveBeenCalledWith(expect.objectContaining({ aiMcp: true })))
+
+		await userEvent.click(await screen.findByRole('button', { name: ai.restartNow }))
+
+		expect(fake.restart).toHaveBeenCalledTimes(1)
+	})
+
+	it('не перезапускает программу по кнопке «Позже»', async () => {
+		const fake = client()
+
+		render(
+			<AntApp>
+				<SettingsModal open onClose={() => {}} client={fake} />
+			</AntApp>
+		)
+
+		await userEvent.click((await screen.findAllByRole('switch'))[3])
+		await userEvent.click(await screen.findByRole('button', { name: ai.restartLater }))
+
+		expect(fake.restart).not.toHaveBeenCalled()
 	})
 
 	it('сохраняет переключатель обновлений', async () => {
@@ -228,7 +277,7 @@ describe('SettingsModal', () => {
 			</AntApp>
 		)
 
-		await userEvent.click((await screen.findAllByRole('switch'))[3])
+		await userEvent.click((await screen.findAllByRole('switch'))[4])
 		await userEvent.click(await screen.findByRole('button', { name: 'Портативная сборка' }))
 
 		expect(fake.switchMode).toHaveBeenCalledWith(true)

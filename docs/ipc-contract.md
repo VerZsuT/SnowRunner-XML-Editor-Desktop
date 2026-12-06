@@ -52,6 +52,9 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 | `invalidArgument` | плохой путь, имя мода, версия `.epf`, пустой состав данных `.epf` | исправить ввод |
 | `notFound` | нет документа, файла, элемента, сокета | обновить список |
 | `conflict` | устаревшая `revision`, изменённый документ, занятая длительная операция, устаревший план восстановления | перечитать/подтвердить закрытие, дождаться окончания операции, перестроить план |
+| `aiModeActive` | мутирующая команда интерфейса вызвана в активном режиме AI | интерфейс заблокирован: работать командами MCP или выйти из режима |
+| `archiveLocked` | архив занят игрой или другим процессом: `initial.pak` не открывается на запись | закрыть SnowRunner и повторить сохранение |
+| `accessDenied` | нет разрешения на чтение/запись записи архива (MCP) | запросить доступ заново в меню AI |
 | `update` | сеть, HTTP, версия, загрузка | повторить позже |
 | `internal` | прочее | лог и сообщение |
 
@@ -88,6 +91,10 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 приводит `backupLimit` к диапазону 1–20. `Config.backupLimit` — сколько датированных
 копий архива хранить (по умолчанию 3).
 
+`Config.aiMcp` — «MCP-сервер для ИИ-агентов»: по умолчанию `false`, смена флага
+применяется только после перезапуска программы (канал создаётся в `setup`). Старые
+`config.json` читаются: поле с `serde(default)`.
+
 ### Архив
 
 | Команда | Аргументы | Результат |
@@ -112,6 +119,11 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 `backups/previous_initial`, число записей `edited.json` и `markerPresent` — наличие
 старого маркера `edited` в архиве. Маркер 2.0.0 не пишет; `markerPresent` оставлен
 только диагностикой старых архивов, ни одно решение от него не зависит.
+Дополнительно `ArchiveStatusDto.writable` и `gameRunning` (оба считаются в том же
+`spawn_blocking`): `writable` — проба открытия архива на запись без усечения (эвристика:
+окончательная замена всё равно может не пройти), `gameRunning` — найден процесс
+`SnowRunner.exe`. Пока игра запущена, сохранение вернёт `archiveLocked` до записи файлов,
+а интерфейс показывает баннер.
 `refresh_archive` перечитывает выбранный архив основным списком, уносит прежний
 `mainTemp` в `previous_initial`, очищает реестр документов и пишет отпечаток.
 `unpack_initial` делает то же без сохранения прежнего каталога; оба возвращают
@@ -469,6 +481,98 @@ DTO:
   прерван пользователем.
 * `LegacySkipDto { item, reason }` — пропущенный пункт или ошибка.
 * `LegacyKind`: `installed`, `portable`, `manual`.
+
+### Режим AI и MCP
+
+| Команда | Аргументы | Результат |
+|---|---|---|
+| `ai_status` | — | `AiStatusDto` |
+| `ai_enter` | — | `AiStatusDto` |
+| `ai_exit` | `saveDirty` | `AiExitReportDto` |
+| `ai_setup` | — | `AiSetupDto` |
+| `ai_approve` | `remember?` | `AiStatusDto` |
+| `ai_deny` | — | `AiStatusDto` |
+| `ai_revoke` | `mode`, `archiveName` | `AiStatusDto` |
+
+`ai_status` не читает архив (иначе опрос раз в секунду читал бы central directory):
+он дешёвый и безопасный для опроса. Состояние архива приходит в `AiExitReportDto.archive`;
+поля `writable`/`gameRunning` — в `ArchiveStatusDto` (`archive_status`). DTO:
+
+* `AiStatusDto { mcpEnabled, active, since, backup, writeAccess, pending, grants, calls,
+  sessions, dirty, openDocuments, idleExitAt }`: `since`/`backup`/`idleExitAt` — RFC 3339 UTC
+  или `null`; `calls` — последние 100 вызовов, новые первыми; `dirty` — `DocumentInfo[]`
+  несохранённых документов; `openDocuments` — все открытые документы (интерфейс блокирует
+  вход в режим AI при открытом редакторе); `writeAccess` совпадает с `active`.
+* `AiPendingDto { reason, at, client, kind, entries, mode }`: `kind` — `mode` (включение
+  режима) или `archive` (доступ к записям архива); у `mode` поля `entries`/`mode` равны
+  `null`, у `archive` — список записей (до 20; `["*"]` — все, только для чтения) и
+  `read`/`write`.
+* `AiGrantDto { mode, archiveName, since }`: `mode` — `read`/`write`; разрешения чтения
+  бывают поимёнными (`archiveName` — имя записи) и общими (`*` — read-all).
+* `AiCallDto { at, tool, target, ok, ms, code }`: `target` — имя документа, трака или
+  записи архива; `code` — код ошибки, если вызов неуспешен.
+* `AiSessionDto { client, version, connectedAt, lastCallAt }` — подключённый MCP-клиент.
+* `AiSetupDto { exePath, args, dataRoot, archivePath, mcpEnabled }` — готовые данные для
+  конфигурации клиента; `args` содержит `["--mcp"]`.
+* `AiExitReportDto { saved, entriesSaved, discarded, backup, archive }`: `saved` —
+  `SaveResult[]`; `archive` — состояние архива после выхода.
+
+`ai_enter` — асинхронная транзакция. Проверяет предусловия и при нарушении возвращает
+`conflict` с конкретной причиной: MCP выключен в настройках (для агента это код
+`mcpDisabled`), идёт длительная операция (`operationBusy`), есть открытые или
+несохранённые документы, архив не распакован, отпечаток не `ok`. Затем создаёт
+датированный бэкап (`backups::create_now` + `prune`; ошибка бэкапа отменяет вход),
+выключает watcher, очищает реестр документов, ставит флаг режима и возвращает
+`AiStatusDto`. Запущенная игра вход не блокирует — она блокирует только сохранение в
+архив (`archiveLocked`). Статус отдаёт `openDocuments`: интерфейс может держать кнопку
+входа выключенной, не дожидаясь отказа `ai_enter`. Повторный `ai_enter` при активном
+режиме продлевает автовыход (как кнопка «Продлить»).
+
+`ai_exit(saveDirty)` снимает флаг **до** сохранения: новые вызовы агента сразу получают
+`aiModeRequired`, выполняющийся вызов завершается. При `saveDirty = true` сохраняет
+несохранённые документы и `pending`-записи через `persist_documents` (отпечаток,
+занятость архива, журнал, пересборка); ошибка возвращается в интерфейс, правки остаются
+в памяти, режим уже выключен. Затем очищает реестр и `pending`, пересчитывает
+`archive_status`, отправляет `archive-status-changed` и возвращает отчёт.
+
+`ai_approve(remember?)` — кнопка «Разрешить» в диалоге запроса доступа: принимает
+ожидающий запрос решением `Granted` и будит ожидающий вызов. `remember = true` — галочка
+«Больше не спрашивать»: для запроса на **чтение** архива дополнительно выдаётся read-all
+(`["*"]`), для запроса на запись разрешения выдаются поимённо самим решением. Без
+ожидающего запроса команда ничего не меняет и возвращает текущий статус. В интерфейсе
+запрос **режима** подтверждается входом `ai_enter` (кнопка «Войти»), а `ai_approve`
+обслуживает запросы к записям архива: на `mode`-запросе она только разбудила бы
+ожидающий вызов, не включая режим.
+
+`ai_deny` — кнопка «Отклонить»: ожидающий вызов получает `granted: false,
+reason: "denied"`, следующий запрос возможен после паузы 10 с. `ai_revoke` отзывает
+разрешение на записи архива: `mode = "read"` без имени снимает read-all и все разрешения
+чтения, с `archiveName` — одну запись; `mode = "write"` с `archiveName` — одну запись,
+без имени — все разрешения на запись. Отзыв разрешения на запись сразу отбрасывает
+несохранённую `pending`-правку затронутых записей.
+
+Пока режим активен, мутирующие команды интерфейса возвращают `aiModeActive`: проверка
+стоит в начале `open_document`, `open_addon_document`, `close_document`, `set_*`,
+`add_element`/`remove_element`/`move_element`, `save_document`, `save_all_documents`,
+`reset_*`, `backup_archive`, `restore_backup`, `unpack_initial`, `refresh_archive`,
+`update_archive`, `import_epf*`, `export_epf*`, `recovery_*`, `discard_previous`,
+`save_config`, `add_mod`, `remove_mod`, `sync_mods`, `legacy_import`, `reset_to_defaults`.
+Блокировка живёт в Rust (`AppState::reject_if_ai`), оверлей — только UX.
+
+`archiveLocked` возвращают `save_document`, `save_all_documents`, `restore_backup`,
+`update_archive` и `persist_documents` — **до** записи файлов, чтобы `dirty` не снимался;
+MCP-инструмент `sxmle_save` проверяет архив заранее и возвращает тот же код.
+
+Событий у режима AI нет: интерфейс опрашивает `ai_status` раз в секунду, пока открыта
+модалка или активен режим, и обновляется после собственных команд. В сгенерированном
+`bindings.ts` команды — `aiStatus`, `aiEnter`, `aiExit`, `aiSetup`, `aiApprove`, `aiDeny`,
+`aiRevoke`.
+
+Инструменты MCP — не Tauri-команды: их таблица и схемы живут в `src-tauri/src/mcp/tools`,
+а в `bindings.ts` они не попадают. Мост `--mcp` общается с приложением по именованному
+каналу, а не через IPC webview; сценарии `sxmle-app` вызываются исполнителем напрямую.
+Описания инструментов и их аргументы — [architecture.md](architecture.md), «MCP и режим AI»
+(перечень — план 14, §7).
 
 ### Система и обновления
 

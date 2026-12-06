@@ -434,7 +434,7 @@ fn sockets_mut(game_data: &mut Element) -> Vec<&mut Element> {
 }
 
 /// Имена из атрибута-списка.
-fn names(element: &Element, attribute: &str) -> Vec<String> {
+pub(crate) fn names(element: &Element, attribute: &str) -> Vec<String> {
 	element
 		.attr_value(attribute)
 		.map(|value| {
@@ -449,17 +449,17 @@ fn names(element: &Element, attribute: &str) -> Vec<String> {
 }
 
 /// Признак имени в атрибуте-списке.
-fn contains_name(element: &Element, attribute: &str, name: &str) -> bool {
+pub(crate) fn contains_name(element: &Element, attribute: &str, name: &str) -> bool {
 	names(element, attribute).iter().any(|value| value == name)
 }
 
 /// Записывает имена в атрибут-список.
-fn write_names(element: &mut Element, attribute: &str, values: &[String]) {
+pub(crate) fn write_names(element: &mut Element, attribute: &str, values: &[String]) {
 	element.set_attr_value(attribute, values.join(", "));
 }
 
 /// Добавляет имя в атрибут-список, если его там ещё нет.
-fn append_name(element: &mut Element, attribute: &str, name: &str) {
+pub(crate) fn append_name(element: &mut Element, attribute: &str, name: &str) {
 	if contains_name(element, attribute, name) {
 		return;
 	}
@@ -470,7 +470,7 @@ fn append_name(element: &mut Element, attribute: &str, name: &str) {
 }
 
 /// Убирает имя из атрибута-списка.
-fn remove_name(element: &mut Element, attribute: &str, name: &str) -> bool {
+pub(crate) fn remove_name(element: &mut Element, attribute: &str, name: &str) -> bool {
 	let mut values = names(element, attribute);
 	let before = values.len();
 	values.retain(|value| value != name);
@@ -487,7 +487,7 @@ fn remove_name(element: &mut Element, attribute: &str, name: &str) -> bool {
 /// Дублирует сдвиги с типом from, заменяя его на to.
 ///
 /// Уже продублированный сдвиг (файл, правленный 1.4.0) второй раз не добавляется.
-fn duplicate_shifts(socket: &mut Element, from: &str, to: &str) {
+pub(crate) fn duplicate_shifts(socket: &mut Element, from: &str, to: &str) {
 	let positions: Vec<usize> = socket
 		.children
 		.iter()
@@ -539,7 +539,7 @@ fn same_shift(left: &Element, right: &Element) -> bool {
 }
 
 /// Убирает сдвиги с указанным типом.
-fn remove_shifts(socket: &mut Element, name: &str) {
+pub(crate) fn remove_shifts(socket: &mut Element, name: &str) {
 	let positions: Vec<usize> = socket
 		.children
 		.iter()

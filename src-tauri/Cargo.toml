@@ -40,6 +40,15 @@ base64 = "0.23"
 flate2 = { workspace = true }
 thiserror = { workspace = true }
 winreg = "0.56"
+chrono = { workspace = true }
+tokio = { version = "1.54", features = [
+	"rt-multi-thread",
+	"net",
+	"io-util",
+	"sync",
+	"time",
+	"macros",
+] }
 
 [features]
 default = ["custom-protocol"]

@@ -32,6 +32,55 @@ The versions differ in the installation method and the data location: the instal
 
 You can read about how to use the program in the [guide at the link](https://snowrunner.mod.io/guides/snowrunner-xml-editor).
 
+## AI agents
+
+The editor can act as an MCP server: an AI agent (Claude Desktop, Cursor, VS Code, Codex
+or any other MCP client) finds files by the words the user says, reads and edits parameters
+through the editor core, and saving rebuilds the archive the usual way. The agent does not
+need to unpack the archive or guess field names.
+
+**How to enable.** Settings → “MCP server for AI agents” → restart the program. Then
+**AI → AI mode**: it shows the status, the exe path and the “Copy configuration” button.
+While the checkbox is off, the program has no MCP surface at all.
+
+One client configuration (Claude Desktop, Cursor and other `mcpServers` clients) — the
+ready JSON with the exe path is on the AI screen:
+
+```json
+{
+  "mcpServers": {
+    "sxmle": {
+      "command": "C:\\Program Files\\SnowRunner XML Editor\\SnowRunnerXMLEditor.exe",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+**What the agent can do.** Read truck and trailer lists, linked files, sockets, fields and
+the full document XML; without permission it can only read. Writing is enabled by a human:
+the “Enter AI mode” button creates an archive backup and blocks the UI while the agent edits
+files. Writing arbitrary `initial.pak` entries (`_templates`, `strings_*.str`) needs a
+separate confirmation with a preview. One button exits the mode; unsaved edits can be saved
+or discarded.
+
+**What the agent gets back.** Every edit returns the document address, `changed`,
+`revision` and `hash` of the new state, `before`/`after`, and `unsaved` with a
+`next: "sxmle_save"` hint. An error carries `code`, an English `message`, `hint` and, where
+relevant, `valid`/`current`/`expected`. There are no empty `{ok: true}` results: the agent
+never has to guess what happened.
+
+**How the agent finds a file from human words.** The user says “ank”, “fuel tank”,
+“torque” — the agent calls `sxmle_search` plus the name resolver: the search covers
+technical names, localized titles in every language and transliteration. A single match is
+used; several matches give `ambiguous` and the agent must ask the user instead of guessing.
+Writing with an approximate name is never allowed. For documentation the agent calls
+`sxmle_guide_topics` → `sxmle_guide {id}` (the official guide plus API chapters), and
+`sxmle_guide_search` searches the text.
+
+Security and residual risks — [docs/security.md](docs/security.md). User-facing details —
+the [“AI agents” page](https://verzsut.github.io/SnowRunner-XML-Editor-Desktop/ai-agents.html).
+
 ## Development
 
 _NodeJS and Rust (stable) are required._

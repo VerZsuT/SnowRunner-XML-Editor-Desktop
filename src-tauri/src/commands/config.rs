@@ -16,5 +16,7 @@ pub fn config(state: State<'_, AppState>) -> AppResult<Config> {
 #[tauri::command]
 #[specta::specta]
 pub fn save_config(state: State<'_, AppState>, config: Config) -> AppResult<Config> {
+	state.reject_if_ai()?;
+
 	Ok(state.save_config(config)?)
 }

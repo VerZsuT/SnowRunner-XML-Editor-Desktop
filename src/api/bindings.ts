@@ -6,6 +6,39 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
+	/**  Статус режима AI; архив не читается, поэтому дёшево опрашивать. */
+	aiStatus: (options?: InvokeOptions) => typedError<AiStatusDto, CommandError>(__TAURI_INVOKE("ai_status", undefined, options)),
+	/**
+	 *  Входит в режим AI: бэкап, блокировка интерфейса, право записи.
+	 * 
+	 *  Порядок §4.5: предусловия → датированный бэкап → watcher выключен, реестр
+	 *  документов и кэш шаблонов очищены → флаг режима. Запущенная игра вход не
+	 *  блокирует: сохранение само вернёт `archiveLocked`. Повторный вызов при
+	 *  активном режиме продлевает автовыход (кнопка «Продлить»).
+	 */
+	aiEnter: (options?: InvokeOptions) => typedError<AiStatusDto, CommandError>(__TAURI_INVOKE("ai_enter", undefined, options)),
+	/**  Выходит из режима AI: сохраняет или отменяет несохранённые правки. */
+	aiExit: (saveDirty: boolean, options?: InvokeOptions) => typedError<AiExitReportDto, CommandError>(__TAURI_INVOKE("ai_exit", { saveDirty }, options)),
+	/**  Данные подключения MCP-клиента: путь к exe и аргументы. */
+	aiSetup: (options?: InvokeOptions) => typedError<AiSetupDto, CommandError>(__TAURI_INVOKE("ai_setup", undefined, options)),
+	/**  Отклоняет ожидающий запрос доступа. */
+	aiDeny: (options?: InvokeOptions) => typedError<AiStatusDto, CommandError>(__TAURI_INVOKE("ai_deny", undefined, options)),
+	/**
+	 *  Отзывает разрешение на записи архива.
+	 * 
+	 *  Отзыв разрешения на запись сразу отбрасывает несохранённую правку записи
+	 *  (§4.14): режим уже без права писать её, и очередь не должна пережить отзыв.
+	 */
+	aiRevoke: (mode: string, archiveName: string | null, options?: InvokeOptions) => typedError<AiStatusDto, CommandError>(__TAURI_INVOKE("ai_revoke", { mode, archiveName }, options)),
+	/**
+	 *  Разрешает ожидающий запрос доступа (кнопка «Разрешить» в диалоге).
+	 * 
+	 *  `remember` — галочка «Больше не спрашивать»: для запроса на чтение она
+	 *  расширяет разрешение до чтения любых записей. Записи на запись решение
+	 *  выдаёт само (`AiState::decide`), а разрешения живут до выхода из режима.
+	 *  Без ожидающего запроса команда ничего не меняет и возвращает статус.
+	 */
+	aiApprove: (remember: boolean | null, options?: InvokeOptions) => typedError<AiStatusDto, CommandError>(__TAURI_INVOKE("ai_approve", { remember }, options)),
 	/**  Перезапускает программу: нужно после смены режима хранения данных. */
 	restartApp: (options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("restart_app", undefined, options)),
 	/**  Закрывает программу. */
@@ -352,6 +385,116 @@ export type AddonTruckData = {
 	wheelRepairsCapacity: Field<number>,
 };
 
+/**  Запись журнала вызовов MCP. */
+export type AiCallDto = {
+	/**  Время вызова (RFC 3339, UTC). */
+	at: string,
+	/**  Имя инструмента. */
+	tool: string,
+	/**  Цель вызова. */
+	target: string | null,
+	/**  Вызов завершился успешно. */
+	ok: boolean,
+	/**  Длительность в миллисекундах. */
+	ms: number,
+	/**  Код ошибки. */
+	code: string | null,
+};
+
+/**  Отчёт о выходе из режима AI. */
+export type AiExitReportDto = {
+	/**  Сохранённые документы. */
+	saved: SaveResult[],
+	/**  Сохранённые записи архива. */
+	entriesSaved: number,
+	/**  Сколько документов и записей отменено. */
+	discarded: number,
+	/**  Бэкап, созданный при входе. */
+	backup: string | null,
+	/**  Состояние архива после выхода. */
+	archive: ArchiveStatusDto,
+};
+
+/**  Выданное разрешение на записи архива. */
+export type AiGrantDto = {
+	/**  Режим: `read` или `write`. */
+	mode: string,
+	/**  Имя записи; `*` — чтение любых записей. */
+	archiveName: string,
+	/**  Время выдачи (RFC 3339, UTC). */
+	since: string,
+};
+
+/**  Ожидающий решения запрос доступа. */
+export type AiPendingDto = {
+	/**  Причина запроса простым текстом. */
+	reason: string,
+	/**  Время запроса (RFC 3339, UTC). */
+	at: string,
+	/**  Имя клиента. */
+	client: string,
+	/**  Вид запроса: `mode` или `archive`. */
+	kind: string,
+	/**  Записи архива в запросе доступа (только для `archive`, до 20; `*` — все). */
+	entries: string[] | null,
+	/**  Режим доступа в запросе (`read`/`write`; только для `archive`). */
+	mode: string | null,
+};
+
+/**  Подключённый MCP-клиент. */
+export type AiSessionDto = {
+	/**  Имя клиента из `hello`. */
+	client: string,
+	/**  Версия клиента. */
+	version: string,
+	/**  Время подключения (RFC 3339, UTC). */
+	connectedAt: string,
+	/**  Время последнего вызова (RFC 3339, UTC). */
+	lastCallAt: string | null,
+};
+
+/**  Данные для подключения MCP-клиента. */
+export type AiSetupDto = {
+	/**  Путь к исполняемому файлу программы. */
+	exePath: string,
+	/**  Аргументы запуска сервера. */
+	args: string[],
+	/**  Каталог данных программы. */
+	dataRoot: string,
+	/**  Путь к `initial.pak`. */
+	archivePath: string | null,
+	/**  MCP включён в настройках. */
+	mcpEnabled: boolean,
+};
+
+/**  Статус режима AI и MCP для интерфейса. */
+export type AiStatusDto = {
+	/**  MCP включён в настройках. */
+	mcpEnabled: boolean,
+	/**  Режим AI активен (есть право записи). */
+	active: boolean,
+	/**  Время включения режима (RFC 3339, UTC). */
+	since: string | null,
+	/**  Бэкап, созданный при входе. */
+	backup: string | null,
+	/**  Право записи (то же, что активный режим). */
+	writeAccess: boolean,
+	/**  Ожидающий решения запрос. */
+	pending: AiPendingDto | null,
+	/**  Выданные разрешения архива. */
+	grants: AiGrantDto[],
+	/**  Последние 100 вызовов, новые первыми. */
+	calls: AiCallDto[],
+	/**  Подключённые клиенты. */
+	sessions: AiSessionDto[],
+	/**  Несохранённые документы. */
+	dirty: DocumentInfo[],
+	/**  Все открытые документы: интерфейс блокирует вход при открытом редакторе. */
+	openDocuments: DocumentInfo[],
+	/**  Когда сработает автовыход из режима. */
+	idleExitAt: string | null,
+};
+
 /**  Состояние архива относительно сохранённого отпечатка. */
 export type ArchiveState = 
 /**  Архив совпадает с отпечатком. */
@@ -379,6 +522,10 @@ export type ArchiveStatusDto = {
 	editedCount: number,
 	/**  В архиве есть маркер `edited`. */
 	markerPresent: boolean,
+	/**  Архив можно открыть на запись (игра не держит файл). */
+	writable: boolean,
+	/**  Процесс SnowRunner запущен: архив недоступен для записи. */
+	gameRunning: boolean,
 };
 
 /**  Дескриптор атрибута. */
@@ -490,6 +637,11 @@ export type Config = {
 	openWhatsNew?: boolean,
 	/**  Расширенный режим. */
 	advancedMode?: boolean,
+	/**
+	 *  MCP-сервер для ИИ-агентов (план 14). По умолчанию выключен; смена
+	 *  флага применяется после перезапуска программы.
+	 */
+	aiMcp?: boolean,
 	/**  Сколько датированных бэкапов хранить (1–20). */
 	backupLimit?: number,
 };
@@ -847,6 +999,12 @@ export type ErrorCode =
 "notFound" | 
 /**  Конфликт версий или несохранённые правки. */
 "conflict" | 
+/**  Команда интерфейса недоступна: включён режим AI. */
+"aiModeActive" | 
+/**  Архив занят игрой или другим процессом: запись невозможна. */
+"archiveLocked" | 
+/**  Нет разрешения на запись или чтение записи архива (MCP). */
+"accessDenied" | 
 /**  Ошибка проверки обновлений или загрузки файла. */
 "update" | 
 /**  Внутренняя ошибка приложения. */

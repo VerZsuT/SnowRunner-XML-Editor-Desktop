@@ -63,6 +63,10 @@ pub struct Config {
 	/// Расширенный режим.
 	pub advanced_mode: bool,
 
+	/// MCP-сервер для ИИ-агентов (план 14). По умолчанию выключен; смена
+	/// флага применяется после перезапуска программы.
+	pub ai_mcp: bool,
+
 	/// Сколько датированных бэкапов хранить (1–20).
 	#[serde(default = "default_backup_limit")]
 	pub backup_limit: u8,
@@ -84,6 +88,7 @@ impl Default for Config {
 			use_mods: true,
 			open_whats_new: true,
 			advanced_mode: false,
+			ai_mcp: false,
 			backup_limit: default_backup_limit(),
 		}
 	}

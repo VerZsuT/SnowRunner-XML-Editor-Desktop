@@ -76,6 +76,12 @@ pub struct ArchiveStatusDto {
 
 	/// В архиве есть маркер `edited`.
 	pub marker_present: bool,
+
+	/// Архив можно открыть на запись (игра не держит файл).
+	pub writable: bool,
+
+	/// Процесс SnowRunner запущен: архив недоступен для записи.
+	pub game_running: bool,
 }
 
 /// Состояние архива изменилось.
@@ -159,6 +165,8 @@ pub async fn unpack_initial(
 	state: State<'_, AppState>,
 	archive_path: String,
 ) -> AppResult<UnpackResultDto> {
+	state.reject_if_ai()?;
+
 	let archive_path = PathBuf::from(archive_path);
 	let dest = state.paths().main_temp();
 	let store = state.paths().archive_fingerprint();
@@ -194,6 +202,8 @@ pub async fn unpack_initial(
 	match outcome {
 		Ok(result) => {
 			clear_documents(&state);
+			// Файлы игры другие: переводы и индекс имён устарели.
+			state.invalidate_game_caches();
 			emit_state(&app, ArchiveState::Ok);
 			// Снимки действий относятся к прежней версии файлов игры.
 			state.clear_baselines()?;
@@ -228,6 +238,8 @@ pub async fn refresh_archive(
 	app: AppHandle,
 	state: State<'_, AppState>,
 ) -> AppResult<RefreshResultDto> {
+	state.reject_if_ai()?;
+
 	let Some(archive_path) = state.config().initial_path else {
 		return Err(CommandError::invalid_argument("архив не выбран"));
 	};
@@ -268,6 +280,8 @@ pub async fn refresh_archive(
 	match outcome {
 		Ok(result) => {
 			clear_documents(&state);
+			// Файлы игры другие: переводы и индекс имён устарели.
+			state.invalidate_game_caches();
 			emit_state(&app, ArchiveState::Ok);
 			// Снимки действий относятся к прежней версии файлов игры.
 			state.clear_baselines()?;
@@ -310,8 +324,18 @@ pub async fn archive_status(state: State<'_, AppState>) -> AppResult<ArchiveStat
 	let status = tauri::async_runtime::spawn_blocking(move || {
 		let _guard = crate::commands::archive_guard();
 		let status = integrity::check(path.as_deref(), &paths.archive_fingerprint());
+		let writable = path
+			.as_deref()
+			.filter(|file| file.is_file())
+			.is_some_and(archive::writable);
+		let game_running = sxmle_app::game::running();
 
-		(status, paths.backup_initial_data().is_dir())
+		(
+			status,
+			paths.backup_initial_data().is_dir(),
+			writable,
+			game_running,
+		)
 	})
 	.await
 	.map_err(CommandError::internal)?;
@@ -322,6 +346,8 @@ pub async fn archive_status(state: State<'_, AppState>) -> AppResult<ArchiveStat
 		previous_initial: status.1,
 		edited_count,
 		marker_present: status.0.marker_present,
+		writable: status.2,
+		game_running: status.3,
 	})
 }
 
@@ -338,6 +364,8 @@ pub async fn update_archive(
 	archive_path: String,
 	mod_name: Option<String>,
 ) -> AppResult<UpdateResultDto> {
+	state.reject_if_ai()?;
+
 	let archive_path = PathBuf::from(archive_path);
 	let store = state.paths().archive_fingerprint();
 	let main = state.config().initial_path.map(PathBuf::from);
@@ -358,6 +386,14 @@ pub async fn update_archive(
 		}
 		None => state.paths().main_temp(),
 	};
+
+	// Архив, занятый игрой, не пересобирается: сообщаем до начала работы.
+	if archive_path.is_file() && !archive::writable(&archive_path) {
+		return Err(CommandError::archive_locked(
+			"SnowRunner запущен — закройте игру: архив недоступен для записи",
+		));
+	}
+
 	let guard = start(&state, OperationKind::UpdateArchive)?;
 	let progress_app = app.clone();
 
@@ -394,6 +430,8 @@ pub async fn update_archive(
 
 	drop(guard);
 	emit_state(&app, updated);
+	// Пересборка меняет файлы игры: переводы и индекс имён устарели.
+	state.invalidate_game_caches();
 
 	Ok(UpdateResultDto {
 		changed: result.changed,
@@ -411,6 +449,8 @@ pub async fn update_archive(
 #[tauri::command]
 #[specta::specta]
 pub async fn backup_archive(state: State<'_, AppState>, archive_path: String) -> AppResult<String> {
+	state.reject_if_ai()?;
+
 	let source = PathBuf::from(archive_path);
 	let folder = state.paths().backup_folder();
 	let keep = usize::from(state.config().backup_limit);
@@ -464,6 +504,8 @@ pub async fn restore_backup(
 	archive_path: String,
 	name: String,
 ) -> AppResult<RestoreResultDto> {
+	state.reject_if_ai()?;
+
 	if !state.documents().dirty().is_empty() {
 		return Err(CommandError::conflict(
 			"есть несохранённые документы: сохраните или закройте их",
@@ -474,6 +516,14 @@ pub async fn restore_backup(
 	let target = PathBuf::from(archive_path);
 	let dest = state.paths().main_temp();
 	let store = state.paths().archive_fingerprint();
+
+	// Архив, занятый игрой, не заменяется: сообщаем до операции.
+	if target.is_file() && !archive::writable(&target) {
+		return Err(CommandError::archive_locked(
+			"SnowRunner запущен — закройте игру: архив недоступен для записи",
+		));
+	}
+
 	let guard = start(&state, OperationKind::Restore)?;
 	let started = Instant::now();
 	let cancel = state.operation().flag();
@@ -522,6 +572,8 @@ pub async fn restore_backup(
 		Ok(result) => {
 			drop(guard);
 			clear_documents(&state);
+			// Файлы игры другие: переводы и индекс имён устарели.
+			state.invalidate_game_caches();
 			emit_state(&app, ArchiveState::Ok);
 			// Снимки действий относятся к прежней версии файлов игры.
 			state.clear_baselines()?;
@@ -569,6 +621,8 @@ pub(crate) fn actual_state(state: &AppState) -> ArchiveState {
 fn clear_documents(state: &State<'_, AppState>) {
 	let mut documents = state.documents();
 
+	// Отброшенные несохранённые записи архива не должны пережить смену файлов.
+	documents.pending_mut().clear();
 	documents.clear();
 }
 

@@ -158,6 +158,8 @@ pub async fn legacy_import(app: AppHandle, path: String) -> AppResult<LegacyRepo
 	let guard = {
 		let state = app.state::<AppState>();
 
+		state.reject_if_ai()?;
+
 		state
 			.operation()
 			.try_start(OperationKind::LegacyImport)

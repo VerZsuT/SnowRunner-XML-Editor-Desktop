@@ -23,6 +23,7 @@ SnowRunner XML Editor Desktop — десктопный редактор XML-фа
 | [ipc-contract.md](ipc-contract.md) | Команды Tauri, события, DTO, ошибки, генерация типов |
 | [data-and-archive.md](data-and-archive.md) | Каталоги данных, `initial.pak`, сохранение, моды, обновления, `.epf` |
 | [limits.md](limits.md) | Известные ограничения и принятые компромиссы |
+| [security.md](security.md) | Безопасность MCP и режима AI: активы, разрешения, модель угроз, остаточные риски |
 | [commands.md](commands.md) | npm, Cargo, PowerShell/cmd и проверки CI |
 | [testing.md](testing.md) | Тесты, фикстуры, CI и ручной чек-лист |
 | [development.md](development.md) | Правила кода, типовые рецепты изменений, ревью |

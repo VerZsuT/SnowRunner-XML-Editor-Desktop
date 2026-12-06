@@ -72,6 +72,7 @@ impl UnpackList {
 ///
 /// Пользователь может выбрать корень установки (Epic/Steam), папку игры или `client`:
 /// подходит первый существующий вариант из типового хвоста пути.
+/// Ищет `initial.pak` в каталоге игры.
 pub fn find_initial(dir: &Path) -> Option<PathBuf> {
 	const TAIL: [&str; 8] = [
 		"steamapps",
@@ -91,6 +92,16 @@ pub fn find_initial(dir: &Path) -> Option<PathBuf> {
 				.fold(dir.to_path_buf(), |path, part| path.join(part))
 		})
 		.find(|path| path.is_file())
+}
+
+/// Можно ли открыть файл архива на запись, не усекая его.
+///
+/// Проба открывает файл на запись с обычным совместным доступом. Если игра
+/// (или другой процесс) держит `.pak` с запретом записи, открытие не удаётся
+/// (`ERROR_SHARING_VIOLATION`). Это эвристика: окончательная атомарная замена
+/// файла всё равно может не пройти, и тогда сработает ветка ошибки записи.
+pub fn writable(path: &Path) -> bool {
+	fs::OpenOptions::new().write(true).open(path).is_ok()
 }
 
 /// Ошибка работы с архивом.

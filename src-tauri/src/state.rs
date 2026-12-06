@@ -1,11 +1,13 @@
 //! Состояние приложения, доступное командам Tauri.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::commands::operations::OperationKind;
 use crate::error::{AppResult, CommandError};
+use crate::mcp::ai::AiState;
 use sxmle_app::action_baselines::Baselines;
 use sxmle_app::config::{Config, ConfigError, ConfigStore};
 use sxmle_app::documents::Documents;
@@ -13,6 +15,8 @@ use sxmle_app::epf::{EpfFile, EpfMeta, meta as epf_meta};
 use sxmle_app::lists::Library;
 use sxmle_app::mods::Mods;
 use sxmle_app::paths::{Paths, PathsContext};
+use sxmle_app::search::NameIndex;
+use sxmle_app::texts::GameTexts;
 use tauri::{AppHandle, Manager};
 
 /// Управление длительными операциями.
@@ -214,6 +218,92 @@ pub struct AppState {
 	baselines: Mutex<Baselines>,
 	operation: OperationControl,
 	epf_cache: EpfScanCache,
+	ai: AiState,
+	texts: GameTextsCache,
+	names: NameIndexCache,
+}
+
+/// Кэш игровых переводов по языку.
+///
+/// Загрузка читает `strings_<язык>.str` игры и моды; кэш сбрасывается после
+/// распаковки, перечитывания, восстановления архива и синхронизации модов.
+#[derive(Debug, Default)]
+pub struct GameTextsCache {
+	texts: Mutex<HashMap<String, Arc<GameTexts>>>,
+}
+
+impl GameTextsCache {
+	/// Переводы языка; ключ — `EN`/`RU`/`DE`/`CH`.
+	pub fn get(&self, strings: &Path, mods: &Path, lang: &str) -> Arc<GameTexts> {
+		let key = lang.to_ascii_uppercase();
+		let mut cache = self.texts.lock().unwrap_or_else(PoisonError::into_inner);
+
+		if let Some(texts) = cache.get(&key) {
+			return Arc::clone(texts);
+		}
+
+		let texts = Arc::new(GameTexts::load(strings, mods, &key));
+
+		cache.insert(key, Arc::clone(&texts));
+
+		texts
+	}
+
+	/// Сбрасывает кэш: файлы строк могли измениться.
+	pub fn clear(&self) {
+		self.texts
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.clear();
+	}
+}
+
+/// Кэш индекса имён файлов игры (план 14, §4.18).
+///
+/// Индекс строится сценарием `sxmle_app::search` при первом поиске и живёт до
+/// распаковки, перечитывания, восстановления архива и `sync_mods`.
+#[derive(Debug, Default)]
+pub struct NameIndexCache {
+	index: Mutex<Option<Arc<NameIndex>>>,
+}
+
+impl NameIndexCache {
+	/// Текущий индекс, если он построен.
+	pub fn get(&self) -> Option<Arc<NameIndex>> {
+		self.index
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.clone()
+	}
+
+	/// Берёт индекс из кэша или строит его один раз.
+	pub fn get_or_build(&self, build: impl FnOnce() -> NameIndex) -> Arc<NameIndex> {
+		let mut slot = self.index.lock().unwrap_or_else(PoisonError::into_inner);
+
+		if let Some(index) = slot.as_ref() {
+			return Arc::clone(index);
+		}
+
+		let index = Arc::new(build());
+		*slot = Some(Arc::clone(&index));
+
+		index
+	}
+
+	/// Заменяет индекс (например, после сохранения одного документа).
+	pub fn set(&self, index: NameIndex) -> Arc<NameIndex> {
+		let mut slot = self.index.lock().unwrap_or_else(PoisonError::into_inner);
+		let index = Arc::new(index);
+
+		*slot = Some(Arc::clone(&index));
+
+		index
+	}
+
+	/// Сбрасывает индекс.
+	pub fn clear(&self) {
+		*self.index.lock().unwrap_or_else(PoisonError::into_inner) = None;
+	}
 }
 
 impl AppState {
@@ -237,6 +327,9 @@ impl AppState {
 			baselines: Mutex::new(baselines),
 			operation: OperationControl::default(),
 			epf_cache: EpfScanCache::default(),
+			ai: AiState::new(),
+			texts: GameTextsCache::default(),
+			names: NameIndexCache::default(),
 		}
 	}
 
@@ -320,6 +413,42 @@ impl AppState {
 		&self.epf_cache
 	}
 
+	/// Состояние режима AI и MCP.
+	pub fn ai(&self) -> &AiState {
+		&self.ai
+	}
+
+	/// Игровые переводы языка: `EN`/`RU`/`DE`/`CH` (или `en`/`ru`/…).
+	pub fn game_texts(&self, lang: &str) -> Arc<GameTexts> {
+		self.texts
+			.get(&self.paths.strings(), &self.paths.mods_temp(), lang)
+	}
+
+	/// Кэш индекса имён файлов игры.
+	pub fn names(&self) -> &NameIndexCache {
+		&self.names
+	}
+
+	/// Сбрасывает кэши переводов и индекса имён после смены файлов игры.
+	pub fn invalidate_game_caches(&self) {
+		self.texts.clear();
+		self.names.clear();
+	}
+
+	/// Отклоняет мутирующую команду интерфейса в активном режиме AI.
+	///
+	/// Оверлей — только UX; настоящая блокировка живёт в Rust. Читающие команды
+	/// (списки, статус, документы на чтение) гвард не получают.
+	pub fn reject_if_ai(&self) -> AppResult<()> {
+		if self.ai.is_active() {
+			return Err(CommandError::ai_mode_active(
+				"режим AI активен: интерфейс заблокирован, выключите режим в меню AI",
+			));
+		}
+
+		Ok(())
+	}
+
 	/// Возвращает программу к первоначальному состоянию.
 	///
 	/// Удаляет распакованные данные игры, бэкапы, избранное, правки и моды,
@@ -339,8 +468,50 @@ impl AppState {
 		*self.mods() = Mods::load(self.paths.json("mods"));
 		*self.baselines_mut() = Baselines::load(self.paths.action_baselines());
 		self.epf_cache.clear();
+		self.invalidate_game_caches();
 
 		Ok(())
+	}
+
+	/// Запускает фоновую задачу автовыхода по бездействию (план 14, §8.8).
+	///
+	/// Раз в минуту проверяет `last_call`; после 30 минут без вызовов режим
+	/// снимается тем же сценарием, что `ai_exit(saveDirty=false)`.
+	pub fn spawn_idle_watch(app: AppHandle) {
+		tauri::async_runtime::spawn(async move {
+			loop {
+				tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+
+				// Во время длительной операции автовыход ждёт: документы и архив
+				// заняты, а `exit_mode` сам её не прервёт.
+				let due = {
+					let state = app.state::<AppState>();
+
+					state.ai().is_active()
+						&& state.ai().should_auto_exit()
+						&& state.operation().kind().is_none()
+				};
+
+				if !due {
+					continue;
+				}
+
+				// Тот же сценарий, что у команды: правки агента отбрасываются,
+				// разрешения снимаются, реестр документов очищается, архив
+				// перечитывается и интерфейс получает событие.
+				let state = app.state::<AppState>();
+
+				match crate::commands::ai::exit_mode(&app, &state, false).await {
+					Ok(report) => eprintln!(
+						"режим AI выключен по бездействию: отменено документов — {}",
+						report.discarded
+					),
+					Err(error) => {
+						eprintln!("не удалось выключить режим AI по бездействию: {error}")
+					}
+				}
+			}
+		});
 	}
 }
 

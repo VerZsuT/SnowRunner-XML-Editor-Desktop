@@ -1,0 +1,148 @@
+/* Оверлей лежит поверх экрана внутри `.app-body`: родитель должен быть
+   точкой отсчёта, не меняя разметку глобальных стилей. */
+.app-body {
+	position: relative;
+}
+
+.ai-mode {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.ai-mode-card {
+	.ant-card-body {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+}
+
+.ai-mode-status {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+}
+
+.ai-mode-actions {
+	display: flex;
+	gap: 8px;
+}
+
+.ai-mode-settings {
+	align-self: flex-start;
+}
+
+.ai-mode-sessions,
+.ai-mode-grants {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ai-mode-sessions li,
+.ai-mode-grants li {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 8px;
+}
+
+.ai-mode-grants li {
+	display: grid;
+	grid-template-columns: 80px 1fr auto auto;
+	align-items: center;
+}
+
+.ai-mode-client {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	align-items: flex-start;
+}
+
+.ai-mode-json {
+	max-height: 220px;
+	margin: 0;
+	padding: 8px 10px;
+	overflow: auto;
+	background: rgb(0 0 0 / 5%);
+	border-radius: 6px;
+	font-family: 'Cascadia Mono', Consolas, monospace;
+	font-size: 12px;
+	line-height: 1.45;
+	white-space: pre;
+}
+
+.ai-mode-warning {
+	display: flex;
+	gap: 8px;
+	align-items: baseline;
+}
+
+.ai-mode-dont-ask {
+	margin-top: 12px;
+}
+
+.ai-mode-pending-entries {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	max-height: 220px;
+	margin: 8px 0;
+	padding: 0;
+	overflow: auto;
+	list-style: none;
+}
+
+.ai-mode-overlay {
+	position: absolute;
+	inset: 0;
+	z-index: 20;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 24px;
+	overflow: auto;
+	background: rgb(20 20 20 / 55%);
+	backdrop-filter: blur(3px);
+}
+
+.ai-mode-overlay-card {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	align-items: flex-start;
+	width: 100%;
+	max-width: 460px;
+	padding: 24px;
+	background: var(--sxmle-panel, #fff);
+	border-radius: 12px;
+	box-shadow: 0 12px 32px rgb(0 0 0 / 25%);
+}
+
+.ai-mode-overlay-icon {
+	color: #d48806;
+	font-size: 28px;
+}
+
+.ai-mode-overlay-calls {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	width: 100%;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.ai-mode-overlay-calls li {
+	display: grid;
+	grid-template-columns: 48px 1fr 1fr auto;
+	gap: 8px;
+	font-size: 12px;
+}

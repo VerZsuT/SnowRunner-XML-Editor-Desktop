@@ -10,6 +10,7 @@ import {
 import { cancelOperation, describeProgress } from '@/api/operations'
 import { loadPaths } from '@/api/settings'
 import { openFolder, openUrl, quitApp, resetToDefaults, uninstallApp } from '@/api/system'
+import { useAiMode } from '@/components/ai-mode'
 import { useArchiveGuard } from '@/components/archive-guard'
 import type { BackupsClient } from '@/components/backups'
 import { BackupsModal } from '@/components/backups'
@@ -38,6 +39,9 @@ const LINKS = {
 	/** Поддержка автора. */
 	donation: 'https://www.donationalerts.com/r/verzsut'
 }
+
+/** Ссылка на страницу документации для AI-агентов. */
+const AI_DOCS_URL = 'https://verzsut.github.io/SnowRunner-XML-Editor-Desktop/ai-agents.html'
 
 /** Клиент меню: подменяется в тестах. */
 export interface MenuBarClient {
@@ -99,6 +103,15 @@ export interface MenuBarState {
 
 	/** Есть документы, которые можно восстановить после обновления игры. */
 	recoveryAvailable: boolean
+
+	/** Режим AI активен: остальные верхние пункты заблокированы. */
+	aiActive: boolean
+
+	/** Есть ожидающий запрос агента: пункт AI пульсирует. */
+	aiPending: boolean
+
+	/** MCP включён в настройках: без него режим AI недоступен. */
+	mcpEnabled: boolean
 }
 
 /** Обработчики пунктов меню. */
@@ -129,13 +142,20 @@ export interface MenuBarHandlers {
 
 	/** Открыть окно восстановления параметров после обновления игры. */
 	recover(): void
+
+	/** Открыть окно «Режим AI». */
+	openAi?(): void
+
+	/** Скопировать JSON конфигурации MCP-клиента. */
+	copyAiConfig?(): void
 }
 
-/** Пункты верхнего меню: состав повторяет меню 1.4.0. */
+/** Пункты верхнего меню: состав повторяет меню 1.4.0 плюс режим AI. */
 export function buildMenuItems(
-	{ initialPath, busy, readOnly, recoveryAvailable }: MenuBarState,
+	{ initialPath, busy, readOnly, recoveryAvailable, aiActive, aiPending, mcpEnabled }: MenuBarState,
 	handlers: MenuBarHandlers,
-	texts: Locale['menu'] = T.menu
+	texts: Locale['menu'] = T.menu,
+	aiTexts: Locale['ai'] = T.ai
 ): MenuProps['items'] {
 	const archiveBlocked = !initialPath
 	const archiveLocked = archiveBlocked || readOnly
@@ -144,6 +164,7 @@ export function buildMenuItems(
 		{
 			key: 'file',
 			label: texts.file,
+			disabled: aiActive,
 			children: [
 				{
 					key: 'openFiles',
@@ -170,7 +191,7 @@ export function buildMenuItems(
 		{
 			key: 'backup',
 			label: texts.backup,
-			disabled: archiveBlocked,
+			disabled: archiveBlocked || aiActive,
 			children: [
 				{
 					key: 'openBackup',
@@ -202,6 +223,7 @@ export function buildMenuItems(
 		{
 			key: 'settings',
 			label: texts.settings,
+			disabled: aiActive,
 			children: [
 				{ key: 'openSettings', label: texts.openSettings, onClick: handlers.onSettings },
 				{ type: 'divider' },
@@ -215,8 +237,31 @@ export function buildMenuItems(
 			]
 		},
 		{
+			key: 'ai',
+			label: aiTexts.menu,
+			className: aiPending ? 'menu-bar-ai-pending' : undefined,
+			children: [
+				{
+					key: 'aiMode',
+					label: aiActive ? `${aiTexts.mode} — ${aiTexts.statusWrite}` : aiTexts.mode,
+					onClick: handlers.openAi
+				},
+				{
+					key: 'aiCopy',
+					label: aiTexts.copyConfig,
+					onClick: handlers.copyAiConfig
+				},
+				...(mcpEnabled
+					? []
+					: [{ key: 'aiDisabled', label: aiTexts.mcpOffHint, disabled: true }]),
+				{ type: 'divider' as const },
+				{ key: 'aiDocs', label: aiTexts.docs, onClick: () => handlers.openLink(AI_DOCS_URL) }
+			]
+		},
+		{
 			key: 'help',
 			label: texts.help,
+			disabled: aiActive,
 			children: [
 				{ key: 'version', label: texts.version, onClick: handlers.onWhatsNew },
 				{ type: 'divider' },
@@ -254,9 +299,11 @@ export function MenuBar({
 	const { message, modal } = AntApp.useApp()
 	const config = useConfig()
 	const { readOnly, reportChanged } = useArchiveGuard()
+	const ai = useAiMode()
 	const { available: recoveryAvailable, open: openRecovery } = useRecovery()
 	// Меню читает тексты из состояния: смена языка в настройках видна сразу.
 	const texts = LOCALES[config.lang].menu
+	const aiTexts = LOCALES[config.lang].ai
 	const setupTexts = LOCALES[config.lang].setup
 	const operations = LOCALES[config.lang].operations
 	const progress = useOperationProgress(['updateArchive', 'unpack', 'refresh'])
@@ -362,7 +409,15 @@ export function MenuBar({
 		})
 	}
 
-	const items = buildMenuItems({ initialPath, busy, readOnly, recoveryAvailable }, {
+	const items = buildMenuItems({
+		initialPath,
+		busy,
+		readOnly,
+		recoveryAvailable,
+		aiActive: ai.status?.active ?? false,
+		aiPending: ai.status !== null && ai.status.pending !== null,
+		mcpEnabled: ai.status?.mcpEnabled ?? true
+	}, {
 		openFolder: kind => void openFolder(kind),
 		run: action => void run(action),
 		openLink,
@@ -371,8 +426,10 @@ export function MenuBar({
 		uninstall,
 		recover: openRecovery,
 		onSettings,
-		onWhatsNew
-	}, texts)
+		onWhatsNew,
+		openAi: ai.openModal,
+		copyAiConfig: ai.copyConfig
+	}, texts, aiTexts)
 
 	return (
 		<>

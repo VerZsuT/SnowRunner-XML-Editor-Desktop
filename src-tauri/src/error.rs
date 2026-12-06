@@ -31,6 +31,15 @@ pub enum ErrorCode {
 	/// Конфликт версий или несохранённые правки.
 	Conflict,
 
+	/// Команда интерфейса недоступна: включён режим AI.
+	AiModeActive,
+
+	/// Архив занят игрой или другим процессом: запись невозможна.
+	ArchiveLocked,
+
+	/// Нет разрешения на запись или чтение записи архива (MCP).
+	AccessDenied,
+
 	/// Ошибка проверки обновлений или загрузки файла.
 	Update,
 
@@ -100,6 +109,21 @@ impl CommandError {
 	/// Конфликт версий или несохранённые правки.
 	pub fn conflict(error: impl std::fmt::Display) -> Self {
 		Self::new(ErrorCode::Conflict, error.to_string())
+	}
+
+	/// Режим AI активен: команда интерфейса недоступна.
+	pub fn ai_mode_active(error: impl std::fmt::Display) -> Self {
+		Self::new(ErrorCode::AiModeActive, error.to_string())
+	}
+
+	/// Архив занят игрой или другим процессом.
+	pub fn archive_locked(error: impl std::fmt::Display) -> Self {
+		Self::new(ErrorCode::ArchiveLocked, error.to_string())
+	}
+
+	/// Нет разрешения на запись или чтение записи архива.
+	pub fn access_denied(error: impl std::fmt::Display) -> Self {
+		Self::new(ErrorCode::AccessDenied, error.to_string())
 	}
 
 	/// Ошибка проверки обновлений или загрузки файла.

@@ -21,3 +21,20 @@
 		}
 	}
 }
+
+/* Ожидающий запрос агента: пункт AI пульсирует, пока не решат. */
+.menu-bar .menu-bar-ai-pending {
+	color: #d48806;
+	animation: menu-bar-ai-pulse 1s ease-in-out infinite;
+}
+
+@keyframes menu-bar-ai-pulse {
+	0%,
+	100% {
+		opacity: 1;
+	}
+
+	50% {
+		opacity: 0.35;
+	}
+}

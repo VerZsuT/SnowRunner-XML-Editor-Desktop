@@ -145,6 +145,8 @@ pub async fn recover_previous(
 	state: State<'_, AppState>,
 	decisions: RecoveryDecisions,
 ) -> AppResult<RecoveryReport> {
+	state.reject_if_ai()?;
+
 	if !state.documents().dirty().is_empty() {
 		return Err(CommandError::conflict(
 			"есть несохранённые документы: сохраните или закройте их",
@@ -243,6 +245,8 @@ pub async fn recover_previous(
 #[tauri::command]
 #[specta::specta]
 pub async fn discard_previous(state: State<'_, AppState>) -> AppResult<bool> {
+	state.reject_if_ai()?;
+
 	if state.operation().kind().is_some() {
 		return Err(CommandError::conflict("другая операция уже выполняется"));
 	}

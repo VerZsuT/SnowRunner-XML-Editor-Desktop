@@ -40,6 +40,7 @@ export function SettingsModal({ open, onClose, client = settingsClient }: Settin
 	const ui = useConfig()
 	// Тексты читаются из состояния: смена языка видна без перезагрузки окна.
 	const texts = LOCALES[ui.lang].settings
+	const aiTexts = LOCALES[ui.lang].ai
 	const setupTexts = LOCALES[ui.lang].setup
 	const legacyTexts = LOCALES[ui.lang].legacy
 	const [config, setConfig] = useState<Config | null>(null)
@@ -129,8 +130,22 @@ export function SettingsModal({ open, onClose, client = settingsClient }: Settin
 		}
 	}
 
-	function confirmMode(portable: boolean) {
+	/** Переключает MCP-сервер: смена флага применяется после перезапуска. */
+	async function changeMcp(enabled: boolean) {
+		if (!await update({ aiMcp: enabled })) {
+			return
+		}
+
 		modal.confirm({
+			title: aiTexts.restartTitle,
+			content: aiTexts.restartText,
+			okText: aiTexts.restartNow,
+			cancelText: aiTexts.restartLater,
+			onOk: () => client.restart()
+		})
+	}
+
+	function confirmMode(portable: boolean) {		modal.confirm({
 			title: setupTexts.modeConfirm,
 			okText: portable ? setupTexts.modePortable : setupTexts.modeInstalled,
 			cancelText: setupTexts.cancel,
@@ -212,12 +227,20 @@ export function SettingsModal({ open, onClose, client = settingsClient }: Settin
 									onChange={value => void update({ advancedMode: value })}
 								/>
 								<SwitchOption
+									label={aiTexts.mcpSetting}
+									checked={config.aiMcp ?? false}
+									onChange={value => void changeMcp(value)}
+								/>
+								<SwitchOption
 									label={texts.portable}
 									checked={paths.mode === 'portable'}
 									disabled={paths.mode === 'dev'}
 									onChange={value => confirmMode(value)}
 								/>
 							</div>
+							<Typography.Text className="settings-hint" type="secondary">
+								{aiTexts.mcpHint}
+							</Typography.Text>
 
 							<Button className="settings-legacy" type="default" block onClick={() => void openLegacy()}>
 								{legacyTexts.settingsButton}

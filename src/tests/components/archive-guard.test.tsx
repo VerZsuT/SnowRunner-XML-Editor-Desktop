@@ -1,6 +1,6 @@
 import type { ArchiveState, RefreshResultDto } from '@/api/archive'
 import type { ArchiveGuardClient } from '@/components/archive-guard'
-import { ArchiveGuardProvider, useArchiveGuard } from '@/components/archive-guard'
+import { ArchiveGuardProvider, ArchiveLockedBanner, useArchiveGuard } from '@/components/archive-guard'
 import { registerConfig } from '@/config'
 import { Lang, LOCALES } from '@/utilities/localization'
 import { App as AntApp } from 'antd'
@@ -14,6 +14,9 @@ const ARCHIVE = 'D:/Games/SnowRunner/en_us/preload/paks/client/initial.pak'
 
 /** Тексты операций русского интерфейса. */
 const operations = LOCALES[Lang.ru].operations
+
+/** Тексты режима AI: баннер о запущенной игре. */
+const ai = LOCALES[Lang.ru].ai
 
 /** Показывает состояние защиты для проверки режима чтения. */
 function Probe() {
@@ -43,7 +46,9 @@ function client(overrides: Partial<ArchiveGuardClient> = {}): ArchiveGuardClient
 			state: 'changed',
 			previousInitial: false,
 			editedCount: 0,
-			markerPresent: false
+			markerPresent: false,
+			writable: true,
+			gameRunning: false
 		}),
 		refresh: vi.fn().mockResolvedValue(refreshResult()),
 		subscribe: vi.fn().mockResolvedValue(() => {}),
@@ -53,13 +58,20 @@ function client(overrides: Partial<ArchiveGuardClient> = {}): ArchiveGuardClient
 }
 
 /** Ответ состояния архива. */
-function status(state: ArchiveState, previousInitial = false) {
+function status(
+	state: ArchiveState,
+	previousInitial = false,
+	writable = true,
+	gameRunning = false
+) {
 	return {
 		path: ARCHIVE,
 		state,
 		previousInitial,
 		editedCount: 0,
-		markerPresent: false
+		markerPresent: false,
+		writable,
+		gameRunning
 	}
 }
 
@@ -85,6 +97,7 @@ function renderGuard(
 	return render(
 		<AntApp>
 			<ArchiveGuardProvider ready={ready} client={fake}>
+				<ArchiveLockedBanner />
 				{children ?? <Probe />}
 			</ArchiveGuardProvider>
 		</AntApp>
@@ -230,5 +243,30 @@ describe('ArchiveGuardProvider', () => {
 		expect(
 			screen.getByText(/Копия backups\/previous_initial будет заменена/)
 		).toBeInTheDocument()
+	})
+
+	it('показывает баннер, пока SnowRunner держит архив', async () => {
+		const fake = client({ status: vi.fn().mockResolvedValue(status('ok', false, false, true)) })
+
+		renderGuard(fake)
+
+		expect(await screen.findByText(ai.gameRunning)).toBeInTheDocument()
+	})
+
+	it('показывает баннер, если архив не открывается на запись', async () => {
+		const fake = client({ status: vi.fn().mockResolvedValue(status('ok', false, false, false)) })
+
+		renderGuard(fake)
+
+		expect(await screen.findByText(ai.gameRunning)).toBeInTheDocument()
+	})
+
+	it('не показывает баннер, когда архив доступен на запись', async () => {
+		const fake = client({ status: vi.fn().mockResolvedValue(status('ok')) })
+
+		renderGuard(fake)
+
+		await waitFor(() => expect(screen.getByTestId('probe')).toHaveTextContent('ok:false'))
+		expect(screen.queryByText(ai.gameRunning)).not.toBeInTheDocument()
 	})
 })

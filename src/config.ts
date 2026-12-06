@@ -45,6 +45,9 @@ export interface IConfig {
 
 	/** Расширенный режим. */
 	advancedMode: boolean
+
+	/** MCP-сервер для ИИ-агентов: применяется после перезапуска программы. */
+	aiMcp: boolean
 }
 
 /** Конфигурация по умолчанию. */
@@ -56,7 +59,8 @@ export const defaultConfig: IConfig = {
 	checkUpdates: true,
 	useMods: true,
 	openWhatsNew: false,
-	advancedMode: false
+	advancedMode: false,
+	aiMcp: false
 }
 
 /** Состояние конфигурации. */
@@ -115,7 +119,8 @@ export function fromConfigDto(dto: ConfigDto): Partial<IConfig> {
 		checkUpdates: dto.checkUpdates ?? true,
 		useMods: dto.useMods ?? true,
 		openWhatsNew: dto.openWhatsNew ?? false,
-		advancedMode: dto.advancedMode ?? false
+		advancedMode: dto.advancedMode ?? false,
+		aiMcp: dto.aiMcp ?? false
 	}
 }
 

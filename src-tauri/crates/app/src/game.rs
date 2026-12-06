@@ -51,6 +51,68 @@ impl GameDirs {
 	}
 }
 
+/// Имя процесса игры.
+const GAME_PROCESS: &str = "SnowRunner.exe";
+
+/// Запущена ли SnowRunner.
+///
+/// Игра держит `initial.pak` открытым: пока процесс жив, пересборка архива
+/// не пройдёт. Проверка — обход списка процессов через `CreateToolhelp32Snapshot`;
+/// при ошибке снимка возвращается `false` (запись всё равно проверит архив сама).
+#[cfg(windows)]
+pub fn running() -> bool {
+	use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+	use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+		CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+		TH32CS_SNAPPROCESS,
+	};
+
+	// SAFETY: дескриптор снимка закрывается до выхода; структура инициализирована
+	// нулями и её `dwSize` выставлен до первого вызова Win32.
+	unsafe {
+		let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+
+		if snapshot == INVALID_HANDLE_VALUE {
+			return false;
+		}
+
+		let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+		entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+
+		let mut found = false;
+
+		if Process32FirstW(snapshot, &mut entry) != 0 {
+			loop {
+				let name = entry
+					.szExeFile
+					.iter()
+					.take_while(|unit| **unit != 0)
+					.map(|unit| *unit as u8 as char)
+					.collect::<String>();
+
+				if name.eq_ignore_ascii_case(GAME_PROCESS) {
+					found = true;
+					break;
+				}
+
+				if Process32NextW(snapshot, &mut entry) == 0 {
+					break;
+				}
+			}
+		}
+
+		CloseHandle(snapshot);
+
+		found
+	}
+}
+
+/// Запущена ли SnowRunner. Вне Windows игры нет.
+#[cfg(not(windows))]
+pub fn running() -> bool {
+	false
+}
+
 /// Ошибка чтения файла игры.
 #[derive(Debug, thiserror::Error)]
 pub enum GameError {
@@ -132,6 +194,32 @@ pub struct AddonFile {
 
 	/// Аддон устанавливается в сокет трака.
 	pub installed: bool,
+
+	/// DLC, из которого взят файл.
+	pub dlc: Option<String>,
+
+	/// Мод, из которого взят файл.
+	pub mod_name: Option<String>,
+}
+
+/// Файл игры из каталога `classes/<folder>`: запись индекса имён MCP (§4.18).
+///
+/// Индекс обходит так каталоги `engines`, `gearboxes`, `suspensions`,
+/// `winches` и `wheels`: читаются только имена и пути, содержимое файлов
+/// разбирается вызывающим по необходимости.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassFile {
+	/// Папка внутри `classes` (например `engines`).
+	pub folder: String,
+
+	/// Имя файла без расширения.
+	pub name: String,
+
+	/// Путь файла на диске.
+	pub path: PathBuf,
+
+	/// Имя записи архива, в которую файл попадает при сохранении.
+	pub archive_name: String,
 
 	/// DLC, из которого взят файл.
 	pub dlc: Option<String>,
@@ -668,6 +756,108 @@ impl GameFiles {
 		Ok(self.truck_addon_files(truck, &installed))
 	}
 
+	/// Все аддоны каталога без привязки к траку.
+	///
+	/// Нужен индексу имён MCP (§4.18): аддон ищется по названию, а не по
+	/// траку. Признак `installed` у результатов всегда `false`: установка
+	/// зависит от конкретного трака.
+	pub fn all_addon_files(&self) -> Vec<AddonFile> {
+		let mut files: Vec<AddonFile> = self
+			.addon_catalog()
+			.entries
+			.iter()
+			.map(|entry| entry.file(false))
+			.collect();
+
+		sort_addon_files(&mut files);
+
+		files
+	}
+
+	/// XML-файлы каталога `classes/<folder>` из игры, DLC и модов.
+	///
+	/// Обход не рекурсивный: `folder` — относительный путь внутри `classes`
+	/// (например `engines`). Файлы сортируются по имени, DLC и моду.
+	pub fn class_files(&self, folder: &str) -> Vec<ClassFile> {
+		if !is_relative_folder(folder) {
+			return Vec::new();
+		}
+
+		let mut files = Vec::new();
+		let mut seen = HashSet::new();
+
+		self.collect_class_dir(
+			&self.dirs.classes.join(folder),
+			folder,
+			None,
+			None,
+			&mut seen,
+			&mut files,
+		);
+
+		for dlc in &self.dlcs {
+			let dir = self.dirs.dlc.join(dlc).join("classes").join(folder);
+
+			self.collect_class_dir(&dir, folder, Some(dlc), None, &mut seen, &mut files);
+		}
+
+		for mod_name in read_dirs(&self.dirs.mods) {
+			let dir = self.dirs.mods.join(&mod_name).join("classes").join(folder);
+
+			self.collect_class_dir(&dir, folder, None, Some(&mod_name), &mut seen, &mut files);
+		}
+
+		files.sort_by(|left, right| {
+			left.name
+				.cmp(&right.name)
+				.then_with(|| left.dlc.cmp(&right.dlc))
+				.then_with(|| left.mod_name.cmp(&right.mod_name))
+		});
+
+		files
+	}
+
+	/// Файлы одного каталога `classes/<folder>`; нечитаемые пропускаются.
+	fn collect_class_dir(
+		&self,
+		dir: &Path,
+		folder: &str,
+		dlc: Option<&str>,
+		mod_name: Option<&str>,
+		seen: &mut HashSet<PathBuf>,
+		files: &mut Vec<ClassFile>,
+	) {
+		let Ok(entries) = fs::read_dir(dir) else {
+			return;
+		};
+
+		for entry in entries.flatten() {
+			let path = entry.path();
+
+			if !path.is_file() || !path.extension().is_some_and(|extension| extension == "xml") {
+				continue;
+			}
+
+			let Some(stem) = path.file_stem() else {
+				continue;
+			};
+			let name = stem.to_string_lossy().into_owned();
+
+			if !is_file_stem(&name) || !seen.insert(path.clone()) {
+				continue;
+			}
+
+			files.push(ClassFile {
+				folder: folder.to_owned(),
+				name,
+				archive_name: self.archive_name(&path),
+				path,
+				dlc: dlc.map(str::to_owned),
+				mod_name: mod_name.map(str::to_owned),
+			});
+		}
+	}
+
 	/// Только установленные аддоны по готовым типам сокетов трака.
 	///
 	/// Нужен графу: трак уже открыт, повторно читать его файл не надо. Учитывается
@@ -992,6 +1182,16 @@ impl GameFiles {
 /// Имя файла без расширения: без разделителей пути и двоеточий.
 fn is_file_stem(name: &str) -> bool {
 	!name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':', '\0'])
+}
+
+/// Относительная папка внутри `classes`: без абсолютных путей и `..`.
+fn is_relative_folder(folder: &str) -> bool {
+	!folder.is_empty()
+		&& !folder.starts_with(['/', '\\'])
+		&& !folder.contains(':')
+		&& !folder
+			.split(['/', '\\'])
+			.any(|part| part.is_empty() || part == "." || part == "..")
 }
 
 /// Путь аддона внутри дерева DLC: каталог addons или <трак>_tuning.

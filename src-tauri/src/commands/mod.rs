@@ -5,6 +5,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::Wry;
 use tauri_specta::{Commands, collect_commands};
 
+pub mod ai;
 pub mod app;
 pub mod archive;
 pub mod config;
@@ -36,6 +37,13 @@ pub fn archive_guard() -> MutexGuard<'static, ()> {
 /// Все команды приложения.
 pub fn collect() -> Commands<Wry> {
 	collect_commands![
+		ai::ai_status,
+		ai::ai_enter,
+		ai::ai_exit,
+		ai::ai_setup,
+		ai::ai_deny,
+		ai::ai_revoke,
+		ai::ai_approve,
 		app::restart_app,
 		app::quit_app,
 		app::reset_to_defaults,

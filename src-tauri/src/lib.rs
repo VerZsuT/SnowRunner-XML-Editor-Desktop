@@ -3,6 +3,7 @@
 mod commands;
 mod defaults;
 mod error;
+pub mod mcp;
 mod state;
 mod watcher;
 
@@ -162,6 +163,13 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
 			let paths = state::resolve_paths(app.handle())?;
 			app.manage(state::AppState::new(paths));
 			app.manage(watcher::WatcherState::default());
+
+			// MCP-канал создаётся только когда сервер включён в настройках:
+			// выключенный MCP не даёт программе MCP-поверхности (план 14, §4.4).
+			if app.state::<state::AppState>().config().ai_mcp {
+				mcp::pipe::spawn(app.handle().clone());
+				state::AppState::spawn_idle_watch(app.handle().clone());
+			}
 
 			if let Some(window) = app.get_webview_window("general") {
 				// Версия в заголовке окна — как в 1.4.0.

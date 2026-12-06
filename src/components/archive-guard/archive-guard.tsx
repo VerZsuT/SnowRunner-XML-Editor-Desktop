@@ -66,6 +66,32 @@ export function useArchiveGuard(): ArchiveGuardValue {
 	return useContext(ArchiveGuardContext)
 }
 
+/**
+ * Баннер о занятом архиве.
+ *
+ * Пока SnowRunner (или другой процесс) держит `initial.pak`, сохранение
+ * невозможно: изменения копятся в памяти и попадут в архив после закрытия игры.
+ * Баннер стоит под меню, чтобы предупреждение было видно на любом экране.
+ */
+export function ArchiveLockedBanner() {
+	const { status } = useArchiveGuard()
+	const config = useConfig()
+	const texts = LOCALES[config.lang].ai
+
+	if (status === null || (status.writable && !status.gameRunning)) {
+		return null
+	}
+
+	return (
+		<Alert
+			className="archive-locked"
+			type="warning"
+			showIcon
+			title={texts.gameRunning}
+		/>
+	)
+}
+
 /** Параметры провайдера. */
 export interface ArchiveGuardProviderProps {
 	/** Содержимое приложения. */

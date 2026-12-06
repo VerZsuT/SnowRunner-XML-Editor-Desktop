@@ -21,7 +21,7 @@ use sxmle_domain::game::inherit;
 use sxmle_domain::game::templates::Templates;
 use sxmle_domain::xml::{
 	Element, FormatPolicy, SelectorError, XmlDocument, XmlError, add_element as xml_add_element,
-	ensure_path, move_element as xml_move_element, parse_bytes,
+	ensure_path, move_element as xml_move_element, parse, parse_bytes,
 	remove_element as xml_remove_element, resolve, resolve_mut, set_attr as xml_set_attr,
 	set_text as xml_set_text,
 };
@@ -435,6 +435,9 @@ pub struct Documents {
 	paths: HashMap<PathBuf, String>,
 	/// Кэш шаблонов.
 	templates: TemplateCache,
+	/// Несохранённые записи архива (`sxmle_write_entry`): живут рядом с
+	/// документами и попадают в пересборку архива при сохранении.
+	pending: PendingEntries,
 	/// Счётчик идентификаторов.
 	next_id: u64,
 }
@@ -1247,6 +1250,82 @@ impl Documents {
 
 		format!("doc-{}", self.next_id)
 	}
+
+	/// Текстовое представление реального дерева документа и метаданные файла.
+	///
+	/// Нужно полному доступу MCP (`sxmle_read_file`): текст в UTF-8, кодировка,
+	/// BOM, размер в исходной кодировке и хеш дерева.
+	pub fn read_text(&self, doc_id: &str) -> Result<DocumentText, DocumentError> {
+		self.get(doc_id)?.text()
+	}
+
+	/// Хеш реального дерева документа (CRC32 его точного XML-текста).
+	pub fn hash(&self, doc_id: &str) -> Result<String, DocumentError> {
+		Ok(self.get(doc_id)?.hash())
+	}
+
+	/// Заменяет реальное дерево документа присланным XML (полный доступ MCP).
+	///
+	/// Файл на диск не пишется: правка живёт в памяти до сохранения. Кодировка,
+	/// BOM и объявление исходного файла сохраняются, корневой элемент обязан
+	/// остаться прежним. Совпавшее дерево не увеличивает версию и не ставит
+	/// `dirty` — повторная запись того же XML идемпотентна.
+	pub fn write_text(
+		&mut self,
+		doc_id: &str,
+		xml_text: &str,
+	) -> Result<WrittenText, WriteTextError> {
+		let size = xml_text.len() as u64;
+
+		if size > WRITE_TEXT_LIMIT {
+			return Err(WriteTextError::TooLarge {
+				size,
+				limit: WRITE_TEXT_LIMIT,
+			});
+		}
+
+		let document = self
+			.items
+			.get_mut(doc_id)
+			.ok_or_else(|| DocumentError::NotFound(doc_id.to_owned()))?;
+		let parsed = parse_replacement(&document.document, xml_text)?;
+		let root = parsed.root.name.clone();
+
+		if parsed == document.document {
+			return Ok(WrittenText {
+				doc_id: document.info.doc_id.clone(),
+				revision: document.info.revision,
+				dirty: document.info.dirty,
+				changed: false,
+				hash: document_hash(&document.document),
+				root,
+			});
+		}
+
+		document.document = parsed;
+		document.rebuild_view();
+		document.info.revision += 1;
+		document.info.dirty = true;
+
+		Ok(WrittenText {
+			doc_id: document.info.doc_id.clone(),
+			revision: document.info.revision,
+			dirty: document.info.dirty,
+			changed: true,
+			hash: document_hash(&document.document),
+			root,
+		})
+	}
+
+	/// Несохранённые записи архива.
+	pub fn pending(&self) -> &PendingEntries {
+		&self.pending
+	}
+
+	/// Несохранённые записи архива для изменения.
+	pub fn pending_mut(&mut self) -> &mut PendingEntries {
+		&mut self.pending
+	}
 }
 
 /// Текущее значение атрибута: из реального дерева, иначе из эффективного вида.
@@ -1280,6 +1359,635 @@ fn ensure_vehicle(document: &Document) -> Result<(), DocumentError> {
 		Ok(())
 	} else {
 		Err(DocumentError::Epf(EpfError::NotVehicle))
+	}
+}
+
+/// Предел размера XML, принимаемого полным доступом MCP (`sxmle_write_file`), байт.
+///
+/// Агент, который не прочитал файл целиком (ответ чтения — до 128 КиБ), не
+/// должен перезаписывать огромный документ: предел защищает от случайной потери.
+pub const WRITE_TEXT_LIMIT: u64 = 2 * 1024 * 1024;
+
+/// Текстовое представление реального дерева документа и метаданные файла.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentText {
+	/// Точный XML-текст в UTF-8 (включая BOM-символ, если он есть в файле).
+	pub xml: String,
+
+	/// Хеш дерева (см. [`document_hash`]).
+	pub hash: String,
+
+	/// Кодировка исходного файла (`utf-8`, `windows-1251`, …).
+	pub encoding: String,
+
+	/// В начале файла есть BOM.
+	pub bom: bool,
+
+	/// Размер файла в исходной кодировке при сохранении, байт.
+	pub bytes: u64,
+
+	/// Число строк XML-текста.
+	pub lines: u64,
+}
+
+/// Итог замены реального дерева присланным XML.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrittenText {
+	/// Документ, дерево которого заменено.
+	pub doc_id: String,
+
+	/// Версия документа после замены; при совпавшем дереве не растёт.
+	pub revision: u32,
+
+	/// Есть несохранённые правки.
+	pub dirty: bool,
+
+	/// Дерево изменилось: false — присланный XML совпал с текущим.
+	pub changed: bool,
+
+	/// Хеш дерева после замены (для следующего `expectHash`).
+	pub hash: String,
+
+	/// Имя корневого элемента документа.
+	pub root: String,
+}
+
+/// Ошибка замены реального дерева XML (`sxmle_write_file`).
+#[derive(Debug, Error)]
+pub enum WriteTextError {
+	/// Документ не открыт.
+	#[error(transparent)]
+	Document(#[from] DocumentError),
+
+	/// Присланный XML больше предела записи.
+	#[error("присланный XML больше предела записи: {size} байт при пределе {limit}")]
+	TooLarge {
+		/// Размер присланного текста, байт.
+		size: u64,
+
+		/// Предел записи, байт.
+		limit: u64,
+	},
+
+	/// Присланный XML не разбирается.
+	#[error(transparent)]
+	Xml(#[from] XmlError),
+
+	/// Корневой элемент (элементы верхнего уровня) изменился.
+	#[error("корневой элемент изменился: ожидался {expected}, получен {actual}")]
+	RootChanged {
+		/// Прежние элементы верхнего уровня.
+		expected: String,
+
+		/// Присланные элементы верхнего уровня.
+		actual: String,
+	},
+}
+
+/// CRC32 в виде восьми шестнадцатеричных цифр.
+pub fn hash_bytes(bytes: &[u8]) -> String {
+	format!("{:08x}", crc32fast::hash(bytes))
+}
+
+/// Хеш XML-текста в UTF-8.
+///
+/// Тем же хешем отвечает [`Document::hash`]: агент передаёт его в следующий
+/// `expectHash`, поэтому чтение и запись считают одинаково.
+pub fn text_hash(text: &str) -> String {
+	hash_bytes(text.as_bytes())
+}
+
+/// Хеш реального дерева: CRC32 его точного XML-текста без BOM-символа.
+///
+/// Не зависит от кодировки файла: она сохраняется отдельно и на текст не влияет.
+/// Тот же хеш возвращает [`DocumentText`] и [`Document::hash`].
+pub fn document_hash(document: &XmlDocument) -> String {
+	text_hash(&xml_text(document))
+}
+
+/// Точный XML-текст реального дерева без BOM-символа.
+///
+/// BOM — метаданные файла (`DocumentText::bom`): агент получает и присылает
+/// обычный UTF-8-текст, а кодировка и BOM восстанавливаются при сохранении.
+pub fn xml_text(document: &XmlDocument) -> String {
+	let text = document.to_xml();
+
+	match text.strip_prefix('\u{FEFF}') {
+		Some(text) => text.to_owned(),
+		None => text,
+	}
+}
+
+/// Разбирает присланный XML и проверяет, что корень не изменился.
+///
+/// Возвращает дерево, готовое к замене: кодировка, BOM и объявление исходного
+/// файла сохраняются (агент всегда присылает UTF-8-текст). Корневым считается
+/// первый элемент верхнего уровня; для файлов-фрагментов проверяется и
+/// последовательность элементов верхнего уровня (например `_templates` + `Truck`).
+pub fn parse_replacement(
+	current: &XmlDocument,
+	xml_text: &str,
+) -> Result<XmlDocument, WriteTextError> {
+	let mut parsed = parse(xml_text)?;
+
+	parsed.encoding = current.encoding;
+	parsed.bom = current.bom;
+
+	if parsed.declaration.is_none() {
+		parsed.declaration.clone_from(&current.declaration);
+	}
+
+	let expected = top_level_names(current);
+	let actual = top_level_names(&parsed);
+
+	if expected != actual {
+		return Err(WriteTextError::RootChanged {
+			expected: expected.join(", "),
+			actual: actual.join(", "),
+		});
+	}
+
+	Ok(parsed)
+}
+
+/// Имена элементов верхнего уровня в порядке документа.
+fn top_level_names(document: &XmlDocument) -> Vec<String> {
+	document
+		.elements()
+		.map(|element| element.name.clone())
+		.collect()
+}
+
+impl Document {
+	/// Хеш реального дерева документа.
+	pub fn hash(&self) -> String {
+		document_hash(&self.document)
+	}
+
+	/// Текстовое представление реального дерева и метаданные файла.
+	pub fn text(&self) -> Result<DocumentText, DocumentError> {
+		let xml = xml_text(&self.document);
+		let bytes = self.document.to_bytes()?;
+
+		Ok(DocumentText {
+			hash: text_hash(&xml),
+			encoding: self.document.encoding.label().to_owned(),
+			bom: self.document.bom,
+			bytes: bytes.len() as u64,
+			lines: xml.lines().count() as u64,
+			xml,
+		})
+	}
+}
+
+/// Несохранённая запись архива: файл вне документов редактора (`sxmle_write_entry`).
+///
+/// Байты хранятся в кодировке записи: пересборка архива берёт их как есть, а
+/// агент присылает UTF-8-текст. Хеш — CRC32 байтов, по нему `write_entry`
+/// проверяет `expectHash`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingEntry {
+	/// Имя записи архива в написании central directory.
+	pub archive_name: String,
+
+	/// Байты в кодировке записи.
+	pub bytes: Vec<u8>,
+
+	/// Кодировка записи (`utf-8`, `windows-1251`, …).
+	pub encoding: String,
+
+	/// CRC32 байтов, восемь шестнадцатеричных цифр.
+	pub hash: String,
+}
+
+impl PendingEntry {
+	/// Создаёт запись и считает хеш байтов.
+	pub fn new(
+		archive_name: impl Into<String>,
+		bytes: Vec<u8>,
+		encoding: impl Into<String>,
+	) -> Self {
+		let hash = hash_bytes(&bytes);
+
+		Self {
+			archive_name: archive_name.into(),
+			bytes,
+			encoding: encoding.into(),
+			hash,
+		}
+	}
+}
+
+/// Очередь несохранённых записей архива.
+///
+/// Живёт в [`Documents`] рядом с открытыми документами: `sxmle_save` включает
+/// её в одну пересборку архива с документами, выход из режима AI очищает.
+/// Ключ — имя записи без учёта регистра (Windows), написание сохраняется как
+/// в central directory.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct PendingEntries {
+	/// Записи по имени в нижнем регистре.
+	items: BTreeMap<String, PendingEntry>,
+}
+
+impl PendingEntries {
+	/// Пустая очередь.
+	pub fn new() -> Self {
+		Self::default()
+	}
+
+	/// Добавляет или заменяет запись с тем же именем (без учёта регистра).
+	pub fn add(&mut self, entry: PendingEntry) {
+		self.items.insert(entry.archive_name.to_lowercase(), entry);
+	}
+
+	/// Запись по имени; None — несохранённой записи с таким именем нет.
+	pub fn get(&self, archive_name: &str) -> Option<&PendingEntry> {
+		self.items.get(&archive_name.to_lowercase())
+	}
+
+	/// Есть ли несохранённая запись с таким именем.
+	pub fn contains(&self, archive_name: &str) -> bool {
+		self.items.contains_key(&archive_name.to_lowercase())
+	}
+
+	/// Все записи по возрастанию имени.
+	pub fn list(&self) -> Vec<PendingEntry> {
+		self.items.values().cloned().collect()
+	}
+
+	/// Имена всех записей в написании central directory.
+	pub fn names(&self) -> Vec<String> {
+		self.items
+			.values()
+			.map(|entry| entry.archive_name.clone())
+			.collect()
+	}
+
+	/// Забирает запись из очереди.
+	pub fn take(&mut self, archive_name: &str) -> Option<PendingEntry> {
+		self.items.remove(&archive_name.to_lowercase())
+	}
+
+	/// Забирает все записи, очищая очередь.
+	pub fn take_all(&mut self) -> Vec<PendingEntry> {
+		std::mem::take(&mut self.items).into_values().collect()
+	}
+
+	/// Очищает очередь.
+	pub fn clear(&mut self) {
+		self.items.clear();
+	}
+
+	/// Сколько записей ждёт сохранения.
+	pub fn count(&self) -> usize {
+		self.items.len()
+	}
+
+	/// Очередь пуста.
+	pub fn is_empty(&self) -> bool {
+		self.items.is_empty()
+	}
+}
+
+#[cfg(test)]
+mod write_tests {
+	use std::fs;
+	use std::path::{Path, PathBuf};
+
+	use sxmle_domain::xml::DocumentEncoding;
+
+	use super::*;
+	use crate::game::GameDirs;
+	use crate::paths::{DataMode, Paths};
+
+	/// Файл трака для тестов полного доступа.
+	const TRUCK: &str = "<Truck>\r\n\t<TruckData FuelCapacity=\"200\" />\r\n</Truck>\r\n";
+
+	/// Каталог теста с каталогами игры.
+	fn work_dir(prefix: &str) -> PathBuf {
+		let dir = crate::test_support::temp_dir(prefix);
+
+		fs::create_dir_all(dir.join("mainTemp/[media]/classes/trucks")).unwrap();
+		fs::create_dir_all(dir.join("mainTemp/[media]/_templates")).unwrap();
+
+		dir
+	}
+
+	/// Файлы игры во временном каталоге.
+	fn files(dir: &Path) -> GameFiles {
+		GameFiles::new(GameDirs::from_paths(&paths(dir)), None)
+	}
+
+	/// Пути программы во временном каталоге.
+	fn paths(dir: &Path) -> Paths {
+		Paths {
+			root: dir.to_path_buf(),
+			data_root: dir.to_path_buf(),
+			mode: DataMode::Installed,
+		}
+	}
+
+	/// Путь файла трака.
+	fn truck_path(dir: &Path, name: &str) -> PathBuf {
+		dir.join(format!("mainTemp/[media]/classes/trucks/{name}.xml"))
+	}
+
+	/// Открывает документ трака и возвращает его идентификатор.
+	fn open_truck(documents: &mut Documents, dir: &Path, name: &str) -> String {
+		documents
+			.open(&files(dir), DocumentKind::Truck, name)
+			.unwrap()
+			.doc_id
+	}
+
+	#[test]
+	fn read_text_возвращает_дерево_и_метаданные() {
+		let dir = work_dir("mcp-read-text");
+		let path = truck_path(&dir, "truck");
+
+		fs::write(&path, TRUCK).unwrap();
+
+		let mut documents = Documents::new();
+		let doc_id = open_truck(&mut documents, &dir, "truck");
+		let text = documents.read_text(&doc_id).unwrap();
+
+		assert_eq!(text.encoding, "utf-8");
+		assert!(!text.bom);
+		assert_eq!(text.xml, TRUCK, "текст — точное дерево файла");
+		assert_eq!(text.bytes, TRUCK.len() as u64);
+		assert_eq!(text.lines, 3, "строк без пустой после последнего перевода");
+		assert_eq!(text.hash, documents.hash(&doc_id).unwrap());
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn read_text_читает_кодировку_и_bom() {
+		let dir = work_dir("mcp-read-encoding");
+		let path = truck_path(&dir, "truck");
+		let mut utf16: Vec<u8> = vec![0xFF, 0xFE];
+
+		for unit in TRUCK.encode_utf16() {
+			utf16.extend_from_slice(&unit.to_le_bytes());
+		}
+
+		fs::write(&path, &utf16).unwrap();
+
+		let mut documents = Documents::new();
+		let doc_id = open_truck(&mut documents, &dir, "truck");
+		let text = documents.read_text(&doc_id).unwrap();
+
+		assert_eq!(text.encoding, "utf-16le");
+		assert!(text.bom);
+		assert_eq!(text.xml, TRUCK);
+		assert!(text.bytes > TRUCK.len() as u64);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn write_text_меняет_дерево_и_не_пишет_файл() {
+		let dir = work_dir("mcp-write-text");
+		let path = truck_path(&dir, "truck");
+
+		fs::write(&path, TRUCK).unwrap();
+
+		let mut documents = Documents::new();
+		let doc_id = open_truck(&mut documents, &dir, "truck");
+		let before_hash = documents.hash(&doc_id).unwrap();
+		let changed_xml = TRUCK.replace("200", "300");
+		let written = documents.write_text(&doc_id, &changed_xml).unwrap();
+
+		assert!(written.changed);
+		assert_eq!(written.revision, 1);
+		assert!(written.dirty);
+		assert_eq!(written.root, "Truck");
+		assert_ne!(written.hash, before_hash, "хеш изменился");
+		assert_eq!(
+			fs::read_to_string(&path).unwrap(),
+			TRUCK,
+			"файл на диске не изменён"
+		);
+
+		let document = documents.get(&doc_id).unwrap();
+		let element = resolve(document.document(), "/Truck/TruckData").unwrap();
+
+		assert_eq!(element.attr_value("FuelCapacity").as_deref(), Some("300"));
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn write_text_идемпотентен() {
+		let dir = work_dir("mcp-write-idempotent");
+		let path = truck_path(&dir, "truck");
+
+		fs::write(&path, TRUCK).unwrap();
+
+		let mut documents = Documents::new();
+		let doc_id = open_truck(&mut documents, &dir, "truck");
+		let written = documents.write_text(&doc_id, TRUCK).unwrap();
+
+		assert!(!written.changed);
+		assert_eq!(written.revision, 0);
+		assert!(!written.dirty);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn write_text_отклоняет_битый_xml_и_смену_корня() {
+		let dir = work_dir("mcp-write-invalid");
+		let path = truck_path(&dir, "truck");
+
+		fs::write(&path, TRUCK).unwrap();
+
+		let mut documents = Documents::new();
+		let doc_id = open_truck(&mut documents, &dir, "truck");
+
+		match documents.write_text(&doc_id, "<Truck><TruckData></Truck>") {
+			Err(WriteTextError::Xml(_)) => {}
+			other => panic!("ожидалась ошибка разбора, получено {other:?}"),
+		}
+
+		match documents.write_text(&doc_id, "<Trailer>\r\n</Trailer>\r\n") {
+			Err(WriteTextError::RootChanged { expected, actual }) => {
+				assert_eq!(expected, "Truck");
+				assert_eq!(actual, "Trailer");
+			}
+			other => panic!("ожидалась смена корня, получено {other:?}"),
+		}
+
+		assert_eq!(
+			documents.read_text(&doc_id).unwrap().xml,
+			TRUCK,
+			"дерево не изменилось"
+		);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn write_text_проверяет_предел_размера() {
+		let dir = work_dir("mcp-write-limit");
+		let path = truck_path(&dir, "truck");
+
+		fs::write(&path, TRUCK).unwrap();
+
+		let mut documents = Documents::new();
+		let doc_id = open_truck(&mut documents, &dir, "truck");
+		let huge = format!("<Truck>{}</Truck>", " ".repeat(WRITE_TEXT_LIMIT as usize));
+
+		match documents.write_text(&doc_id, &huge) {
+			Err(WriteTextError::TooLarge { size, limit }) => {
+				assert!(size > limit);
+				assert_eq!(limit, WRITE_TEXT_LIMIT);
+			}
+			other => panic!("ожидался предел записи, получено {other:?}"),
+		}
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn write_text_сохраняет_кодировку_bom_и_объявление() {
+		let dir = work_dir("mcp-write-save-encoding");
+
+		// UTF-8 с BOM: BOM пишется обратно.
+		let bom_path = truck_path(&dir, "bom");
+		let mut bom_bytes = Vec::from([0xEF_u8, 0xBB, 0xBF]);
+
+		bom_bytes.extend_from_slice(TRUCK.as_bytes());
+		fs::write(&bom_path, &bom_bytes).unwrap();
+
+		let mut documents = Documents::new();
+		let bom_doc = open_truck(&mut documents, &dir, "bom");
+
+		assert!(documents.read_text(&bom_doc).unwrap().bom);
+		documents
+			.write_text(&bom_doc, &TRUCK.replace("200", "410"))
+			.unwrap();
+
+		let saved = documents.save_with_bytes(&bom_doc).unwrap();
+
+		assert!(
+			saved.bytes.starts_with(&[0xEF, 0xBB, 0xBF]),
+			"BOM сохранён при записи"
+		);
+		assert!(
+			String::from_utf8(saved.bytes.clone())
+				.unwrap()
+				.contains("FuelCapacity=\"410\"")
+		);
+
+		// UTF-16LE с BOM: агент присылает UTF-8 без BOM — файл пишется в UTF-16LE.
+		let utf16_path = truck_path(&dir, "utf16");
+		let mut utf16: Vec<u8> = vec![0xFF, 0xFE];
+
+		for unit in TRUCK.encode_utf16() {
+			utf16.extend_from_slice(&unit.to_le_bytes());
+		}
+
+		fs::write(&utf16_path, &utf16).unwrap();
+
+		let mut documents = Documents::new();
+		let utf16_doc = open_truck(&mut documents, &dir, "utf16");
+		let text = documents.read_text(&utf16_doc).unwrap();
+
+		assert_eq!(text.encoding, "utf-16le");
+		documents
+			.write_text(
+				&utf16_doc,
+				"<Truck>\r\n\t<TruckData FuelCapacity=\"350\" />\r\n</Truck>\r\n",
+			)
+			.unwrap();
+
+		let saved = documents.save_with_bytes(&utf16_doc).unwrap();
+
+		assert!(
+			saved.bytes.starts_with(&[0xFF, 0xFE]),
+			"BOM UTF-16 сохранён"
+		);
+
+		let decoded = DocumentEncoding::Utf16Le.decode(&saved.bytes).unwrap();
+
+		assert!(
+			decoded.contains("FuelCapacity=\"350\""),
+			"кодировка сохранена: {decoded}"
+		);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn parse_replacement_сохраняет_объявление_для_фрагмента() {
+		let current = parse("<?xml version=\"1.0\"?>\r\n<Truck />\r\n").unwrap();
+		let parsed = parse_replacement(&current, "<Truck />").unwrap();
+
+		assert!(parsed.declaration.is_some(), "объявление восстановлено");
+	}
+
+	#[test]
+	fn pending_entries_добавляются_по_имени_без_учёта_регистра() {
+		let mut pending = PendingEntries::new();
+
+		assert!(pending.is_empty());
+		assert_eq!(pending.count(), 0);
+
+		let entry = PendingEntry::new(
+			"[media]\\classes\\_templates\\trucks.xml",
+			b"<_templates />".to_vec(),
+			"utf-8",
+		);
+		let hash = entry.hash.clone();
+
+		pending.add(entry);
+
+		assert_eq!(pending.count(), 1);
+		assert!(pending.contains("[MEDIA]\\CLASSES\\_TEMPLATES\\TRUCKS.XML"));
+		assert_eq!(
+			pending
+				.get("[media]\\classes\\_templates\\trucks.xml")
+				.unwrap()
+				.hash,
+			hash
+		);
+		assert_eq!(
+			pending.names(),
+			["[media]\\classes\\_templates\\trucks.xml"]
+		);
+
+		let taken = pending
+			.take("[MEDIA]\\classes\\_templates\\trucks.xml")
+			.unwrap();
+
+		assert_eq!(taken.hash, hash);
+		assert!(pending.is_empty());
+
+		pending.add(PendingEntry::new("a.xml", b"1".to_vec(), "utf-8"));
+		pending.add(PendingEntry::new("b.xml", b"2".to_vec(), "utf-8"));
+
+		assert_eq!(pending.take_all().len(), 2);
+		assert!(pending.is_empty());
+
+		pending.add(PendingEntry::new("c.xml", b"3".to_vec(), "utf-8"));
+		pending.clear();
+
+		assert_eq!(pending.count(), 0);
+	}
+
+	#[test]
+	fn документы_хранят_очередь_записей() {
+		let mut documents = Documents::new();
+
+		assert!(documents.pending().is_empty());
+		documents
+			.pending_mut()
+			.add(PendingEntry::new("a.xml", b"1".to_vec(), "utf-8"));
+
+		assert_eq!(documents.pending().count(), 1);
+		assert!(documents.pending().contains("A.XML"));
 	}
 }
 

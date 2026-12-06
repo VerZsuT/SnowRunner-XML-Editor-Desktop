@@ -26,6 +26,8 @@ pub fn quit_app(app: AppHandle) -> AppResult<()> {
 #[tauri::command]
 #[specta::specta]
 pub fn reset_to_defaults(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+	state.reject_if_ai()?;
+
 	// Не удаляем каталоги, пока фоновая команда пишет архив.
 	let _guard = crate::commands::archive_guard();
 
@@ -73,6 +75,8 @@ fn uninstaller_path(exe: &Path) -> AppResult<PathBuf> {
 #[tauri::command]
 #[specta::specta]
 pub fn uninstall_app(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+	state.reject_if_ai()?;
+
 	ensure_operation_idle(state.operation())?;
 
 	let exe = std::env::current_exe().map_err(CommandError::io)?;

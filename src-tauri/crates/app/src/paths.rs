@@ -85,6 +85,31 @@ pub fn resolve_data_location(
 	}
 }
 
+/// Пути программы по окружению процесса — без Tauri-контекста.
+///
+/// Нужно мосту `--mcp`: он не инициализирует Tauri, но обязан выбрать тот же
+/// каталог данных, что и приложение (от него считается имя канала). Правила
+/// совпадают с [`Paths::resolve`]: портативный маркер рядом с exe, иначе
+/// `%APPDATA%`; отладочная сборка также использует `%APPDATA%`.
+pub fn paths_from_env() -> Paths {
+	let exe_path =
+		std::env::current_exe().unwrap_or_else(|_| PathBuf::from("SnowRunnerXMLEditor.exe"));
+	let exe_dir = exe_path.parent().map(Path::to_path_buf).unwrap_or_default();
+	let roaming_dir = std::env::var_os("APPDATA")
+		.map(PathBuf::from)
+		.unwrap_or_else(|| exe_dir.clone());
+
+	Paths::resolve(
+		&PathsContext {
+			resource_dir: exe_dir,
+			exe_path,
+			roaming_dir,
+			is_dev: false,
+		},
+		|path| path.is_file(),
+	)
+}
+
 /// Данные для построения путей.
 #[derive(Debug, Clone)]
 pub struct PathsContext {

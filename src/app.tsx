@@ -1,7 +1,8 @@
 import type { LegacyCandidateDto } from '@/api/bindings'
 import { legacyScan } from '@/api/legacy'
 import { gameDataReady, saveConfig } from '@/api/settings'
-import { ArchiveGuardProvider } from '@/components/archive-guard'
+import { AiModeDialogs, AiModeModal, AiModeOverlay, AiModeProvider } from '@/components/ai-mode'
+import { ArchiveGuardProvider, ArchiveLockedBanner } from '@/components/archive-guard'
 import { LegacyImportModal } from '@/components/legacy-import'
 import { MenuBar } from '@/components/menu-bar'
 import { RecoveryProvider } from '@/components/recovery'
@@ -140,36 +141,45 @@ export function App() {
 			{/* Автопоказ восстановления ждёт закрытия «Что нового»: иначе окна
 			    перекрыли бы друг друга, а решения принимались бы вслепую. */}
 			<RecoveryProvider ready={gameReady === true && !whatsNew && !config.openWhatsNew}>
-				<div className="app">
-					<MenuBar
-						onSettings={() => setSettings(true)}
-						onWhatsNew={() => setWhatsNew(true)}
-					/>
-					<div className="app-body">
-						{/* Список остаётся смонтированным: при возврате из редактора сохраняются
-						    фильтры, вид и позиция скролла, а файлы не запрашиваются заново. */}
-						{listsReady && (
-							<div className={listsHidden ? 'app-screen app-screen-hidden' : 'app-screen'}>
-								<ListsPage
-									active={!listsHidden}
-									filesRevision={filesRevision}
-									onOpen={(name, kind, modName) => setSelected({ name, kind, modName })}
-								/>
-							</div>
-						)}
-						{page}
+				<AiModeProvider
+					onOpenSettings={() => setSettings(true)}
+					onFilesChanged={() => setFilesRevision(value => value + 1)}
+				>
+					<div className="app">
+						<MenuBar
+							onSettings={() => setSettings(true)}
+							onWhatsNew={() => setWhatsNew(true)}
+						/>
+						<ArchiveLockedBanner />
+						<div className="app-body">
+							{/* Список остаётся смонтированным: при возврате из редактора сохраняются
+							    фильтры, вид и позиция скролла, а файлы не запрашиваются заново. */}
+							{listsReady && (
+								<div className={listsHidden ? 'app-screen app-screen-hidden' : 'app-screen'}>
+									<ListsPage
+										active={!listsHidden}
+										filesRevision={filesRevision}
+										onOpen={(name, kind, modName) => setSelected({ name, kind, modName })}
+									/>
+								</div>
+							)}
+							{page}
+							<AiModeOverlay />
+						</div>
+						<AiModeModal />
+						<AiModeDialogs />
+						{/* Окно импорта показывается до шагов настройки: перенесённый язык
+						    иначе перетёр бы выбор на шаге 0. «Позже» его просто скрывает. */}
+						<LegacyImportModal
+							open={legacyOpen}
+							candidates={legacyCandidates}
+							onClose={() => setLegacyOpen(false)}
+						/>
+						<SettingsModal open={settings} onClose={() => setSettings(false)} />
+						<UpdateAlert />
+						<WhatsNew open={whatsNew} onOpenChange={open => void closeWhatsNew(open)} />
 					</div>
-					{/* Окно импорта показывается до шагов настройки: перенесённый язык
-					    иначе перетёр бы выбор на шаге 0. «Позже» его просто скрывает. */}
-					<LegacyImportModal
-						open={legacyOpen}
-						candidates={legacyCandidates}
-						onClose={() => setLegacyOpen(false)}
-					/>
-					<SettingsModal open={settings} onClose={() => setSettings(false)} />
-					<UpdateAlert />
-					<WhatsNew open={whatsNew} onOpenChange={open => void closeWhatsNew(open)} />
-				</div>
+				</AiModeProvider>
 			</RecoveryProvider>
 		</ArchiveGuardProvider>
 	)

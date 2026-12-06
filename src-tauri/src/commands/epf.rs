@@ -84,6 +84,8 @@ pub fn export_epf(
 	path: String,
 	scope: Option<EpfScope>,
 ) -> AppResult<EpfExportReport> {
+	state.reject_if_ai()?;
+
 	let main = state.documents().get(&doc_id)?.info().clone();
 	let files = files(&state, main.mod_name.clone());
 	let mut documents = state.documents();
@@ -108,6 +110,8 @@ pub async fn import_epf(
 	scope: Option<EpfScope>,
 	save: Option<bool>,
 ) -> AppResult<EpfImportReport> {
+	state.reject_if_ai()?;
+
 	let scope = scope.unwrap_or_default();
 	let save = save.unwrap_or(false);
 	let main = state.documents().get(&doc_id)?.info().clone();
@@ -187,6 +191,8 @@ pub async fn import_epf_many(
 	items: Vec<EpfImportItem>,
 	scope: EpfScope,
 ) -> AppResult<EpfImportManyReport> {
+	state.reject_if_ai()?;
+
 	validate_many(&state, items.len(), scope)?;
 
 	let _guard = state
@@ -431,6 +437,8 @@ pub async fn export_epf_many(
 	items: Vec<EpfExportItem>,
 	scope: EpfScope,
 ) -> AppResult<EpfExportManyReport> {
+	state.reject_if_ai()?;
+
 	validate_many(&state, items.len(), scope)?;
 
 	let _guard = state

@@ -3,7 +3,7 @@ import type { RefreshResultDto } from '@/api/archive'
 import { applyConfig, registerConfig } from '@/config'
 import { Lang, LOCALES } from '@/utilities/localization'
 import { MenuBar } from '@/components/menu-bar'
-import type { MenuBarClient, MenuBarHandlers } from '@/components/menu-bar'
+import type { MenuBarClient, MenuBarHandlers, MenuBarState } from '@/components/menu-bar'
 import { buildMenuItems } from '@/components/menu-bar'
 import { App as AntApp } from 'antd'
 import { act, render, screen, waitFor } from '@testing-library/react'
@@ -15,6 +15,23 @@ const ARCHIVE = 'D:/Games/SnowRunner/en_us/preload/paks/client/initial.pak'
 
 /** Тексты операций русского интерфейса. */
 const operations = LOCALES[Lang.ru].operations
+
+/** Тексты режима AI русского интерфейса. */
+const ai = LOCALES[Lang.ru].ai
+
+/** Состояние меню по умолчанию. */
+function state(overrides: Partial<MenuBarState> = {}): MenuBarState {
+	return {
+		initialPath: ARCHIVE,
+		busy: false,
+		readOnly: false,
+		recoveryAvailable: false,
+		aiActive: false,
+		aiPending: false,
+		mcpEnabled: true,
+		...overrides
+	}
+}
 
 /** Отчёт о перечитывании архива. */
 function refreshResult(overrides: Partial<RefreshResultDto> = {}): RefreshResultDto {
@@ -32,7 +49,9 @@ function refreshResult(overrides: Partial<RefreshResultDto> = {}): RefreshResult
 /** Пункт меню с обработчиком. */
 interface ClickableItem {
 	key?: string
+	label?: unknown
 	disabled?: boolean
+	className?: string
 	onClick?(): void
 	children?: MenuProps['items']
 }
@@ -70,6 +89,8 @@ function handlers(overrides: Partial<MenuBarHandlers> = {}): MenuBarHandlers {
 		onSettings: vi.fn(),
 		onWhatsNew: vi.fn(),
 		recover: vi.fn(),
+		openAi: vi.fn(),
+		copyAiConfig: vi.fn(),
 		...overrides
 	}
 }
@@ -92,19 +113,28 @@ function client(overrides: Partial<MenuBarClient> = {}): MenuBarClient {
 }
 
 describe('buildMenuItems', () => {
-	it('показывает верхние пункты, как в 1.4.0', () => {
-		const items = buildMenuItems({ initialPath: ARCHIVE, busy: false, readOnly: false, recoveryAvailable: false }, handlers())
+	it('показывает верхние пункты, как в 1.4.0, и пункт AI', () => {
+		const items = buildMenuItems(state(), handlers())
 
 		expect(items?.map(item => item && 'label' in item ? item.label : null)).toEqual([
 			'Файл',
 			'Бэкап',
 			'Настройки',
+			'AI',
 			'Помощь'
 		])
 	})
 
+	it('показывает пункты меню AI', () => {
+		const items = buildMenuItems(state(), handlers())
+
+		expect(findItem(items, 'aiMode')?.label).toBe(ai.mode)
+		expect(findItem(items, 'aiCopy')?.label).toBe(ai.copyConfig)
+		expect(findItem(items, 'aiDocs')?.label).toBe(ai.docs)
+	})
+
 	it('блокирует работу с игрой без initial.pak', () => {
-		const items = buildMenuItems({ initialPath: null, busy: false, readOnly: false, recoveryAvailable: false }, handlers())
+		const items = buildMenuItems(state({ initialPath: null }), handlers())
 
 		expect(findItem(items, 'openFiles')?.disabled).toBe(true)
 		expect(findItem(items, 'updateArchive')?.disabled).toBe(true)
@@ -113,14 +143,14 @@ describe('buildMenuItems', () => {
 	})
 
 	it('блокирует архив во время операции', () => {
-		const items = buildMenuItems({ initialPath: ARCHIVE, busy: true, readOnly: false, recoveryAvailable: true }, handlers())
+		const items = buildMenuItems(state({ busy: true, recoveryAvailable: true }), handlers())
 
 		expect(findItem(items, 'unpackArchive')?.disabled).toBe(true)
 		expect(findItem(items, 'saveBackup')?.disabled).toBe(true)
 	})
 
 	it('блокирует запись в изменившийся архив', () => {
-		const items = buildMenuItems({ initialPath: ARCHIVE, busy: false, readOnly: true, recoveryAvailable: true }, handlers())
+		const items = buildMenuItems(state({ readOnly: true, recoveryAvailable: true }), handlers())
 
 		expect(findItem(items, 'updateArchive')?.disabled).toBe(true)
 		expect(findItem(items, 'unpackArchive')?.disabled).toBe(true)
@@ -129,22 +159,10 @@ describe('buildMenuItems', () => {
 	})
 
 	it('блокирует восстановление без кандидатов, в режиме чтения и во время операции', () => {
-		const none = buildMenuItems(
-			{ initialPath: ARCHIVE, busy: false, readOnly: false, recoveryAvailable: false },
-			handlers()
-		)
-		const readOnly = buildMenuItems(
-			{ initialPath: ARCHIVE, busy: false, readOnly: true, recoveryAvailable: true },
-			handlers()
-		)
-		const busy = buildMenuItems(
-			{ initialPath: ARCHIVE, busy: true, readOnly: false, recoveryAvailable: true },
-			handlers()
-		)
-		const ready = buildMenuItems(
-			{ initialPath: ARCHIVE, busy: false, readOnly: false, recoveryAvailable: true },
-			handlers()
-		)
+		const none = buildMenuItems(state(), handlers())
+		const readOnly = buildMenuItems(state({ readOnly: true, recoveryAvailable: true }), handlers())
+		const busy = buildMenuItems(state({ busy: true, recoveryAvailable: true }), handlers())
+		const ready = buildMenuItems(state({ recoveryAvailable: true }), handlers())
 
 		expect(findItem(none, 'recoverPrevious')?.disabled).toBe(true)
 		expect(findItem(readOnly, 'recoverPrevious')?.disabled).toBe(true)
@@ -154,10 +172,7 @@ describe('buildMenuItems', () => {
 
 	it('открывает восстановление параметров', () => {
 		const fake = handlers()
-		const items = buildMenuItems(
-			{ initialPath: ARCHIVE, busy: false, readOnly: false, recoveryAvailable: true },
-			fake
-		)
+		const items = buildMenuItems(state({ recoveryAvailable: true }), fake)
 
 		findItem(items, 'recoverPrevious')?.onClick?.()
 
@@ -166,7 +181,7 @@ describe('buildMenuItems', () => {
 
 	it('рассылает действия по пунктам меню', () => {
 		const fake = handlers()
-		const items = buildMenuItems({ initialPath: ARCHIVE, busy: false, readOnly: false, recoveryAvailable: false }, fake)
+		const items = buildMenuItems(state(), fake)
 
 		findItem(items, 'openFiles')?.onClick?.()
 		findItem(items, 'openBackup')?.onClick?.()
@@ -193,9 +208,46 @@ describe('buildMenuItems', () => {
 		expect(fake.quit).toHaveBeenCalledTimes(1)
 	})
 
+	it('рассылает действия меню AI', () => {
+		const fake = handlers()
+		const items = buildMenuItems(state(), fake)
+
+		findItem(items, 'aiMode')?.onClick?.()
+		findItem(items, 'aiCopy')?.onClick?.()
+		findItem(items, 'aiDocs')?.onClick?.()
+
+		expect(fake.openAi).toHaveBeenCalledTimes(1)
+		expect(fake.copyAiConfig).toHaveBeenCalledTimes(1)
+		expect(fake.openLink).toHaveBeenCalledTimes(1)
+	})
+
+	it('блокирует остальные пункты, пока режим AI активен', () => {
+		const items = buildMenuItems(state({ aiActive: true }), handlers())
+
+		for (const key of ['file', 'backup', 'settings', 'help']) {
+			expect(findItem(items, key)?.disabled, key).toBe(true)
+		}
+
+		expect(findItem(items, 'ai')?.disabled).toBeFalsy()
+		expect(findItem(items, 'aiMode')?.label).toBe(`${ai.mode} — ${ai.statusWrite}`)
+	})
+
+	it('пульсирует при ожидающем запросе агента', () => {
+		const items = buildMenuItems(state({ aiPending: true }), handlers())
+
+		expect(findItem(items, 'ai')?.className).toBe('menu-bar-ai-pending')
+	})
+
+	it('подсказывает про выключенный MCP', () => {
+		const items = buildMenuItems(state({ mcpEnabled: false }), handlers())
+
+		expect(findItem(items, 'aiDisabled')?.label).toBe(ai.mcpOffHint)
+		expect(findItem(items, 'aiDisabled')?.disabled).toBe(true)
+	})
+
 	it('открывает ссылки в меню помощи', () => {
 		const fake = handlers()
-		const items = buildMenuItems({ initialPath: ARCHIVE, busy: false, readOnly: false, recoveryAvailable: false }, fake)
+		const items = buildMenuItems(state(), fake)
 
 		findItem(items, 'github')?.onClick?.()
 
@@ -234,7 +286,7 @@ describe('MenuBar', () => {
 			</AntApp>
 		)
 
-		for (const label of ['Файл', 'Бэкап', 'Настройки', 'Помощь']) {
+		for (const label of ['Файл', 'Бэкап', 'Настройки', 'AI', 'Помощь']) {
 			expect(screen.getByText(label)).toBeInTheDocument()
 		}
 	})
@@ -279,5 +331,4 @@ describe('MenuBar', () => {
 		expect(await screen.findByText(operations.cancelled)).toBeInTheDocument()
 		expect(fake.reload).not.toHaveBeenCalled()
 	})
-
 })

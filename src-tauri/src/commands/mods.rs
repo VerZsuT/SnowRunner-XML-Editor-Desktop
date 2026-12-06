@@ -43,6 +43,8 @@ pub fn find_mods() -> Vec<ModCandidate> {
 #[tauri::command]
 #[specta::specta]
 pub async fn add_mod(state: State<'_, AppState>, path: String) -> AppResult<Vec<ModEntry>> {
+	state.reject_if_ai()?;
+
 	let pak = PathBuf::from(&path);
 
 	if !pak.is_file() {
@@ -91,6 +93,8 @@ pub async fn add_mod(state: State<'_, AppState>, path: String) -> AppResult<Vec<
 #[tauri::command]
 #[specta::specta]
 pub async fn remove_mod(state: State<'_, AppState>, name: String) -> AppResult<Vec<ModEntry>> {
+	state.reject_if_ai()?;
+
 	let dir = {
 		let mut store = state.mods();
 
@@ -127,6 +131,8 @@ pub async fn remove_mod(state: State<'_, AppState>, name: String) -> AppResult<V
 #[tauri::command]
 #[specta::specta]
 pub async fn sync_mods(app: AppHandle, state: State<'_, AppState>) -> AppResult<SyncModsResultDto> {
+	state.reject_if_ai()?;
+
 	let guard = state
 		.operation()
 		.try_start(OperationKind::SyncMods)
@@ -169,6 +175,8 @@ pub async fn sync_mods(app: AppHandle, state: State<'_, AppState>) -> AppResult<
 
 	store.set(synced.clone())?;
 	drop(store);
+	// Файлы модов могли измениться: переводы и индекс имён устарели.
+	state.invalidate_game_caches();
 
 	Ok(SyncModsResultDto {
 		mods: synced,

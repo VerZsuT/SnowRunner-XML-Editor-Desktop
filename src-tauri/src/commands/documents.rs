@@ -12,7 +12,7 @@ use sxmle_app::archive::{self, ArchiveChange};
 use sxmle_app::changes::{self, FieldMap};
 use sxmle_app::documents::{
 	ActionResetReport, DefaultsReport, Document, DocumentInfo, DocumentKind, MutationResult,
-	SaveResult, SavedDocument,
+	PendingEntry, SaveResult, SavedDocument,
 };
 use sxmle_app::editable;
 use sxmle_app::integrity::{self, ArchiveState};
@@ -47,6 +47,8 @@ pub fn open_document(
 	name: String,
 	mod_name: Option<String>,
 ) -> AppResult<DocumentInfo> {
+	state.reject_if_ai()?;
+
 	let files = files(&state, mod_name);
 	let mut documents = state.documents();
 
@@ -57,6 +59,8 @@ pub fn open_document(
 #[tauri::command]
 #[specta::specta]
 pub fn open_addon_document(state: State<'_, AppState>, path: String) -> AppResult<DocumentInfo> {
+	state.reject_if_ai()?;
+
 	let files = files(&state, None);
 	let mut documents = state.documents();
 
@@ -94,6 +98,8 @@ pub fn close_document(
 	doc_id: String,
 	force: Option<bool>,
 ) -> AppResult<bool> {
+	state.reject_if_ai()?;
+
 	let mut documents = state.documents();
 
 	Ok(documents.close(&doc_id, force.unwrap_or(false))?)
@@ -199,6 +205,8 @@ pub fn set_attr(
 	name: String,
 	value: Option<String>,
 ) -> AppResult<MutationResult> {
+	state.reject_if_ai()?;
+
 	let mut documents = state.documents();
 
 	Ok(documents.set_attr(&doc_id, revision, &selector, &name, value.as_deref())?)
@@ -214,6 +222,8 @@ pub fn set_text(
 	selector: String,
 	text: String,
 ) -> AppResult<MutationResult> {
+	state.reject_if_ai()?;
+
 	let mut documents = state.documents();
 
 	Ok(documents.set_text(&doc_id, revision, &selector, &text)?)
@@ -230,6 +240,8 @@ pub fn add_element(
 	name: String,
 	index: Option<u32>,
 ) -> AppResult<MutationResult> {
+	state.reject_if_ai()?;
+
 	let mut documents = state.documents();
 	let index = index.map(|value| value as usize);
 
@@ -245,6 +257,8 @@ pub fn remove_element(
 	revision: u32,
 	selector: String,
 ) -> AppResult<MutationResult> {
+	state.reject_if_ai()?;
+
 	let mut documents = state.documents();
 
 	Ok(documents.remove_element(&doc_id, revision, &selector)?)
@@ -260,6 +274,8 @@ pub fn move_element(
 	selector: String,
 	to: u32,
 ) -> AppResult<MutationResult> {
+	state.reject_if_ai()?;
+
 	let mut documents = state.documents();
 
 	Ok(documents.move_element(&doc_id, revision, &selector, to as usize)?)
@@ -297,6 +313,8 @@ pub fn set_crane(
 	crane: Crane,
 	enabled: bool,
 ) -> AppResult<MutationResult> {
+	state.reject_if_ai()?;
+
 	remember_actions(&state, &doc_id)?;
 
 	let mut documents = state.documents();
@@ -314,6 +332,8 @@ pub fn set_trailer(
 	trailer: Trailer,
 	enabled: bool,
 ) -> AppResult<MutationResult> {
+	state.reject_if_ai()?;
+
 	remember_actions(&state, &doc_id)?;
 
 	let mut documents = state.documents();
@@ -330,6 +350,8 @@ pub fn set_bandit_crane(
 	revision: u32,
 	enabled: bool,
 ) -> AppResult<MutationResult> {
+	state.reject_if_ai()?;
+
 	remember_actions(&state, &doc_id)?;
 
 	let mut documents = state.documents();
@@ -387,6 +409,8 @@ fn reset_actions_for(state: &AppState, doc_id: &str) -> AppResult<ActionResetRep
 #[tauri::command]
 #[specta::specta]
 pub fn reset_actions(state: State<'_, AppState>, doc_id: String) -> AppResult<ActionResetReport> {
+	state.reject_if_ai()?;
+
 	reset_actions_for(&state, &doc_id)
 }
 
@@ -398,6 +422,8 @@ pub async fn save_document(
 	state: State<'_, AppState>,
 	doc_id: String,
 ) -> AppResult<SaveResult> {
+	state.reject_if_ai()?;
+
 	let info = state.documents().get(&doc_id)?.info().clone();
 	let _guard = state
 		.operation()
@@ -422,6 +448,8 @@ pub async fn save_all_documents(
 	state: State<'_, AppState>,
 	force: Option<bool>,
 ) -> AppResult<Vec<SaveResult>> {
+	state.reject_if_ai()?;
+
 	let force = force.unwrap_or(false);
 	let _guard = state
 		.operation()
@@ -443,10 +471,12 @@ pub async fn save_all_documents(
 	// Правок нет, но force: архив всё равно пересобирается.
 	if force && saved.is_empty() {
 		ensure_initial_unchanged(&state, &checked)?;
+		ensure_archives_writable(&state, &checked)?;
 		update_archives(
 			&app,
 			&state,
 			checked,
+			Vec::new(),
 			Vec::new(),
 			OperationKind::SaveDocuments,
 		)
@@ -469,6 +499,7 @@ pub(crate) async fn persist_documents(
 	documents: Vec<DocumentInfo>,
 	kind: OperationKind,
 ) -> AppResult<Vec<SaveResult>> {
+	let pending = state.documents().pending().list();
 	let dirty: Vec<DocumentInfo> = {
 		let open = state.documents();
 
@@ -482,12 +513,34 @@ pub(crate) async fn persist_documents(
 			.collect()
 	};
 
-	if dirty.is_empty() {
+	if dirty.is_empty() && pending.is_empty() {
 		return Ok(Vec::new());
 	}
 
 	// Проверка отпечатка до записи: в изменившийся архив писать нельзя.
 	ensure_initial_unchanged(state, &documents)?;
+
+	// Архив, занятый игрой, не пересобирается: файлы не пишутся, `dirty` остаётся.
+	ensure_archives_writable(state, &documents)?;
+
+	// `pending`-записи всегда идут в основной архив: он проверяется и тогда,
+	// когда сохраняются только записи архива без документов.
+	if !pending.is_empty() {
+		let Some(path) = state.config().initial_path else {
+			return Err(CommandError::conflict(
+				"архив не выбран: несохранённые записи архива сохранить некуда",
+			));
+		};
+		let archive = Path::new(&path);
+
+		integrity::require_unchanged(archive, &state.paths().archive_fingerprint())?;
+
+		if archive.is_file() && !archive::writable(archive) {
+			return Err(CommandError::archive_locked(
+				"SnowRunner запущен — закройте игру: изменения сохранятся в архив после закрытия",
+			));
+		}
+	}
 
 	// Снимок старого файла читается до записи: иначе на диске уже новое дерево.
 	let snapshots = Phase::with("persist snapshots", || snapshots(state, &dirty));
@@ -507,7 +560,22 @@ pub(crate) async fn persist_documents(
 	Phase::with("persist journal", || save_journal(state, &snapshots))?;
 	Phase::with("persist edited", || mark_edited(state, &results))?;
 
-	update_archives(app, state, documents, saved, kind).await?;
+	let pending_names: Vec<String> = pending
+		.iter()
+		.map(|entry| entry.archive_name.clone())
+		.collect();
+
+	update_archives(app, state, documents, saved, pending, kind).await?;
+
+	// Очередь очищается только после успешной пересборки: при ошибке
+	// несохранённая правка остаётся и может быть сохранена после исправления.
+	if !pending_names.is_empty() {
+		let mut open = state.documents();
+
+		for name in pending_names {
+			open.pending_mut().take(&name);
+		}
+	}
 
 	Ok(results)
 }
@@ -528,6 +596,22 @@ pub(crate) fn ensure_initial_unchanged(
 	};
 
 	integrity::require_unchanged(Path::new(&archive), &state.paths().archive_fingerprint())?;
+
+	Ok(())
+}
+
+/// Проверяет, что архивы не заняты игрой, до записи файлов документов.
+///
+/// Проба — эвристика (план 14, §4.6): окончательная атомарная замена всё равно
+/// может не пройти, но типичный случай «SnowRunner запущен» ловится до записи.
+fn ensure_archives_writable(state: &AppState, documents: &[DocumentInfo]) -> AppResult<()> {
+	for target in archive_targets(state, documents)? {
+		if target.archive.is_file() && !archive::writable(&target.archive) {
+			return Err(CommandError::archive_locked(
+				"SnowRunner запущен — закройте игру: изменения сохранятся в архив после закрытия",
+			));
+		}
+	}
 
 	Ok(())
 }
@@ -599,6 +683,11 @@ fn archive_targets(state: &AppState, documents: &[DocumentInfo]) -> AppResult<Ve
 /// дерева. Пустой список изменений (например, `save_all(force)` без правок)
 /// остаётся полной пересборкой из каталога.
 ///
+/// `pending` — несохранённые записи архива (`sxmle_write_entry`): их байты
+/// добавляются в пересборку основного архива вместе с документами, поэтому
+/// сохранение документов и записей — один `persist`. Если документов нет,
+/// основной архив всё равно пересобирается только этими записями.
+///
 /// Для `SaveDocuments` прогресс идёт по записям архива; для `ImportEpf`
 /// поштучный прогресс не шлётся (только `0/0` перед сборкой), иначе интерфейс
 /// показал бы кнопку отмены, которой на этом этапе нет.
@@ -607,12 +696,30 @@ async fn update_archives(
 	state: &AppState,
 	documents: Vec<DocumentInfo>,
 	saved: Vec<SavedDocument>,
+	pending: Vec<PendingEntry>,
 	kind: OperationKind,
 ) -> AppResult<()> {
-	let targets = archive_targets(state, &documents)?;
+	let mut targets = archive_targets(state, &documents)?;
 
-	if targets.is_empty() {
+	if targets.is_empty() && pending.is_empty() {
 		return Ok(());
+	}
+
+	// Записи архива пишутся только в основной архив: цель добавляется и тогда,
+	// когда документов для сохранения нет.
+	if !pending.is_empty() && !targets.iter().any(|target| target.main) {
+		let Some(path) = state.config().initial_path else {
+			return Err(CommandError::conflict(
+				"архив не выбран: несохранённые записи архива сохранить некуда",
+			));
+		};
+
+		targets.push(ArchiveTarget {
+			archive: PathBuf::from(path),
+			dir: state.paths().main_temp(),
+			main: true,
+			mod_name: None,
+		});
 	}
 
 	// Изменения по цели: байты документов уже в памяти, повторное чтение
@@ -627,6 +734,17 @@ async fn update_archives(
 				name: document.info.archive_name.clone(),
 				bytes: document.bytes,
 			});
+	}
+
+	if !pending.is_empty() {
+		let main_changes = changes.entry(None).or_default();
+
+		for entry in pending {
+			main_changes.push(ArchiveChange {
+				name: entry.archive_name,
+				bytes: entry.bytes,
+			});
+		}
 	}
 
 	let store = state.paths().archive_fingerprint();
@@ -812,6 +930,8 @@ fn mark_edited(state: &AppState, saved: &[SaveResult]) -> AppResult<()> {
 #[tauri::command]
 #[specta::specta]
 pub fn reset_document(state: State<'_, AppState>, doc_id: String) -> AppResult<DocumentInfo> {
+	state.reject_if_ai()?;
+
 	// Путь документа абсолютный, но шаблоны читаются из GameFiles: для файла
 	// мода нужен контекст мода, иначе шаблоны возьмутся из основной игры.
 	let mod_name = {
@@ -845,6 +965,8 @@ pub fn reset_document_defaults(
 	state: State<'_, AppState>,
 	doc_id: String,
 ) -> AppResult<DefaultsReport> {
+	state.reject_if_ai()?;
+
 	let (values, authoritative) = {
 		let documents = state.documents();
 		let document = documents.get(&doc_id)?;

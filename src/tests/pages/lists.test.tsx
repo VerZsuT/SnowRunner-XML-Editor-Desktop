@@ -927,7 +927,9 @@ describe('ListsPage', () => {
 				state: 'changed' as const,
 				previousInitial: false,
 				editedCount: 0,
-				markerPresent: false
+				markerPresent: false,
+				writable: true,
+				gameRunning: false
 			})),
 			refresh: vi.fn(),
 			subscribe: vi.fn(async () => () => {}),
