@@ -28,7 +28,7 @@ use crate::mcp::error::{ToolError, codes};
 use crate::state::AppState;
 use sxmle_app::documents::{DocumentError, DocumentInfo, DocumentKind, DocumentText};
 use sxmle_app::editable;
-use sxmle_app::game::{GameDirs, GameError, GameFiles};
+use sxmle_app::game::{AddonFile, GameDirs, GameError, GameFiles};
 use sxmle_app::search::{
 	self, NameIndex, ResolveError, ResolveTrust, Resolved, SearchKind, SearchRequest, SearchScope,
 };
@@ -70,8 +70,9 @@ optional query, mod and locale.",
 			name: "sxmle_get_vehicle",
 			title: "Get vehicle context",
 			description: "Get everything about one vehicle in a single call: the main document, \
-related socket files (engine, gearbox, suspension, winch, wheels), addon candidates, socket \
-refs with current types and missing files. User words are resolved to a file name; an \
+related socket files (engine, gearbox, suspension, winch, wheels), installed addons, socket \
+refs with current types and missing files. Addon candidates are not listed: call \
+`sxmle_list_available` with kind `addons` for them. User words are resolved to a file name; an \
 ambiguous name returns code `ambiguous` with valid[] instead of a guess.",
 			schema: get_vehicle_schema,
 			write: false,
@@ -1036,6 +1037,16 @@ fn related_files(
 }
 
 /// `sxmle_get_vehicle`: контекст машины.
+/// Установленные аддоны трака для ответа `get_vehicle`.
+///
+/// В ответ попадают только установленные аддоны: полный каталог кандидатов
+/// (включая неустановленные) агент запрашивает отдельно через
+/// `sxmle_list_available`, иначе ответ раздувается на сотни строк.
+fn installed_addons(addons: &[AddonFile]) -> impl Iterator<Item = &AddonFile> {
+	addons.iter().filter(|addon| addon.installed)
+}
+
+/// `sxmle_get_vehicle`: контекст машины одним вызовом.
 fn get_vehicle_blocking(app: &AppHandle, args: &Value) -> Result<Value, ToolError> {
 	let state = app.state::<AppState>();
 	let locale = locale_from_args(args)?;
@@ -1089,12 +1100,13 @@ fn get_vehicle_blocking(app: &AppHandle, args: &Value) -> Result<Value, ToolErro
 	let (related, missing) = related_files(&index, &truck, resolved.mod_name.as_deref(), locale);
 	let english = state.game_texts("EN");
 	let texts = state.game_texts(locale);
+	let all_addons = files
+		.addon_files(&resolved.name)
+		.map_err(|error| ToolError::internal(error.to_string()))?;
+	let addons_total = all_addons.len();
 	let mut addons = Vec::new();
 
-	for addon in files
-		.addon_files(&resolved.name)
-		.map_err(|error| ToolError::internal(error.to_string()))?
-	{
+	for addon in installed_addons(&all_addons) {
 		addons.push(json!({
 			"name": addon.name,
 			"path": addon.path,
@@ -1125,8 +1137,14 @@ fn get_vehicle_blocking(app: &AppHandle, args: &Value) -> Result<Value, ToolErro
 		},
 		"related": related,
 		"addons": addons,
+		"addonsTotal": addons_total,
 		"sockets": sockets_json(&scan),
 		"missing": missing,
+		"next": if addons_total > addons.len() {
+			Some("sxmle_list_available")
+		} else {
+			None
+		},
 	}))
 }
 
@@ -2060,5 +2078,36 @@ mod tests {
 
 		assert_eq!(error.code, codes::NOT_FOUND);
 		assert!(error.hint.is_some());
+	}
+
+	/// `get_vehicle` отдаёт только установленные аддоны: остальные — отдельно.
+	#[test]
+	fn get_vehicle_отдаёт_только_установленные_аддоны() {
+		let addon = |name: &str, installed: bool| AddonFile {
+			name: name.to_owned(),
+			path: format!("classes/addons/{name}.xml"),
+			archive_name: format!("[media]\\classes\\addons\\{name}.xml"),
+			ui_name: None,
+			install_type: Some("Type".to_owned()),
+			tuning: false,
+			installed,
+			dlc: None,
+			mod_name: None,
+		};
+		let addons = [
+			addon("installed_one", true),
+			addon("candidate_one", false),
+			addon("installed_two", true),
+		];
+		let names: Vec<&str> = installed_addons(&addons)
+			.map(|addon| addon.name.as_str())
+			.collect();
+
+		assert_eq!(names, ["installed_one", "installed_two"]);
+		assert_eq!(
+			addons.len() - names.len(),
+			1,
+			"кандидаты не попадают в ответ get_vehicle"
+		);
 	}
 }

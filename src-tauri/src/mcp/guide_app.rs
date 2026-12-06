@@ -113,6 +113,7 @@ const API_ADDONS: &str = r#"Addon API
 Adressing addons
 - In `sxmle_install_addon`/`sxmle_uninstall_addon` pass `addon` as a name resolved by the resolver (UI name or file stem are both fine).
 - In document tools (`read_file`, `read_fields`, `write_file`) use `{kind:"addon", path}`: `path` is the archive name from `sxmle_search` (`kind:"addon"`) or from `addons[]` of `sxmle_get_vehicle`, for example `classes/addons/fuel_tank_extra.xml`. Do not construct paths by hand.
+- `sxmle_get_vehicle.addons[]` lists only installed addons; `addonsTotal` is the number of available candidates. Call `sxmle_list_available` with `kind:"addons"` to browse them before installing.
 
 How sxmle_install_addon works
 1. Resolves `vehicle` and `addon`; on several candidates returns `ambiguous` and applies nothing.
