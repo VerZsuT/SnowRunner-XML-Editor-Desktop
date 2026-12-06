@@ -273,7 +273,8 @@ cargo test --manifest-path src-tauri/Cargo.toml -p sxmle-app
 «Выбрать все» по видимым доступным, независимость фильтров от основного списка,
 состав данных (`scope.related`/`scope.addons`, все сняты — кнопка недоступна),
 успешный импорт и сообщение с бэкапом, предупреждение об `overridden`, отмена
-(`cancelled`), экспорт через `exportMany`, `Alert` при ошибке одного документа.
+(`cancelled`), экспорт через `exportMany`, `Alert` при ошибке одного документа,
+снятие индикатора загрузки, когда список пришёл раньше очистки эффекта.
 `src/tests/pages/lists.test.tsx` — диалог состава перед одиночным импортом/экспортом;
 `src/tests/pages/editor.test.tsx` — состав в меню, `sync` сессий и `hiddenImports`
 после импорта; `src/tests/api/documents.test.ts` — `scope`/`save` в обёртках и `sync`.

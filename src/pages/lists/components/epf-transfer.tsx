@@ -164,15 +164,15 @@ export function EpfTransferModal({
 					return
 				}
 
+				// Список и снятие загрузки — одним обновлением: если снимать
+				// флаг в `finally`, эффект успевает очиститься после `files`
+				// и флаг остаётся навсегда (бесконечный спиннер).
 				setFiles(current => ({ ...current, [listCategory]: list }))
+				setLoadingCategory(null)
 			})
 			.catch(reason => {
 				if (!cancelled) {
 					setError(toMessage(reason))
-				}
-			})
-			.finally(() => {
-				if (!cancelled) {
 					setLoadingCategory(null)
 				}
 			})

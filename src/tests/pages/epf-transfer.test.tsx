@@ -744,6 +744,27 @@ describe('модалка массового обмена', () => {
 		expect(load).toHaveBeenCalledTimes(2)
 	})
 
+	it('снимает загрузку, когда список пришёл раньше очистки эффекта', async () => {
+		// В сборке обновление от `setFiles` успевает отрисоваться до `finally`
+		// цепочки: эффект очищается, и флаг, снятый под `cancelled`, залипает.
+		// Синхронный thenable воспроизводит этот порядок.
+		const load = () => ({
+			// oxlint-disable-next-line unicorn/no-thenable -- список без микрозадачи
+			then(resolve: (value: VehicleFile[]) => void) {
+				resolve([file('ank_mk38')])
+
+				return Promise.resolve([])
+			}
+		}) as unknown as Promise<VehicleFile[]>
+
+		render(<TransferHarness client={transferClient()} load={load} />)
+
+		await startExport()
+		await screen.findByText('ANK MK38')
+
+		expect(document.querySelector('.epf-transfer-loading')).toBeNull()
+	})
+
 	it('догружает прицепы при переключении вкладки импорта', async () => {
 		const load = vi.fn(async (category: VehicleCategory) => (
 			category === 'trucks' ? [file('ank_mk38')] : [file('trailer_a')]
