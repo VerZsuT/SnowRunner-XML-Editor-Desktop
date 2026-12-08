@@ -22,15 +22,15 @@ use sxmle_app::documents::{
 use sxmle_app::editable;
 use sxmle_app::game::{GameDirs, GameFiles};
 use sxmle_app::integrity::{self, ArchiveState};
+use sxmle_app::save::{SaveReason, SaveRequest, SaveSession};
 use sxmle_app::search::{NameIndex, ResolveError, ResolveTrust, Resolved, SearchKind};
 use sxmle_app::texts::GameTexts;
 use sxmle_domain::game::editable as field_rules;
 use sxmle_domain::xml::{XmlDocument, XmlError, ensure_path, resolve, resolve_mut};
 use tauri::{AppHandle, Manager};
 
-use crate::commands::documents::{SaveRequest, SaveSession, TauriSaveUi};
-use crate::commands::operations::OperationKind;
 use crate::mcp::error::{ToolError, codes};
+use crate::save_progress::run_save;
 use crate::state::AppState;
 
 use super::{ToolDef, ToolFuture, bool_arg, object_schema, optional_string, string_arg};
@@ -1255,10 +1255,9 @@ fn archive_status(state: &AppState) -> Value {
 
 /// Сохранение через единый сценарий [`SaveSession`].
 ///
-/// `SaveSession::run` добавляет pending-записи в пересборку архива;
-/// сохранёнными считаются те, которые после вызова исчезли из очереди. Пока
-/// интеграции нет, записи остаются в `pending` и в ответе нет ложного
-/// «сохранено».
+/// `SaveSession::run` добавляет `pending`-записи в пересборку архива и очищает
+/// очередь только после успеха: сохранёнными считаются записи, которых после
+/// вызова в `pending` уже нет. Занятая операция для агента — `operationBusy`.
 async fn save_documents(
 	app: &AppHandle,
 	doc_ids: Option<&[String]>,
@@ -1274,8 +1273,8 @@ async fn save_documents(
 	)?;
 
 	// `begin` отклоняет только занятую операцию: для агента это `operationBusy`.
-	let session = SaveSession::begin(&state, OperationKind::SaveDocuments)
-		.map_err(|_| ToolError::operation_busy())?;
+	let session: Arc<SaveSession<AppState>> =
+		Arc::new(SaveSession::<AppState>::begin(&state, SaveReason::Save)?);
 
 	if selection.documents.is_empty() && selection.entries.is_empty() {
 		return Ok(json!({
@@ -1285,17 +1284,17 @@ async fn save_documents(
 		}));
 	}
 
-	let saved = session
-		.run(
-			Arc::new(TauriSaveUi::new(app.clone())),
-			&state,
-			SaveRequest {
-				documents: selection.documents.clone(),
-				force_rebuild: false,
-			},
-		)
-		.await
-		.map_err(ToolError::from)?;
+	let outcome = run_save(
+		app,
+		&state,
+		session,
+		SaveRequest {
+			documents: selection.documents.clone(),
+			force_rebuild: false,
+		},
+	)
+	.await?;
+	let saved = outcome.saved;
 
 	let saved = {
 		let documents = state.documents();

@@ -14,16 +14,17 @@ use sxmle_app::archive;
 use sxmle_app::backups;
 use sxmle_app::documents::{DocumentInfo, SaveResult};
 use sxmle_app::integrity;
+use sxmle_app::save::{SaveReason, SaveRequest, SaveSession};
 use tauri::{AppHandle, Manager, State};
 
 use crate::commands::archive::{ArchiveStatusDto, emit_state};
-use crate::commands::documents::{SaveRequest, SaveSession, TauriSaveUi};
 use crate::commands::operations::OperationKind;
 use crate::error::{AppResult, CommandError};
 use crate::mcp::ai::{
 	AiSnapshot, AiState, CallRecord, Decision, GrantMode, GrantRecord, PendingKind, PendingRequest,
 	Session,
 };
+use crate::save_progress::run_save;
 use crate::state::AppState;
 use crate::watcher::WatcherState;
 
@@ -462,32 +463,32 @@ pub(crate) async fn exit_mode(
 	let save = save_dirty && (dirty_count > 0 || pending_before > 0);
 	// Охранник берётся до выхода из режима: между снятием флага и сохранением
 	// не должна начаться другая операция. Сессия живёт до конца команды.
-	let session = if save {
-		Some(SaveSession::begin(state, OperationKind::SaveDocuments)?)
+	let session: Option<Arc<SaveSession<AppState>>> = if save {
+		Some(Arc::new(SaveSession::begin(state, SaveReason::ExitAi)?))
 	} else {
 		None
 	};
 
 	let backup = state.ai().leave();
 
-	let saved = if let Some(session) = &session {
-		session
-			.run(
-				Arc::new(TauriSaveUi::new(app.clone())),
-				state,
-				SaveRequest {
-					documents: dirty,
-					force_rebuild: false,
-				},
-			)
-			.await?
-	} else {
-		Vec::new()
-	};
+	let (saved, entries_saved): (Vec<SaveResult>, u32) = if let Some(session) = session {
+		let outcome = run_save(
+			app,
+			state,
+			session,
+			SaveRequest {
+				documents: dirty,
+				force_rebuild: false,
+			},
+		)
+		.await?;
 
-	// `SaveSession::run` забирает сохранённые записи из очереди сам: остаток —
-	// это записи, которые выход отменяет.
-	let entries_saved = pending_before.saturating_sub(state.documents().pending().count()) as u32;
+		// Сценарий сам забирает сохранённые записи архива из очереди: их имена
+		// приходят в `pending_saved`, остаток очередь выход отменяет.
+		(outcome.saved, outcome.pending_saved.len() as u32)
+	} else {
+		(Vec::new(), 0)
+	};
 
 	// Реестр документов и остаток очереди очищаются всегда: выход из режима
 	// закрывает всё, что агент правил. Сохранённые записи persist уже забрал.

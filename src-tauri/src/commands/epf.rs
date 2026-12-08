@@ -22,12 +22,13 @@ use sxmle_app::epf::{
 use sxmle_app::game::GameFiles;
 use sxmle_app::graph::{self, SharedTracker};
 use sxmle_app::perf::{self, Phase};
+use sxmle_app::save::{SaveReason, SaveRequest, SaveSession};
 use tauri::{AppHandle, State};
 
-use crate::commands::documents::{SaveRequest, SaveSession, TauriSaveUi, ensure_initial_unchanged};
 use crate::commands::game::files;
 use crate::commands::operations::{OperationKind, ProgressThrottle, emit_progress};
 use crate::error::{AppResult, CommandError};
+use crate::save_progress::run_save;
 use crate::state::AppState;
 
 /// Читает выбранные файлы `.epf` для списка импорта.
@@ -142,8 +143,11 @@ pub async fn import_epf(
 	let save = save.unwrap_or(false);
 	let main = state.documents().get(&doc_id)?.info().clone();
 	let files = files(&state, main.mod_name.clone());
-	let session = if save {
-		Some(SaveSession::begin(&state, OperationKind::SaveDocuments)?)
+	let session: Option<Arc<SaveSession<AppState>>> = if save {
+		Some(Arc::new(SaveSession::<AppState>::begin(
+			&state,
+			SaveReason::Save,
+		)?))
 	} else {
 		None
 	};
@@ -167,17 +171,18 @@ pub async fn import_epf(
 		.filter(|item| item.info.dirty)
 		.map(|item| item.info.clone())
 		.collect();
-	let result = if let Some(session) = &session {
-		session
-			.run(
-				Arc::new(TauriSaveUi::new(app.clone())),
-				&state,
-				SaveRequest {
-					documents: affected,
-					force_rebuild: false,
-				},
-			)
-			.await
+	let result = if let Some(session) = session {
+		run_save(
+			&app,
+			&state,
+			session,
+			SaveRequest {
+				documents: affected,
+				force_rebuild: false,
+			},
+		)
+		.await
+		.map(|outcome| outcome.saved)
 	} else {
 		Ok(Vec::new())
 	};
@@ -231,13 +236,13 @@ pub async fn import_epf_many(
 
 	// Пакетный импорт уже занял операцию: сессия принимает её и живёт до
 	// `close_all` и формирования отчёта.
-	let session = SaveSession::adopt(
+	let session = Arc::new(SaveSession::<AppState>::adopt(
 		state
 			.operation()
 			.try_start(OperationKind::ImportEpf)
 			.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?,
-		OperationKind::ImportEpf,
-	);
+		SaveReason::ImportEpf,
+	));
 	let cancel = state.operation().flag();
 	let total = items.len();
 	let mut report = EpfImportManyReport::default();
@@ -413,10 +418,10 @@ pub async fn import_epf_many(
 		return Ok(report);
 	}
 
-	if let Err(error) = ensure_initial_unchanged(&state, &changed) {
+	if let Err(error) = sxmle_app::save::ensure_initial_unchanged(state.workspace(), &changed) {
 		close_all(&state);
 
-		return Err(error);
+		return Err(error.into());
 	}
 
 	// Отмена, пришедшая во время применения, ещё до бэкапа: ничего не пишем.
@@ -451,18 +456,19 @@ pub async fn import_epf_many(
 	}
 
 	let persist_phase = Phase::start("persist");
-	let result = session
-		.run(
-			Arc::new(TauriSaveUi::new(app.clone())),
-			&state,
-			SaveRequest {
-				documents: changed,
-				force_rebuild: false,
-			},
-		)
-		.await;
+	let result = run_save(
+		&app,
+		&state,
+		Arc::clone(&session),
+		SaveRequest {
+			documents: changed,
+			force_rebuild: false,
+		},
+	)
+	.await;
 
 	persist_phase.end();
+	// Сессия живёт до конца функции: замок операции отпускается после отчёта.
 	close_all(&state);
 	result?;
 	report.backup = backup;

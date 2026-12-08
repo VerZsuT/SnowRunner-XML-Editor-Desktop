@@ -247,10 +247,10 @@ UI не парсит `selector`: он передаёт его обратно в 
 атомарной заменой; кодировка и BOM сохраняются. `save_with_bytes` делает то же и
 возвращает `SavedDocument { info, bytes }`: сценарий сохранения передаёт байты в
 пересборку архива и не перечитывает только что записанный файл. `save_all` сохраняет
-только `dirty`-документы. Сам реестр архив не трогает: сценарий `SaveSession::run`
-(`commands/documents.rs`) после записи пересобирает `initial.pak` или `.pak` мода по
-изменениям (`ArchiveChange`); при `force_rebuild = true` он обновляет архивы и без
-правок — полной пересборкой каталога.
+только `dirty`-документы. Сам реестр архив не трогает: сценарий
+`sxmle_app::save::SaveSession::run` после записи пересобирает `initial.pak` или
+`.pak` мода по изменениям (`ArchiveChange`); при `force_rebuild = true` он обновляет
+архивы и без правок — полной пересборкой каталога.
 
 Журнал полей и метка «изменён» пишутся пакетно: `save_journal` собирает
 `Vec<EditedDocument>` и вызывает `Library::replace_documents` один раз,
@@ -485,11 +485,15 @@ PNG или пишут `.epf`. `game_texts` берёт результат из к
   (`cancellable() == false`) и не эмитит `operation-progress` — окна прогресса у
   сканирования нет. Одиночный `export_epf` занимает `ExportEpf` — тот же вид, что
   пакетный `export_epf_many`, поэтому они не идут одновременно;
-* `commands/documents.rs` — `SaveSession`/`SaveUi`/`TauriSaveUi`: единственный вход
-  сохранения (`begin`/`adopt`/`run`) — проверка архива, журнал, запись документов,
-  метка «изменён», пересборка архивов; его используют `save_document`,
-  `save_all_documents`, `ai_exit`, импорт `.epf` и MCP (`sxmle_save` и ускорители с
-  `save: true`);
+* `commands/documents.rs` — тонкий адаптер реестра документов: открытие, чтение
+  сущностей, мутации, `save_document`/`save_all_documents` (разбор аргументов,
+  `SaveSession` и `run_save`); действия траков (краны, прицепы, «Банан бандита»
+  и их сброс) вынесены в `commands/actions.rs`;
+* `save_progress.rs` — Tauri-адаптер сценария сохранения: `TauriSaveProgress`
+  реализует порт `SaveProgress` (прогресс и состояние архива — события
+  `operation-progress`/`archive-status-changed`, записанные файлы — отпечатки в
+  `WatcherState`, `Drop` → `clear_written`) и `run_save` (синхронный `run`
+  сценария в `spawn_blocking`); `AppState` реализует `SaveGate`;
 * `commands/epf.rs` — `scan_epf`, `import_epf` (`scope`, `save`), `export_epf`,
   `import_epf_many`, `export_epf_many`: тонкий слой над `sxmle-app::epf`/`graph`,
   операциями и `SaveSession`. `scan_epf` под охранником `OperationKind::ScanEpf`
@@ -563,46 +567,60 @@ PNG или пишут `.epf`. `game_texts` берёт результат из к
 
 ### Сохранение и архивы графа
 
-Единственный вход сохранения — `SaveSession` (`commands/documents.rs`): `begin`
-захватывает `OperationKind` и отдаёт `OperationGuard`, `adopt` принимает уже занятую
-операцию другого вида (`ImportEpf`), `run` выполняет сценарий и не потребляет
-сессию — охранник живёт до конца команды. Побочные эффекты сценарий получает через
-порт `SaveUi`: `progress` — событие `operation-progress`, `archive_state` —
-`archive-status-changed`, `documents_written` — пути и байты записанных документов;
-`TauriSaveUi` передаёт их в `WatcherState::remember_written` (размер + CRC32, без
-чтения диска). Tauri реализует порт `TauriSaveUi`, тесты — `RecordingUi`;
-`AppHandle` сценарий не знает.
+Сценарий сохранения живёт в `sxmle-app::save` и не знает Tauri — это один код
+для интерфейса и MCP (план 15, R1). `SaveSession<G: SaveGate>` — единственный
+вход: `begin` захватывает операцию через `SaveGate` (Tauri реализует его на
+`AppState`), `adopt` принимает уже занятую операцию другого вида (`ImportEpf`),
+`run` выполняет сценарий и не потребляет сессию — охранник живёт до конца
+команды. Забыть захват нельзя: тело сохранения приватно, а `SaveSession::begin` —
+единственное место, где для сохранения вызывается `try_start`.
 
-`SaveSession::run` сохраняет перечисленные документы одним сценарием:
+Побочные эффекты сценарий получает через порт `SaveProgress`: `progress` —
+событие `operation-progress`, `archive_state` — `archive-status-changed`,
+`documents_written` — пути и байты записанных документов. Tauri реализует порт
+`TauriSaveProgress` (`save_progress.rs`): документы он передаёт в
+`WatcherState::remember_written` (размер + CRC32, без чтения диска), а `Drop`
+снимает отпечатки — на любом исходе, в том числе при ошибке архива. Тесты
+сценария используют `RecordingProgress`.
 
-1. `ensure_initial_unchanged` — проверка отпечатка до записи;
-2. `ensure_archives_writable` — архив, занятый игрой, не пишется;
-3. снимки журнала полей по диску;
-4. `documents.save_with_bytes` для грязных документов из списка: запись на диск и байты
-   для архива; **сразу после записи** — `ui.documents_written(paths, bytes)`;
-5. `save_journal` (один пакет `replace_documents`) и `mark_edited`
-   (`mark_edited_many`; метка — только тракам/прицепам);
-6. `update_archives(ui, kind)`: изменения группируются по `modName`; каждый затронутый
-   архив (`initial.pak` или `.pak` мода) один раз обновляется **только своими записями**
-   (`update_changed`, для основного — `update_changed_checked` с отпечатком). Пустой
-   список изменений (например, `force` без правок) пересобирает каталог целиком
-   прежним `update_from_dir`. На всё время пересборки берётся
-   `Arc<ArchiveService>` (`state.archive_arc()`), поэтому она не пересекается с
-   распаковкой, бэкапом и восстановлением копии;
-7. очистка `pending` только после успешной пересборки.
+`SaveSession::run` возвращает `SaveOutcome { saved, archives, pending_saved }`:
+сохранённые документы, пересобранные архивы и имена записей очереди `pending`,
+ушедших в пересборку. Он сохраняет перечисленные документы по фазам блокировок:
 
-`force_rebuild = true` при пустых списках правок и `pending`-записей выполняет те же
-проверки и полную пересборку каталога, возвращая пустой результат. Вызовы:
+1. снимок очереди `pending` и фильтр `dirty`-документов — короткая фаза под
+   `documents`, затем замок отпускается;
+2. `ensure_initial_unchanged` — проверка отпечатка до записи (без замков);
+3. `ensure_archives_writable` — архив, занятый игрой, не пишется;
+4. снимки журнала полей по диску (под `documents`);
+5. `documents.save_with_bytes` для грязных документов: запись на диск и байты
+   для архива; **сразу после записи**, вне замков, — `progress.documents_written`;
+6. `save_journal` (один пакет `replace_documents`) под `library` и
+   `mark_edited_many`; метка «изменён» — только тракам/прицепам;
+7. `update_archives`: изменения группируются по `modName`; каждый затронутый
+   архив (`initial.pak` или `.pak` мода) один раз обновляется **только своими
+   записями** (`update_changed`, для основного — `update_changed_checked` с
+   отпечатком). Пустой список изменений (например, `force` без правок)
+   пересобирает каталог целиком прежним `update_from_dir`. На всё время
+   пересборки берётся `ArchiveService::guard`, и **ни один замок `Workspace` не
+   держится**: MCP-чтение документов не ждёт пересборку `.pak`;
+8. очистка `pending` только после успешной пересборки.
+
+`force_rebuild = true` при пустых списках правок и `pending`-записей выполняет те
+же проверки и полную пересборку каталога, возвращая пустой результат. Вызовы:
 `save_document`, `save_all_documents` (`force_rebuild = force`), `ai_exit` (сессия
-берётся **до** выхода из режима), `import_epf` и `import_epf_many` (через `adopt`),
-MCP `sxmle_save` и ускорители с `save: true`. Функция `persist_documents` и прямые
-`try_start(SaveDocuments)` у вызывающих удалены: обойти `SaveSession` нельзя.
+берётся **до** выхода из режима), `import_epf` и `import_epf_many` (через
+`adopt`), MCP `sxmle_save` и ускорители с `save: true`. UI и MCP — равноправные
+адаптеры одного сценария: `commands/documents.rs` и `mcp/tools/{write,accelerators}.rs`
+только разбирают аргументы, вызывают `SaveSession`/`run_save` и переводят ошибки
+(`SaveError` → `CommandError` или `ToolError`). Обойти сценарий нельзя: `try_start`
+для сохранения есть только в `SaveSession::begin`. Публичные сигнатуры команд,
+DTO и событий не менялись, поэтому `bindings.ts` остался прежним.
 
 Одновременная запись UI и MCP исключена политикой AI-режима (см.
-[limits.md](limits.md), [security.md](security.md)), а не общим мьютексом: пока режим
-включён, мутирующие команды интерфейса получают `AiModeActive`. Поэтому конкурентность
-проверяется только MCP ↔ MCP: второй `SaveSession::begin` во время сохранения получает
-`Conflict`.
+[limits.md](limits.md), [security.md](security.md)), а не общим мьютексом: пока
+режим включён, мутирующие команды интерфейса получают `AiModeActive`. Поэтому
+конкурентность проверяется только MCP ↔ MCP: второй `SaveSession::begin` во
+время сохранения получает `Conflict` (`operationBusy` у агента).
 
 ### Подавление своих записей в watcher
 
@@ -618,9 +636,9 @@ MCP `sxmle_save` и ускорители с `save: true`. Функция `persis
 слэши), как `pathKey` в UI: watcher и сохранение могут отдать путь в разном
 регистре.
 
-Отпечатки живут до конца пересборки архива: `Drop` для `TauriSaveUi` вызывает
-`clear_written` на любом исходе, потому что `Arc<dyn SaveUi>` дропается после
-`update_archives`, в том числе при ошибке. Временных окон ожидания в интерфейсе
+Отпечатки живут до конца пересборки архива: `Drop` для `TauriSaveProgress` вызывает
+`clear_written` на любом исходе, потому что `Arc<dyn SaveProgress>` дропается после
+сценария, в том числе при ошибке. Временных окон ожидания в интерфейсе
 нет: событие внешней правки, пришедшее во время долгой пересборки, доходит до
 таблицы, как только пересборка закончилась.
 

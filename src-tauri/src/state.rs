@@ -16,6 +16,7 @@ use sxmle_app::lists::Library;
 use sxmle_app::locks::{ArchiveService, TrackedGuard};
 use sxmle_app::mods::Mods;
 use sxmle_app::paths::{Paths, PathsContext};
+use sxmle_app::save::{SaveGate, SaveReason};
 use sxmle_app::search::NameIndex;
 use sxmle_app::texts::GameTexts;
 use sxmle_app::workspace::Workspace;
@@ -119,6 +120,31 @@ impl std::fmt::Debug for OperationGuard {
 			.debug_struct("OperationGuard")
 			.field("running", &self.inner.running)
 			.finish()
+	}
+}
+
+/// Вид операции, под которым сценарий сохранения занимает управление.
+///
+/// Причина сохранения — понятие `sxmle-app`, а вид операции — Tauri-слоя и
+/// контракта событий, поэтому перевод живёт в адаптере.
+fn operation_kind(reason: SaveReason) -> OperationKind {
+	match reason {
+		SaveReason::Save | SaveReason::ExitAi => OperationKind::SaveDocuments,
+		SaveReason::ImportEpf => OperationKind::ImportEpf,
+	}
+}
+
+/// Захват операции для сценария сохранения (`sxmle-app`).
+///
+/// `SaveSession::begin` вызывает `try_start`, поэтому сохранить документы мимо
+/// занятия операции нельзя. Захват — тот же `OperationControl`, что у остальных
+/// длительных операций: второй вход получает `None` и превращается в
+/// `SaveError::Busy`.
+impl SaveGate for AppState {
+	type Guard = OperationGuard;
+
+	fn try_start(&self, reason: SaveReason) -> Option<OperationGuard> {
+		self.operation().try_start(operation_kind(reason))
 	}
 }
 

@@ -387,6 +387,27 @@ impl From<sxmle_app::documents::DocumentError> for CommandError {
 	}
 }
 
+impl From<sxmle_app::save::SaveError> for CommandError {
+	fn from(error: sxmle_app::save::SaveError) -> Self {
+		use sxmle_app::save::SaveError;
+
+		// Тексты прежних ошибок сохранения сохранены дословно: на них завязаны
+		// интерфейс и ответы агента.
+		match error {
+			SaveError::Busy => Self::conflict("другая операция уже выполняется"),
+			SaveError::NoArchive => {
+				Self::conflict("архив не выбран: несохранённые записи архива сохранить некуда")
+			}
+			SaveError::NotFound(message) => Self::not_found(message),
+			SaveError::ArchiveLocked(text) => Self::archive_locked(text),
+			SaveError::Archive(error) => error.into(),
+			SaveError::Document(error) => error.into(),
+			SaveError::Library(error) => error.into(),
+			SaveError::Io(error) => Self::io(error),
+		}
+	}
+}
+
 impl From<sxmle_app::updates::UpdateError> for CommandError {
 	fn from(error: sxmle_app::updates::UpdateError) -> Self {
 		use sxmle_app::updates::UpdateError;

@@ -13,14 +13,14 @@ use tauri::{AppHandle, Manager};
 
 use sxmle_app::documents::{DocumentError, DocumentInfo, DocumentKind, Documents};
 use sxmle_app::game::{GameDirs, GameFiles, VehicleFile};
+use sxmle_app::save::{SaveReason, SaveRequest, SaveSession};
 use sxmle_app::sockets::{self, AvailableKind, SocketError, WheelEntry, WheelsRequest, localized};
 use sxmle_app::texts::GameTexts;
 
 use super::{ToolDef, ToolFuture, blocking, bool_arg, object_schema, optional_string, string_arg};
-use crate::commands::documents::{SaveRequest, SaveSession, TauriSaveUi};
-use crate::commands::operations::OperationKind;
 use crate::error::CommandError;
 use crate::mcp::error::{ToolError, codes};
+use crate::save_progress::run_save;
 use crate::state::AppState;
 
 /// Описания ускорителей.
@@ -601,20 +601,19 @@ async fn finish(app: AppHandle, edited: Edited) -> Result<Value, ToolError> {
 	if !dry_run && save && changed {
 		let state = app.state::<AppState>();
 		// `begin` отклоняет только занятую операцию: для агента это `operationBusy`.
-		let session = SaveSession::begin(&state, OperationKind::SaveDocuments)
-			.map_err(|_| ToolError::operation_busy())?;
+		let session: Arc<SaveSession<AppState>> =
+			Arc::new(SaveSession::<AppState>::begin(&state, SaveReason::Save)?);
 
-		session
-			.run(
-				Arc::new(TauriSaveUi::new(app.clone())),
-				&state,
-				SaveRequest {
-					documents: vec![info.clone()],
-					force_rebuild: false,
-				},
-			)
-			.await
-			.map_err(ToolError::from)?;
+		run_save(
+			&app,
+			&state,
+			session,
+			SaveRequest {
+				documents: vec![info.clone()],
+				force_rebuild: false,
+			},
+		)
+		.await?;
 
 		info = state
 			.documents()

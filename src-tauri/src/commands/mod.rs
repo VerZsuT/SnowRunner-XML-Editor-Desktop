@@ -3,6 +3,7 @@
 use tauri::Wry;
 use tauri_specta::{Commands, collect_commands};
 
+pub mod actions;
 pub mod ai;
 pub mod app;
 pub mod archive;
@@ -88,10 +89,10 @@ pub fn collect() -> Commands<Wry> {
 		documents::add_element,
 		documents::remove_element,
 		documents::move_element,
-		documents::set_crane,
-		documents::set_trailer,
-		documents::set_bandit_crane,
-		documents::reset_actions,
+		actions::set_crane,
+		actions::set_trailer,
+		actions::set_bandit_crane,
+		actions::reset_actions,
 		documents::save_document,
 		documents::save_all_documents,
 		documents::reset_document,

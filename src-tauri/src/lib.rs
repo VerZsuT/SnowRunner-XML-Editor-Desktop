@@ -4,6 +4,7 @@ mod commands;
 mod defaults;
 mod error;
 pub mod mcp;
+mod save_progress;
 mod state;
 mod watcher;
 

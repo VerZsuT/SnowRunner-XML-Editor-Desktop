@@ -274,6 +274,19 @@ impl From<crate::error::CommandError> for ToolError {
 	}
 }
 
+impl From<sxmle_app::save::SaveError> for ToolError {
+	fn from(error: sxmle_app::save::SaveError) -> Self {
+		use sxmle_app::save::SaveError;
+
+		// Коды прежние: занятая операция — `operationBusy`, остальные — через
+		// общий маппинг `CommandError`, как у остальных инструментов.
+		match error {
+			SaveError::Busy => Self::operation_busy(),
+			other => Self::from(crate::error::CommandError::from(other)),
+		}
+	}
+}
+
 /// Ответ инструмента с данными: `{ "isError": false, "result": … }` не нужен —
 /// мост сам оборачивает результат; здесь только JSON-значение.
 pub fn error_result(error: &ToolError) -> Value {
