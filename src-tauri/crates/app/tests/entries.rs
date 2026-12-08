@@ -509,7 +509,7 @@ fn сохранение_включает_запись_и_обновляет_от
 	.expect("запись");
 	let before = integrity::compute(&archive).expect("отпечаток");
 
-	// Сценарий `persist_documents`: байты pending добавляются в пересборку.
+	// Сценарий `SaveSession`: байты pending добавляются в пересборку.
 	let changes: Vec<ArchiveChange> = pending
 		.list()
 		.into_iter()
@@ -541,7 +541,7 @@ fn сохранение_включает_запись_и_обновляет_от
 		"отпечаток обновлён после сохранения"
 	);
 
-	// Очередь очищается после успешного сохранения (как в persist_documents).
+	// Очередь очищается после успешного сохранения (как в `SaveSession::run`).
 	for name in pending.names() {
 		pending.take(&name);
 	}

@@ -247,10 +247,10 @@ UI не парсит `selector`: он передаёт его обратно в 
 атомарной заменой; кодировка и BOM сохраняются. `save_with_bytes` делает то же и
 возвращает `SavedDocument { info, bytes }`: сценарий сохранения передаёт байты в
 пересборку архива и не перечитывает только что записанный файл. `save_all` сохраняет
-только `dirty`-документы. Сам реестр архив не трогает: команды Tauri после записи
-пересобирают `initial.pak` или `.pak` мода по изменениям (`ArchiveChange`);
-команда `save_all_documents` с `force = true` обновляет архивы и без правок — полной
-пересборкой каталога.
+только `dirty`-документы. Сам реестр архив не трогает: сценарий `SaveSession::run`
+(`commands/documents.rs`) после записи пересобирает `initial.pak` или `.pak` мода по
+изменениям (`ArchiveChange`); при `force_rebuild = true` он обновляет архивы и без
+правок — полной пересборкой каталога.
 
 Журнал полей и метка «изменён» пишутся пакетно: `save_journal` собирает
 `Vec<EditedDocument>` и вызывает `Library::replace_documents` один раз,
@@ -363,7 +363,7 @@ pub fn apply_vehicle_batch(/* ... */) -> Result<AppliedVehicle, EpfError>;
 `Documents::import_epf(files, doc_id, path, scope, shared)` читает файл, находит точный
 профиль и применяет его в памяти. Сбор/применение графа делает `graph`, реестр только
 держит документы и растит `revision` через `edit`. Импорт не пишет файл: список
-сохраняет граф командой [`persist_documents`](#сохранение-и-архивы-графа), редактор —
+сохраняет граф через [`SaveSession::run`](#сохранение-и-архивы-графа), редактор —
 обычным сохранением. Старые `epf::export`/`epf::import` с обходом `walk_element` удалены.
 
 ### Базовые действия и снимки
@@ -457,12 +457,14 @@ pub fn apply_vehicle_batch(/* ... */) -> Result<AppliedVehicle, EpfError>;
   пересборки, сохранения, восстановления, синхронизации модов и импорта 1.4.0.
   В `OperationKind` добавлены `ImportEpf`/`ExportEpf`, оба отменяемые: отмена — до
   бэкапа/записи, после неё команда доводит операцию до конца;
-* `commands/documents.rs` — `persist_documents`: проверка архива, журнал, запись
-  документов, метка «изменён», пересборка архивов; им пользуются `save_document`,
-  `save_all_documents` и импорт `.epf`;
+* `commands/documents.rs` — `SaveSession`/`SaveUi`/`TauriSaveUi`: единственный вход
+  сохранения (`begin`/`adopt`/`run`) — проверка архива, журнал, запись документов,
+  метка «изменён», пересборка архивов; его используют `save_document`,
+  `save_all_documents`, `ai_exit`, импорт `.epf` и MCP (`sxmle_save` и ускорители с
+  `save: true`);
 * `commands/epf.rs` — `scan_epf`, `import_epf` (`scope`, `save`), `export_epf`,
   `import_epf_many`, `export_epf_many`: тонкий слой над `sxmle-app::epf`/`graph`,
-  операциями и `persist_documents`. `scan_epf` наполняет `EpfScanCache`, пакетный импорт
+  операциями и `SaveSession`. `scan_epf` наполняет `EpfScanCache`, пакетный импорт
   забирает оттуда файлы и очищает кэш, пакетный экспорт не закрывает документы между
   автомобилями (`collect_vehicle_batch`) и делает `close_all` на любом исходе;
   фазы сценариев размечены `sxmle_app::perf`;
@@ -481,25 +483,49 @@ pub fn apply_vehicle_batch(/* ... */) -> Result<AppliedVehicle, EpfError>;
 
 ### Сохранение и архивы графа
 
-`persist_documents(app, state, documents, kind)` вынесен из `save_document`/
-`save_all_documents` и сохраняет перечисленные документы одним сценарием:
+Единственный вход сохранения — `SaveSession` (`commands/documents.rs`): `begin`
+захватывает `OperationKind` и отдаёт `OperationGuard`, `adopt` принимает уже занятую
+операцию другого вида (`ImportEpf`), `run` выполняет сценарий и не потребляет
+сессию — охранник живёт до конца команды. Побочные эффекты сценарий получает через
+порт `SaveUi`: `progress` — событие `operation-progress`, `archive_state` —
+`archive-status-changed`, `documents_written` — пути и байты записанных документов
+(этап 2 подключит к нему `WatcherState`). Tauri реализует порт `TauriSaveUi`, тесты —
+`RecordingUi`; `AppHandle` сценарий не знает.
+
+`SaveSession::run` сохраняет перечисленные документы одним сценарием:
 
 1. `ensure_initial_unchanged` — проверка отпечатка до записи;
-2. снимки журнала полей по диску;
-3. `documents.save_with_bytes` для грязных документов из списка: запись на диск и байты
-   для архива;
-4. `save_journal` (один пакет `replace_documents`) и `mark_edited`
+2. `ensure_archives_writable` — архив, занятый игрой, не пишется;
+3. снимки журнала полей по диску;
+4. `documents.save_with_bytes` для грязных документов из списка: запись на диск и байты
+   для архива; **сразу после записи** — `ui.documents_written(paths, bytes)`;
+5. `save_journal` (один пакет `replace_documents`) и `mark_edited`
    (`mark_edited_many`; метка — только тракам/прицепам);
-5. `update_archives(kind)`: изменения группируются по `modName`; каждый затронутый архив
-   (`initial.pak` или `.pak` мода) один раз обновляется **только своими записями**
+6. `update_archives(ui, kind)`: изменения группируются по `modName`; каждый затронутый
+   архив (`initial.pak` или `.pak` мода) один раз обновляется **только своими записями**
    (`update_changed`, для основного — `update_changed_checked` с отпечатком). Пустой
    список изменений (например, `force` без правок) пересобирает каталог целиком
-   прежним `update_from_dir`.
+   прежним `update_from_dir`;
+7. очистка `pending` только после успешной пересборки.
+
+`force_rebuild = true` при пустых списках правок и `pending`-записей выполняет те же
+проверки и полную пересборку каталога, возвращая пустой результат. Вызовы:
+`save_document`, `save_all_documents` (`force_rebuild = force`), `ai_exit` (сессия
+берётся **до** выхода из режима), `import_epf` и `import_epf_many` (через `adopt`),
+MCP `sxmle_save` и ускорители с `save: true`. Функция `persist_documents` и прямые
+`try_start(SaveDocuments)` у вызывающих удалены: обойти `SaveSession` нельзя.
+
+Одновременная запись UI и MCP исключена политикой AI-режима (см.
+[limits.md](limits.md), [security.md](security.md)), а не общим мьютексом: пока режим
+включён, мутирующие команды интерфейса получают `AiModeActive`. Поэтому конкурентность
+проверяется только MCP ↔ MCP: второй `SaveSession::begin` во время сохранения получает
+`Conflict`.
 
 Для `SaveDocuments` прогресс пересборки идёт по записям (`total > 0`), как раньше;
 для `ImportEpf` поштучный прогресс не шлётся (перед ним отправляется `ImportEpf 0/0`),
 иначе `total > 0` вернул бы неуправляемую кнопку отмены. Пакетный импорт перед
-`persist_documents` делает датированную копию `initial.pak` (если среди изменённых есть
+`SaveSession::run` проверяет отпечаток (`ensure_initial_unchanged`) и делает
+датированную копию `initial.pak` (если среди изменённых есть
 документ основной игры/DLC) и `backups::prune`; модовые документы пишутся без копии.
 Порядок «проверка архива → бэкап → запись» не даёт записать документы в изменившийся
 архив.

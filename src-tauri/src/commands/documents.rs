@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use sxmle_app::actions::{Crane, Trailer};
 use sxmle_app::archive::{self, ArchiveChange};
@@ -29,7 +30,7 @@ use crate::commands::game::files;
 use crate::commands::operations::{OperationKind, ProgressThrottle, emit_progress};
 use crate::defaults::{self, DefaultValue};
 use crate::error::{AppResult, CommandError};
-use crate::state::AppState;
+use crate::state::{AppState, OperationGuard};
 
 /// Элемент документа по имени.
 fn element<'a>(document: &'a Document, name: &str) -> AppResult<&'a Element> {
@@ -414,6 +415,214 @@ pub fn reset_actions(state: State<'_, AppState>, doc_id: String) -> AppResult<Ac
 	reset_actions_for(&state, &doc_id)
 }
 
+/// Запрос сохранения: документы и признак пересборки архива без правок.
+pub(crate) struct SaveRequest {
+	/// Полный список затронутых документов: по нему выбираются архивы.
+	pub documents: Vec<DocumentInfo>,
+
+	/// Пересобрать архивы, даже если правок и записей нет.
+	pub force_rebuild: bool,
+}
+
+/// Порт побочных эффектов сохранения: прогресс, состояние архива, записанные файлы.
+///
+/// Tauri реализует его событиями (этап 2 добавит watcher), тесты — записью
+/// вызовов; сценарий [`SaveSession::run`] не знает `AppHandle`.
+pub(crate) trait SaveUi: Send + Sync {
+	/// Прогресс пересборки архива.
+	fn progress(&self, kind: OperationKind, current: usize, total: usize);
+
+	/// Новое состояние архива.
+	fn archive_state(&self, state: ArchiveState);
+
+	/// Документы записаны на диск: их пути и байты.
+	fn documents_written(&self, paths: &[PathBuf], bytes: &[Vec<u8>]);
+}
+
+/// [`SaveUi`] для Tauri: события webview.
+pub(crate) struct TauriSaveUi {
+	/// Окно приложения.
+	app: AppHandle,
+}
+
+impl TauriSaveUi {
+	/// Порт событий окна приложения.
+	pub(crate) fn new(app: AppHandle) -> Self {
+		Self { app }
+	}
+}
+
+impl SaveUi for TauriSaveUi {
+	fn progress(&self, kind: OperationKind, current: usize, total: usize) {
+		emit_progress(&self.app, kind, current, total, None);
+	}
+
+	fn archive_state(&self, state: ArchiveState) {
+		emit_state(&self.app, state);
+	}
+
+	fn documents_written(&self, paths: &[PathBuf], bytes: &[Vec<u8>]) {
+		// Этап 2 подключит `WatcherState`: сохранение запомнит пути, CRC32 и
+		// размеры, чтобы watcher отбрасывал свои записи по содержимому.
+		let _ = (paths, bytes);
+	}
+}
+
+/// Сессия сохранения: владеет [`OperationGuard`].
+///
+/// Единственный вход сохранения: `begin` захватывает операцию, `adopt`
+/// принимает уже занятую (`ImportEpf`), `run` выполняет сценарий. `run` не
+/// потребляет сессию — охранник живёт до конца команды.
+pub(crate) struct SaveSession {
+	/// Охранник операции: держится ради `Drop`.
+	#[allow(dead_code)]
+	guard: OperationGuard,
+
+	/// Вид операции для событий прогресса.
+	kind: OperationKind,
+}
+
+impl SaveSession {
+	/// Захватывает операцию; занята — `Conflict`.
+	///
+	/// Начало сохранения — единственное место захвата: `try_start` вызывается
+	/// здесь, а не у каждого вызывающего, поэтому забыть охранник нельзя.
+	pub(crate) fn begin(state: &AppState, kind: OperationKind) -> AppResult<Self> {
+		let guard = state
+			.operation()
+			.try_start(kind)
+			.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?;
+
+		Ok(Self { guard, kind })
+	}
+
+	/// Принимает уже занятую операцию другого вида (`ImportEpf`).
+	pub(crate) fn adopt(guard: OperationGuard, kind: OperationKind) -> Self {
+		Self { guard, kind }
+	}
+
+	/// Сохраняет документы и пересобирает их архивы.
+	///
+	/// Проверки архива, снимки журнала, запись документов, метка «изменён» и
+	/// пересборка — здесь; вызывающий только передаёт список документов и порт
+	/// событий. `force_rebuild` без правок и записей пересобирает каталог
+	/// целиком, как прежний `save_all(force)`.
+	pub(crate) async fn run(
+		&self,
+		ui: Arc<dyn SaveUi>,
+		state: &AppState,
+		request: SaveRequest,
+	) -> AppResult<Vec<SaveResult>> {
+		let SaveRequest {
+			documents,
+			force_rebuild,
+		} = request;
+		let kind = self.kind;
+		let pending = state.documents().pending().list();
+		let dirty: Vec<DocumentInfo> = {
+			let open = state.documents();
+
+			documents
+				.iter()
+				.filter_map(|info| {
+					let document = open.get(&info.doc_id).ok()?;
+
+					document.info().dirty.then(|| document.info().clone())
+				})
+				.collect()
+		};
+
+		if dirty.is_empty() && pending.is_empty() {
+			if !force_rebuild {
+				return Ok(Vec::new());
+			}
+
+			// Правок нет, но `force`: та же проверка архива и полная пересборка
+			// каталога пустым списком изменений.
+			ensure_initial_unchanged(state, &documents)?;
+			ensure_archives_writable(state, &documents)?;
+			update_archives(&ui, state, documents, Vec::new(), Vec::new(), kind).await?;
+
+			return Ok(Vec::new());
+		}
+
+		// Проверка отпечатка до записи: в изменившийся архив писать нельзя.
+		ensure_initial_unchanged(state, &documents)?;
+
+		// Архив, занятый игрой, не пересобирается: файлы не пишутся, `dirty` остаётся.
+		ensure_archives_writable(state, &documents)?;
+
+		// `pending`-записи всегда идут в основной архив: он проверяется и тогда,
+		// когда сохраняются только записи архива без документов.
+		if !pending.is_empty() {
+			let Some(path) = state.config().initial_path else {
+				return Err(CommandError::conflict(
+					"архив не выбран: несохранённые записи архива сохранить некуда",
+				));
+			};
+			let archive = Path::new(&path);
+
+			integrity::require_unchanged(archive, &state.paths().archive_fingerprint())?;
+
+			if archive.is_file() && !archive::writable(archive) {
+				return Err(CommandError::archive_locked(
+					"SnowRunner запущен — закройте игру: изменения сохранятся в архив после закрытия",
+				));
+			}
+		}
+
+		// Снимок старого файла читается до записи: иначе на диске уже новое дерево.
+		let snapshots = Phase::with("persist snapshots", || snapshots(state, &dirty));
+		let saved = {
+			let mut open = state.documents();
+			let mut saved = Vec::with_capacity(dirty.len());
+			let _phase = Phase::start("persist save docs");
+
+			for info in &dirty {
+				saved.push(open.save_with_bytes(&info.doc_id)?);
+			}
+
+			saved
+		};
+		let results: Vec<SaveResult> = saved.iter().map(SavedDocument::result).collect();
+
+		// Сразу после записи: порт получает пути и байты документов — этап 2
+		// отличит свою запись от внешней по содержимому, а не по времени.
+		let written_paths: Vec<PathBuf> = saved
+			.iter()
+			.map(|document| PathBuf::from(&document.info.path))
+			.collect();
+		let written_bytes: Vec<Vec<u8>> = saved
+			.iter()
+			.map(|document| document.bytes.clone())
+			.collect();
+
+		ui.documents_written(&written_paths, &written_bytes);
+
+		Phase::with("persist journal", || save_journal(state, &snapshots))?;
+		Phase::with("persist edited", || mark_edited(state, &results))?;
+
+		let pending_names: Vec<String> = pending
+			.iter()
+			.map(|entry| entry.archive_name.clone())
+			.collect();
+
+		update_archives(&ui, state, documents, saved, pending, kind).await?;
+
+		// Очередь очищается только после успешной пересборки: при ошибке
+		// несохранённая правка остаётся и может быть сохранена после исправления.
+		if !pending_names.is_empty() {
+			let mut open = state.documents();
+
+			for name in pending_names {
+				open.pending_mut().take(&name);
+			}
+		}
+
+		Ok(results)
+	}
+}
+
 /// Сохраняет документ на диск и сразу обновляет его архив.
 #[tauri::command]
 #[specta::specta]
@@ -425,11 +634,17 @@ pub async fn save_document(
 	state.reject_if_ai()?;
 
 	let info = state.documents().get(&doc_id)?.info().clone();
-	let _guard = state
-		.operation()
-		.try_start(OperationKind::SaveDocuments)
-		.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?;
-	let saved = persist_documents(&app, &state, vec![info], OperationKind::SaveDocuments).await?;
+	let session = SaveSession::begin(&state, OperationKind::SaveDocuments)?;
+	let saved = session
+		.run(
+			Arc::new(TauriSaveUi::new(app)),
+			&state,
+			SaveRequest {
+				documents: vec![info],
+				force_rebuild: false,
+			},
+		)
+		.await?;
 
 	saved
 		.into_iter()
@@ -439,7 +654,7 @@ pub async fn save_document(
 
 /// Сохраняет все изменённые документы и сразу обновляет их архивы.
 ///
-/// `force` обновляет архив даже без dirty-правок: так сброс сразу
+/// `force` пересобирает архивы и без dirty-правок: так сброс сразу
 /// переносится в исходный `.pak`, не дожидаясь отдельного «Обновить архив».
 #[tauri::command]
 #[specta::specta]
@@ -451,138 +666,31 @@ pub async fn save_all_documents(
 	state.reject_if_ai()?;
 
 	let force = force.unwrap_or(false);
-	let _guard = state
-		.operation()
-		.try_start(OperationKind::SaveDocuments)
-		.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?;
+	let session = SaveSession::begin(&state, OperationKind::SaveDocuments)?;
 	// При force проверяются все открытые документы: архив пересобирается и без правок.
-	let checked = if force {
+	let documents = if force {
 		state.documents().list()
 	} else {
 		state.documents().dirty()
 	};
-	let saved =
-		persist_documents(&app, &state, checked.clone(), OperationKind::SaveDocuments).await?;
 
-	if saved.is_empty() && !force {
-		return Ok(saved);
-	}
-
-	// Правок нет, но force: архив всё равно пересобирается.
-	if force && saved.is_empty() {
-		ensure_initial_unchanged(&state, &checked)?;
-		ensure_archives_writable(&state, &checked)?;
-		update_archives(
-			&app,
+	session
+		.run(
+			Arc::new(TauriSaveUi::new(app)),
 			&state,
-			checked,
-			Vec::new(),
-			Vec::new(),
-			OperationKind::SaveDocuments,
+			SaveRequest {
+				documents,
+				force_rebuild: force,
+			},
 		)
-		.await?;
-	}
-
-	Ok(saved)
-}
-
-/// Сохраняет перечисленные документы одним сценарием: проверка архива, журнал
-/// полей, запись изменённых, метка «изменён» и пересборка их архивов.
-///
-/// Сохраняются только изменённые документы из списка; `documents` — полный
-/// список затронутых документов, по нему выбираются архивы для пересборки
-/// (`save_all(force)` пересобирает архив и без правок). Импорт `.epf` передаёт
-/// сюда изменённые документы графа, чтобы пересобрать каждый архив один раз.
-pub(crate) async fn persist_documents(
-	app: &AppHandle,
-	state: &AppState,
-	documents: Vec<DocumentInfo>,
-	kind: OperationKind,
-) -> AppResult<Vec<SaveResult>> {
-	let pending = state.documents().pending().list();
-	let dirty: Vec<DocumentInfo> = {
-		let open = state.documents();
-
-		documents
-			.iter()
-			.filter_map(|info| {
-				let document = open.get(&info.doc_id).ok()?;
-
-				document.info().dirty.then(|| document.info().clone())
-			})
-			.collect()
-	};
-
-	if dirty.is_empty() && pending.is_empty() {
-		return Ok(Vec::new());
-	}
-
-	// Проверка отпечатка до записи: в изменившийся архив писать нельзя.
-	ensure_initial_unchanged(state, &documents)?;
-
-	// Архив, занятый игрой, не пересобирается: файлы не пишутся, `dirty` остаётся.
-	ensure_archives_writable(state, &documents)?;
-
-	// `pending`-записи всегда идут в основной архив: он проверяется и тогда,
-	// когда сохраняются только записи архива без документов.
-	if !pending.is_empty() {
-		let Some(path) = state.config().initial_path else {
-			return Err(CommandError::conflict(
-				"архив не выбран: несохранённые записи архива сохранить некуда",
-			));
-		};
-		let archive = Path::new(&path);
-
-		integrity::require_unchanged(archive, &state.paths().archive_fingerprint())?;
-
-		if archive.is_file() && !archive::writable(archive) {
-			return Err(CommandError::archive_locked(
-				"SnowRunner запущен — закройте игру: изменения сохранятся в архив после закрытия",
-			));
-		}
-	}
-
-	// Снимок старого файла читается до записи: иначе на диске уже новое дерево.
-	let snapshots = Phase::with("persist snapshots", || snapshots(state, &dirty));
-	let saved = {
-		let mut open = state.documents();
-		let mut saved = Vec::with_capacity(dirty.len());
-		let _phase = Phase::start("persist save docs");
-
-		for info in &dirty {
-			saved.push(open.save_with_bytes(&info.doc_id)?);
-		}
-
-		saved
-	};
-	let results: Vec<SaveResult> = saved.iter().map(SavedDocument::result).collect();
-
-	Phase::with("persist journal", || save_journal(state, &snapshots))?;
-	Phase::with("persist edited", || mark_edited(state, &results))?;
-
-	let pending_names: Vec<String> = pending
-		.iter()
-		.map(|entry| entry.archive_name.clone())
-		.collect();
-
-	update_archives(app, state, documents, saved, pending, kind).await?;
-
-	// Очередь очищается только после успешной пересборки: при ошибке
-	// несохранённая правка остаётся и может быть сохранена после исправления.
-	if !pending_names.is_empty() {
-		let mut open = state.documents();
-
-		for name in pending_names {
-			open.pending_mut().take(&name);
-		}
-	}
-
-	Ok(results)
+		.await
 }
 
 /// Проверяет основной архив до записи файлов документов.
 ///
 /// Модовые документы не блокируются сменой основного архива: у них свой `.pak`.
+/// Видимость `pub(crate)` нужна пакетному импорту `.epf`: он проверяет отпечаток
+/// **до** создания датированной копии, а не только внутри [`SaveSession::run`].
 pub(crate) fn ensure_initial_unchanged(
 	state: &AppState,
 	documents: &[DocumentInfo],
@@ -690,9 +798,10 @@ fn archive_targets(state: &AppState, documents: &[DocumentInfo]) -> AppResult<Ve
 ///
 /// Для `SaveDocuments` прогресс идёт по записям архива; для `ImportEpf`
 /// поштучный прогресс не шлётся (только `0/0` перед сборкой), иначе интерфейс
-/// показал бы кнопку отмены, которой на этом этапе нет.
+/// показал бы кнопку отмены, которой на этом этапе нет. События идут через порт
+/// [`SaveUi`]: сценарий не знает `AppHandle`.
 async fn update_archives(
-	app: &AppHandle,
+	ui: &Arc<dyn SaveUi>,
 	state: &AppState,
 	documents: Vec<DocumentInfo>,
 	saved: Vec<SavedDocument>,
@@ -758,9 +867,9 @@ async fn update_archives(
 	);
 
 	// Пересборка архива не отменяется: интерфейс показывает «Сборка архива…».
-	emit_progress(app, kind, 0, 0, None);
+	ui.progress(kind, 0, 0);
 
-	let progress_app = app.clone();
+	let progress_ui = Arc::clone(ui);
 
 	let updated = tauri::async_runtime::spawn_blocking(move || {
 		let _guard = crate::commands::archive_guard();
@@ -771,7 +880,7 @@ async fn update_archives(
 			let mut throttle = ProgressThrottle::new();
 			let mut progress = |current: usize, total: usize| {
 				if per_record && throttle.should_emit(current, total) {
-					emit_progress(&progress_app, kind, current, total, None);
+					progress_ui.progress(kind, current, total);
 				}
 			};
 			let target_changes = changes.remove(&target.mod_name).unwrap_or_default();
@@ -808,7 +917,7 @@ async fn update_archives(
 	.map_err(CommandError::internal)?
 	.map_err(CommandError::from)?;
 
-	emit_state(app, updated);
+	ui.archive_state(updated);
 
 	Ok(())
 }
@@ -991,10 +1100,14 @@ mod tests {
 	use std::collections::BTreeMap;
 	use std::fs;
 	use std::path::{Path, PathBuf};
+	use std::sync::{Arc, Barrier, Mutex};
 
 	use sxmle_app::action_baselines::Baselines;
+	use sxmle_app::config::{Config, ConfigStore};
 	use sxmle_app::game::{GameDirs, GameFiles};
 	use sxmle_app::paths::{DataMode, Paths};
+
+	use crate::error::ErrorCode;
 
 	use super::*;
 
@@ -1252,6 +1365,260 @@ mod tests {
 				.get(&info.archive_name)
 				.is_none()
 		);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	/// То, что `documents_written` передал: пути и байты.
+	type Written = (Vec<PathBuf>, Vec<Vec<u8>>);
+
+	/// Порт сохранения для тестов: запоминает события вместо webview.
+	#[derive(Default)]
+	struct RecordingUi {
+		/// События прогресса: вид операции, обработано, всего.
+		progress: Mutex<Vec<(OperationKind, usize, usize)>>,
+
+		/// Состояния архива из `archive_state`.
+		states: Mutex<Vec<ArchiveState>>,
+
+		/// Пары «пути и байты» из `documents_written`.
+		written: Mutex<Vec<Written>>,
+	}
+
+	impl SaveUi for RecordingUi {
+		fn progress(&self, kind: OperationKind, current: usize, total: usize) {
+			self.progress
+				.lock()
+				.expect("прогресс")
+				.push((kind, current, total));
+		}
+
+		fn archive_state(&self, state: ArchiveState) {
+			self.states.lock().expect("состояние").push(state);
+		}
+
+		fn documents_written(&self, paths: &[PathBuf], bytes: &[Vec<u8>]) {
+			self.written
+				.lock()
+				.expect("записанные файлы")
+				.push((paths.to_vec(), bytes.to_vec()));
+		}
+	}
+
+	/// Пустой zip-архив: только EOCD, без записей.
+	fn empty_zip() -> Vec<u8> {
+		// Сигнатура EOCD, нулевые номера дисков, ноль записей, нулевые размер и
+		// смещение central directory, пустой комментарий.
+		let mut bytes = vec![0u8; 22];
+
+		bytes[..4].copy_from_slice(&[0x50, 0x4b, 0x05, 0x06]);
+
+		bytes
+	}
+
+	/// Конфигурация с выбранным архивом до создания состояния.
+	fn write_config(dir: &Path, archive: &Path) {
+		let config = Config {
+			initial_path: Some(archive.to_string_lossy().into_owned()),
+			..Config::default()
+		};
+
+		ConfigStore::new(dir.join("jsons/config.json"))
+			.save(&config)
+			.expect("конфигурация");
+	}
+
+	#[test]
+	fn save_session_занимает_операцию() {
+		let dir = temp_dir("save-session");
+		let state = app_state(&dir);
+		let session =
+			SaveSession::begin(&state, OperationKind::SaveDocuments).expect("первый begin");
+		let second = SaveSession::begin(&state, OperationKind::SaveDocuments);
+
+		assert!(second.is_err(), "второй begin отклонён");
+		assert_eq!(
+			second.err().expect("ошибка").code,
+			ErrorCode::Conflict,
+			"второй begin получает Conflict"
+		);
+
+		drop(session);
+		SaveSession::begin(&state, OperationKind::SaveDocuments).expect("после drop begin успешен");
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn save_session_adopt_не_берёт_второй_замок() {
+		let dir = temp_dir("save-adopt");
+		let state = app_state(&dir);
+		let guard = state
+			.operation()
+			.try_start(OperationKind::ImportEpf)
+			.expect("операция импорта занята");
+		let session = SaveSession::adopt(guard, OperationKind::ImportEpf);
+
+		assert_eq!(
+			state.operation().kind(),
+			Some(OperationKind::ImportEpf),
+			"вид занятой операции сохранён"
+		);
+		assert_eq!(session.kind, OperationKind::ImportEpf);
+		assert!(
+			SaveSession::begin(&state, OperationKind::SaveDocuments).is_err(),
+			"второй замок не берётся"
+		);
+
+		drop(session);
+		assert_eq!(state.operation().kind(), None, "сессия отпустила операцию");
+		SaveSession::begin(&state, OperationKind::SaveDocuments).expect("операция свободна");
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[tokio::test]
+	async fn save_ui_получает_пути_и_байты() {
+		let dir = temp_dir("save-ui");
+		let state = app_state(&dir);
+		let info = open_truck(&state, &dir, ACTIONS);
+
+		state
+			.documents()
+			.set_attr(&info.doc_id, 0, "/Truck", "TestAttribute", Some("1"))
+			.expect("правка документа");
+		let path = info.path.clone();
+		let documents = state.documents().dirty();
+		let session = SaveSession::begin(&state, OperationKind::SaveDocuments).expect("операция");
+		let ui = Arc::new(RecordingUi::default());
+		let saved = session
+			.run(
+				ui.clone(),
+				&state,
+				SaveRequest {
+					documents,
+					force_rebuild: false,
+				},
+			)
+			.await
+			.expect("сохранение");
+
+		assert_eq!(saved.len(), 1);
+
+		let written = ui.written.lock().expect("записанные файлы");
+
+		assert_eq!(written.len(), 1);
+		let (paths, bytes) = &written[0];
+
+		assert_eq!(paths, &vec![PathBuf::from(&path)]);
+		assert_eq!(bytes.len(), 1);
+		assert!(!bytes[0].is_empty(), "байты документа переданы");
+		assert_eq!(
+			bytes[0],
+			fs::read(&path).expect("файл на диске"),
+			"переданы записанные байты"
+		);
+		assert!(
+			ui.progress.lock().expect("прогресс").is_empty(),
+			"архив не настроен: пересборки нет"
+		);
+		assert!(
+			ui.states.lock().expect("состояние").is_empty(),
+			"состояние архива не менялось"
+		);
+		assert_eq!(
+			state.operation().kind(),
+			Some(OperationKind::SaveDocuments),
+			"run не потребляет сессию: охранник живёт дальше"
+		);
+
+		drop(session);
+		assert_eq!(state.operation().kind(), None, "сессия отпустила операцию");
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[tokio::test]
+	async fn force_без_правок_пересобирает_архив() {
+		let dir = temp_dir("save-force");
+		let archive = dir.join("initial.pak");
+
+		fs::write(&archive, empty_zip()).expect("пустой архив");
+		// Полная пересборка собирает каталог целиком: одного файла достаточно.
+		fs::create_dir_all(dir.join("mainTemp/classes")).expect("каталог mainTemp");
+		fs::write(dir.join("mainTemp/classes/truck.xml"), ACTIONS).expect("файл каталога");
+		write_config(&dir, &archive);
+
+		let state = app_state(&dir);
+
+		integrity::remember(&archive, &state.paths().archive_fingerprint()).expect("отпечаток");
+		let info = open_truck(&state, &dir, ACTIONS);
+		let session = SaveSession::begin(&state, OperationKind::SaveDocuments).expect("операция");
+		let ui = Arc::new(RecordingUi::default());
+		let saved = session
+			.run(
+				ui.clone(),
+				&state,
+				SaveRequest {
+					documents: vec![info],
+					force_rebuild: true,
+				},
+			)
+			.await
+			.expect("пересборка без правок");
+
+		assert!(saved.is_empty(), "сохранять было нечего");
+		assert!(
+			!ui.progress.lock().expect("прогресс").is_empty(),
+			"прогресс пересборки пришёл"
+		);
+		assert_eq!(
+			ui.states.lock().expect("состояние").as_slice(),
+			[ArchiveState::Ok],
+			"архив пересобран"
+		);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn два_mcp_save_не_идут_одновременно() {
+		let dir = temp_dir("save-mcp");
+		let state = Arc::new(app_state(&dir));
+		let barrier = Arc::new(Barrier::new(2));
+		let mut handles = Vec::new();
+
+		for _ in 0..2 {
+			let state = Arc::clone(&state);
+			let barrier = Arc::clone(&barrier);
+
+			handles.push(std::thread::spawn(move || {
+				let session = SaveSession::begin(&state, OperationKind::SaveDocuments);
+
+				// Победитель держит сессию, пока второй вызов не сделает попытку.
+				barrier.wait();
+
+				session.map(|session| session.kind)
+			}));
+		}
+
+		let results: Vec<_> = handles
+			.into_iter()
+			.map(|handle| handle.join().expect("поток"))
+			.collect();
+		let won: Vec<_> = results
+			.iter()
+			.filter_map(|result| result.as_ref().ok().copied())
+			.collect();
+		let failed = results.iter().filter(|result| result.is_err()).count();
+
+		assert_eq!(
+			won,
+			vec![OperationKind::SaveDocuments],
+			"операцию взял ровно один вызов"
+		);
+		assert_eq!(failed, 1, "второй вызов получил Conflict");
+		SaveSession::begin(&state, OperationKind::SaveDocuments).expect("операция свободна");
 
 		let _ = fs::remove_dir_all(&dir);
 	}

@@ -4,12 +4,13 @@
 //! экспортировать параметры до сохранения, а импорт в редакторе меняет только
 //! память. Пакетные команды документ не открывают: Rust сам открывает основные
 //! документы и их графы, применяет значения, закрывает их и одним сценарием
-//! `persist_documents` пишет изменённые документы и пересобирает архивы.
+//! `SaveSession` пишет изменённые документы и пересобирает архивы.
 //! Пакетный импорт перед записью делает датированную копию `initial.pak`, если
 //! затронут основной архив; отмена доступна до бэкапа и записи.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use sxmle_app::backups;
@@ -23,7 +24,7 @@ use sxmle_app::graph::{self, SharedTracker};
 use sxmle_app::perf::{self, Phase};
 use tauri::{AppHandle, State};
 
-use crate::commands::documents::{ensure_initial_unchanged, persist_documents};
+use crate::commands::documents::{SaveRequest, SaveSession, TauriSaveUi, ensure_initial_unchanged};
 use crate::commands::game::files;
 use crate::commands::operations::{OperationKind, ProgressThrottle, emit_progress};
 use crate::error::{AppResult, CommandError};
@@ -116,13 +117,8 @@ pub async fn import_epf(
 	let save = save.unwrap_or(false);
 	let main = state.documents().get(&doc_id)?.info().clone();
 	let files = files(&state, main.mod_name.clone());
-	let _guard = if save {
-		Some(
-			state
-				.operation()
-				.try_start(OperationKind::SaveDocuments)
-				.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?,
-		)
+	let session = if save {
+		Some(SaveSession::begin(&state, OperationKind::SaveDocuments)?)
 	} else {
 		None
 	};
@@ -138,7 +134,7 @@ pub async fn import_epf(
 		return Ok(report);
 	}
 
-	// Сохраняются документы, изменённые импортом: `persist_documents` пишет
+	// Сохраняются документы, изменённые импортом: `SaveSession::run` пишет
 	// только грязные, а список задаёт архивы для пересборки.
 	let affected: Vec<DocumentInfo> = report
 		.documents
@@ -146,7 +142,20 @@ pub async fn import_epf(
 		.filter(|item| item.info.dirty)
 		.map(|item| item.info.clone())
 		.collect();
-	let result = persist_documents(&app, &state, affected, OperationKind::SaveDocuments).await;
+	let result = if let Some(session) = &session {
+		session
+			.run(
+				Arc::new(TauriSaveUi::new(app.clone())),
+				&state,
+				SaveRequest {
+					documents: affected,
+					force_rebuild: false,
+				},
+			)
+			.await
+	} else {
+		Ok(Vec::new())
+	};
 
 	// Граф применён в памяти: после записи или ошибки документы закрываются,
 	// иначе несохранённые правки остались бы в реестре.
@@ -195,10 +204,15 @@ pub async fn import_epf_many(
 
 	validate_many(&state, items.len(), scope)?;
 
-	let _guard = state
-		.operation()
-		.try_start(OperationKind::ImportEpf)
-		.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?;
+	// Пакетный импорт уже занял операцию: сессия принимает её и живёт до
+	// `close_all` и формирования отчёта.
+	let session = SaveSession::adopt(
+		state
+			.operation()
+			.try_start(OperationKind::ImportEpf)
+			.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?,
+		OperationKind::ImportEpf,
+	);
 	let cancel = state.operation().flag();
 	let total = items.len();
 	let mut report = EpfImportManyReport::default();
@@ -412,7 +426,16 @@ pub async fn import_epf_many(
 	}
 
 	let persist_phase = Phase::start("persist");
-	let result = persist_documents(&app, &state, changed, OperationKind::ImportEpf).await;
+	let result = session
+		.run(
+			Arc::new(TauriSaveUi::new(app.clone())),
+			&state,
+			SaveRequest {
+				documents: changed,
+				force_rebuild: false,
+			},
+		)
+		.await;
 
 	persist_phase.end();
 	close_all(&state);

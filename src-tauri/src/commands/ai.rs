@@ -5,6 +5,7 @@
 //! и разрешения живут в [`crate::mcp::ai::AiState`].
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,7 @@ use sxmle_app::integrity;
 use tauri::{AppHandle, Manager, State};
 
 use crate::commands::archive::{ArchiveStatusDto, emit_state};
-use crate::commands::documents::persist_documents;
+use crate::commands::documents::{SaveRequest, SaveSession, TauriSaveUi};
 use crate::commands::operations::OperationKind;
 use crate::error::{AppResult, CommandError};
 use crate::mcp::ai::{
@@ -457,28 +458,32 @@ pub(crate) async fn exit_mode(
 	// Сохранять нужно и `pending`-записи архива без dirty-документов: иначе
 	// «Сохранить и выйти» молча отменил бы правки `sxmle_write_entry`.
 	let save = save_dirty && (dirty_count > 0 || pending_before > 0);
-	let guard = if save {
-		Some(
-			state
-				.operation()
-				.try_start(OperationKind::SaveDocuments)
-				.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?,
-		)
+	// Охранник берётся до выхода из режима: между снятием флага и сохранением
+	// не должна начаться другая операция. Сессия живёт до конца команды.
+	let session = if save {
+		Some(SaveSession::begin(state, OperationKind::SaveDocuments)?)
 	} else {
 		None
 	};
 
 	let backup = state.ai().leave();
 
-	let saved = if save {
-		persist_documents(app, state, dirty, OperationKind::SaveDocuments).await?
+	let saved = if let Some(session) = &session {
+		session
+			.run(
+				Arc::new(TauriSaveUi::new(app.clone())),
+				state,
+				SaveRequest {
+					documents: dirty,
+					force_rebuild: false,
+				},
+			)
+			.await?
 	} else {
 		Vec::new()
 	};
 
-	drop(guard);
-
-	// `persist_documents` забирает сохранённые записи из очереди сам: остаток —
+	// `SaveSession::run` забирает сохранённые записи из очереди сам: остаток —
 	// это записи, которые выход отменяет.
 	let entries_saved = pending_before.saturating_sub(state.documents().pending().count()) as u32;
 

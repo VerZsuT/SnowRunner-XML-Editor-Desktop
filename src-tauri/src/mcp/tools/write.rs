@@ -4,7 +4,7 @@
 //! реальное дерево через `sxmle_read_file` и заменяет его целиком, а известные
 //! поля попадают в журнал при сохранении сами. Ускорители `set_fields` и
 //! `set_action` — тонкий слой для частых задач. Правки живут в памяти до
-//! `sxmle_save`; сохранение идёт существующим сценарием `persist_documents`
+//! `sxmle_save`; сохранение идёт единым сценарием [`SaveSession`]
 //! (журнал полей, отпечаток архива, занятость, пересборка `.pak`).
 
 use std::collections::BTreeMap;
@@ -28,7 +28,7 @@ use sxmle_domain::game::editable as field_rules;
 use sxmle_domain::xml::{XmlDocument, XmlError, ensure_path, resolve, resolve_mut};
 use tauri::{AppHandle, Manager};
 
-use crate::commands::documents::persist_documents;
+use crate::commands::documents::{SaveRequest, SaveSession, TauriSaveUi};
 use crate::commands::operations::OperationKind;
 use crate::mcp::error::{ToolError, codes};
 use crate::state::AppState;
@@ -1245,12 +1245,12 @@ fn archive_status(state: &AppState) -> Value {
 	})
 }
 
-/// Сохранение через существующий сценарий `persist_documents`.
+/// Сохранение через единый сценарий [`SaveSession`].
 ///
-/// Задача записей (этап 5) добавляет pending-записи в пересборку архива внутри
-/// `persist_documents`; сохранёнными считаются те, которые после вызова исчезли
-/// из очереди. Пока интеграции нет, записи остаются в `pending` и в ответе нет
-/// ложного «сохранено».
+/// `SaveSession::run` добавляет pending-записи в пересборку архива;
+/// сохранёнными считаются те, которые после вызова исчезли из очереди. Пока
+/// интеграции нет, записи остаются в `pending` и в ответе нет ложного
+/// «сохранено».
 async fn save_documents(
 	app: &AppHandle,
 	doc_ids: Option<&[String]>,
@@ -1265,10 +1265,9 @@ async fn save_documents(
 		}),
 	)?;
 
-	let _guard = state
-		.operation()
-		.try_start(OperationKind::SaveDocuments)
-		.ok_or_else(ToolError::operation_busy)?;
+	// `begin` отклоняет только занятую операцию: для агента это `operationBusy`.
+	let session = SaveSession::begin(&state, OperationKind::SaveDocuments)
+		.map_err(|_| ToolError::operation_busy())?;
 
 	if selection.documents.is_empty() && selection.entries.is_empty() {
 		return Ok(json!({
@@ -1278,14 +1277,17 @@ async fn save_documents(
 		}));
 	}
 
-	let saved = persist_documents(
-		app,
-		&state,
-		selection.documents.clone(),
-		OperationKind::SaveDocuments,
-	)
-	.await
-	.map_err(ToolError::from)?;
+	let saved = session
+		.run(
+			Arc::new(TauriSaveUi::new(app.clone())),
+			&state,
+			SaveRequest {
+				documents: selection.documents.clone(),
+				force_rebuild: false,
+			},
+		)
+		.await
+		.map_err(ToolError::from)?;
 
 	let saved = {
 		let documents = state.documents();
@@ -2322,7 +2324,7 @@ mod tests {
 
 	#[test]
 	fn известное_поле_попадает_в_журнал_а_структура_нет() {
-		// Имитация снимка `persist_documents`: диск и сохранённое дерево.
+		// Имитация снимка `SaveSession::run`: диск и сохранённое дерево.
 		let kind = DocumentKind::Engines;
 		let disk = sxmle_domain::xml::parse(ENGINES).unwrap();
 		let tree = sxmle_domain::xml::parse(&ENGINES.replace("100", "150000")).unwrap();

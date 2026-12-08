@@ -3,9 +3,10 @@
 //! Инструменты не дублируют сценарии `sxmle-app`: открытие документа, резолв
 //! имён, материализация унаследованных узлов и правка дерева живут в
 //! [`sxmle_app::sockets`]. Здесь — разбор аргументов, `dryRun` на временном
-//! реестре документов, сохранение через `persist_documents` и ответ агенту.
+//! реестре документов, сохранение через единый [`SaveSession`] и ответ агенту.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 use tauri::{AppHandle, Manager};
@@ -16,7 +17,7 @@ use sxmle_app::sockets::{self, AvailableKind, SocketError, WheelEntry, WheelsReq
 use sxmle_app::texts::GameTexts;
 
 use super::{ToolDef, ToolFuture, blocking, bool_arg, object_schema, optional_string, string_arg};
-use crate::commands::documents::persist_documents;
+use crate::commands::documents::{SaveRequest, SaveSession, TauriSaveUi};
 use crate::commands::operations::OperationKind;
 use crate::error::CommandError;
 use crate::mcp::error::{ToolError, codes};
@@ -599,15 +600,21 @@ async fn finish(app: AppHandle, edited: Edited) -> Result<Value, ToolError> {
 
 	if !dry_run && save && changed {
 		let state = app.state::<AppState>();
+		// `begin` отклоняет только занятую операцию: для агента это `operationBusy`.
+		let session = SaveSession::begin(&state, OperationKind::SaveDocuments)
+			.map_err(|_| ToolError::operation_busy())?;
 
-		persist_documents(
-			&app,
-			&state,
-			vec![info.clone()],
-			OperationKind::SaveDocuments,
-		)
-		.await
-		.map_err(ToolError::from)?;
+		session
+			.run(
+				Arc::new(TauriSaveUi::new(app.clone())),
+				&state,
+				SaveRequest {
+					documents: vec![info.clone()],
+					force_rebuild: false,
+				},
+			)
+			.await
+			.map_err(ToolError::from)?;
 
 		info = state
 			.documents()
