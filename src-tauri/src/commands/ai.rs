@@ -305,8 +305,9 @@ pub async fn ai_enter(app: AppHandle, state: State<'_, AppState>) -> AppResult<A
 	// Отпечаток проверяется до бэкапа: в изменившийся архив писать всё равно нельзя.
 	let store = state.paths().archive_fingerprint();
 	let fingerprinted = archive_path.clone();
+	let fingerprint_archive = state.archive_arc();
 	let fingerprint = tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = fingerprint_archive.guard();
 		integrity::require_unchanged(Path::new(&fingerprinted), &store)
 	})
 	.await
@@ -322,8 +323,9 @@ pub async fn ai_enter(app: AppHandle, state: State<'_, AppState>) -> AppResult<A
 
 	let source = PathBuf::from(&archive_path);
 	let folder = state.paths().backup_folder();
+	let backup_archive = state.archive_arc();
 	let backup = tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = backup_archive.guard();
 		let backup = backups::create_now(&source, &folder).map_err(CommandError::from)?;
 		let (removed, failed) = backups::prune(&folder, keep);
 
@@ -564,9 +566,10 @@ async fn current_archive_status(state: &AppState) -> AppResult<ArchiveStatusDto>
 	let paths = state.paths().clone();
 	let edited_count = state.library().edited().len() as u32;
 	let previous_initial = paths.backup_initial_data().is_dir();
+	let archive = state.archive_arc();
 
 	let (status, writable, game_running) = tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = archive.guard();
 		let status = integrity::check(archive_path.as_deref(), &paths.archive_fingerprint());
 		let writable = archive_path
 			.as_deref()

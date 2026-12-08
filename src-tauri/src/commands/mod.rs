@@ -1,7 +1,5 @@
 //! Команды Tauri: единственный вход webview в Rust-ядро.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
-
 use tauri::Wry;
 use tauri_specta::{Commands, collect_commands};
 
@@ -21,18 +19,6 @@ pub mod recovery;
 pub mod system;
 pub mod texts;
 pub mod update;
-
-/// Один писатель для тяжёлых операций с архивами и распакованными каталогами.
-///
-/// Команды запускаются в `spawn_blocking` независимо друг от друга; без этого
-/// замка сохранение документа и обновление архива из меню могли бы
-/// одновременно писать один `.pak` или временный файл.
-static ARCHIVE_LOCK: Mutex<()> = Mutex::new(());
-
-/// Захватывает замок архивных операций.
-pub fn archive_guard() -> MutexGuard<'static, ()> {
-	ARCHIVE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// Все команды приложения.
 pub fn collect() -> Commands<Wry> {

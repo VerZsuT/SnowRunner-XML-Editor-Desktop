@@ -16,6 +16,7 @@ pub mod graph;
 pub mod integrity;
 pub mod legacy;
 pub mod lists;
+pub mod locks;
 pub mod mods;
 pub mod paths;
 pub mod perf;
@@ -26,6 +27,7 @@ pub mod sockets;
 pub mod system;
 pub mod texts;
 pub mod updates;
+pub mod workspace;
 
 #[cfg(test)]
 mod test_support;

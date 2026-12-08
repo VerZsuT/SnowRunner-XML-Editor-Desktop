@@ -225,7 +225,7 @@ fn import(
 
 	// Бэкапы: замок архива, чтобы не пересечься с `backup_archive`.
 	{
-		let _guard = crate::commands::archive_guard();
+		let _guard = state.archive().guard();
 		let total = data.backups.len();
 
 		for (index, (name, from)) in data.backups.iter().enumerate() {
@@ -259,7 +259,7 @@ fn import(
 				.skipped
 				.push(LegacySkipDto::new("previous_initial", "уже есть"));
 		} else {
-			let _guard = crate::commands::archive_guard();
+			let _guard = state.archive().guard();
 
 			match legacy::copy_dir_with(
 				previous,

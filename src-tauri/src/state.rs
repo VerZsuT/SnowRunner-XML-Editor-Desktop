@@ -13,10 +13,12 @@ use sxmle_app::config::{Config, ConfigError, ConfigStore};
 use sxmle_app::documents::Documents;
 use sxmle_app::epf::{EpfFile, EpfMeta, meta as epf_meta};
 use sxmle_app::lists::Library;
+use sxmle_app::locks::ArchiveService;
 use sxmle_app::mods::Mods;
 use sxmle_app::paths::{Paths, PathsContext};
 use sxmle_app::search::NameIndex;
 use sxmle_app::texts::GameTexts;
+use sxmle_app::workspace::Workspace;
 use tauri::{AppHandle, Manager};
 
 /// Управление длительными операциями.
@@ -208,19 +210,54 @@ impl EpfScanCache {
 	}
 }
 
-/// Состояние приложения.
-pub struct AppState {
-	paths: Paths,
-	config: Mutex<Config>,
-	documents: Mutex<Documents>,
-	library: Mutex<Library>,
-	mods: Mutex<Mods>,
-	baselines: Mutex<Baselines>,
+/// Служебные сервисы приложения: операция, архив и режим AI.
+///
+/// Не данные, а механизмы исполнения: `OperationControl` не даёт запустить две
+/// длительные операции, `ArchiveService` сериализует тяжёлые операции с
+/// архивами, `AiState` хранит право записи и сессии MCP.
+pub struct Services {
+	/// Управление длительными операциями.
 	operation: OperationControl,
-	epf_cache: EpfScanCache,
+
+	/// Замок архивных операций.
+	archive: Arc<ArchiveService>,
+
+	/// Состояние режима AI и MCP.
 	ai: AiState,
+}
+
+/// Кэши, перестраиваемые после смены файлов игры.
+///
+/// Это не данные программы, а производные снимки: их можно сбросить и
+/// построить заново, тогда как `Workspace` хранит сведения пользователя.
+#[derive(Debug, Default)]
+pub struct Caches {
+	/// Игровые переводы по языку.
 	texts: GameTextsCache,
+
+	/// Индекс имён файлов игры.
 	names: NameIndexCache,
+
+	/// Разобранные `.epf` между сканированием и пакетным импортом.
+	epf: EpfScanCache,
+}
+
+/// Состояние приложения.
+///
+/// Делится на три части: [`Workspace`] (данные: пути, конфигурация, документы,
+/// списки и снимки действий), [`Services`] (операция, архив, AI) и [`Caches`].
+/// Публичные геттеры делегируют владельцу, поэтому прежние команды не знают о
+/// разделении. `Workspace` и `ArchiveService` лежат в `Arc`: их клонируют в
+/// `spawn_blocking`-замыкания, которым нужен `'static`.
+pub struct AppState {
+	/// Данные программы.
+	workspace: Arc<Workspace>,
+
+	/// Служебные сервисы.
+	services: Services,
+
+	/// Кэши производных данных.
+	caches: Caches,
 }
 
 /// Кэш игровых переводов по языку.
@@ -310,87 +347,76 @@ impl AppState {
 	/// Создаёт состояние по путям и читает конфигурацию.
 	pub fn new(paths: Paths) -> Self {
 		let config = load_config(&paths);
-		let library = Library::load(
-			paths.json("favorites"),
-			paths.json("edited"),
-			paths.edited_documents(),
-		);
-		let mods = Mods::load(paths.json("mods"));
-		let baselines = Baselines::load(paths.action_baselines());
 
 		Self {
-			paths,
-			config: Mutex::new(config),
-			documents: Mutex::new(Documents::new()),
-			library: Mutex::new(library),
-			mods: Mutex::new(mods),
-			baselines: Mutex::new(baselines),
-			operation: OperationControl::default(),
-			epf_cache: EpfScanCache::default(),
-			ai: AiState::new(),
-			texts: GameTextsCache::default(),
-			names: NameIndexCache::default(),
+			workspace: Arc::new(Workspace::new(paths, config)),
+			services: Services {
+				operation: OperationControl::default(),
+				archive: Arc::new(ArchiveService::new()),
+				ai: AiState::new(),
+			},
+			caches: Caches::default(),
 		}
+	}
+
+	/// Данные программы: пути, конфигурация, документы и пользовательские списки.
+	pub fn workspace(&self) -> &Workspace {
+		&self.workspace
+	}
+
+	/// Те же данные для `spawn_blocking`-замыканий: `Arc` живёт в `'static`.
+	pub fn workspace_arc(&self) -> Arc<Workspace> {
+		Arc::clone(&self.workspace)
+	}
+
+	/// Замок архивных операций.
+	pub fn archive(&self) -> &ArchiveService {
+		&self.services.archive
+	}
+
+	/// Замок архивных операций для `spawn_blocking`-замыканий.
+	pub fn archive_arc(&self) -> Arc<ArchiveService> {
+		Arc::clone(&self.services.archive)
 	}
 
 	/// Пути программы.
 	pub fn paths(&self) -> &Paths {
-		&self.paths
+		self.workspace.paths()
 	}
 
 	/// Текущая конфигурация.
 	pub fn config(&self) -> Config {
-		self.config
-			.lock()
-			.unwrap_or_else(PoisonError::into_inner)
-			.clone()
+		self.workspace.config()
 	}
 
 	/// Сохраняет конфигурацию: версия и тип сборки остаются от текущей.
 	pub fn save_config(&self, next: Config) -> Result<Config, ConfigError> {
-		let mut current = self.config.lock().unwrap_or_else(PoisonError::into_inner);
-		let mut next = next;
-
-		next.version.clone_from(&current.version);
-		next.build_type.clone_from(&current.build_type);
-		next.sanitize_lang();
-		next.sanitize_backup_limit();
-
-		ConfigStore::new(self.paths.json("config")).save(&next)?;
-		*current = next.clone();
-
-		Ok(next)
+		self.workspace.save_config(next)
 	}
 
 	/// Избранное и изменённые файлы.
 	pub fn library(&self) -> MutexGuard<'_, Library> {
-		self.library.lock().unwrap_or_else(PoisonError::into_inner)
+		self.workspace.library()
 	}
 
 	/// Установленные модификации.
 	pub fn mods(&self) -> MutexGuard<'_, Mods> {
-		self.mods.lock().unwrap_or_else(PoisonError::into_inner)
+		self.workspace.mods()
 	}
 
 	/// Реестр открытых документов.
 	pub fn documents(&self) -> MutexGuard<'_, Documents> {
-		self.documents
-			.lock()
-			.unwrap_or_else(PoisonError::into_inner)
+		self.workspace.documents()
 	}
 
 	/// Снимки действий траков.
 	pub fn baselines(&self) -> MutexGuard<'_, Baselines> {
-		self.baselines
-			.lock()
-			.unwrap_or_else(PoisonError::into_inner)
+		self.workspace.baselines()
 	}
 
 	/// Снимки действий для замены набора (сброс программы).
 	pub fn baselines_mut(&self) -> MutexGuard<'_, Baselines> {
-		self.baselines
-			.lock()
-			.unwrap_or_else(PoisonError::into_inner)
+		self.workspace.baselines_mut()
 	}
 
 	/// Очищает снимки действий: и память, и файл.
@@ -398,41 +424,44 @@ impl AppState {
 	/// Нужно после распаковки, перечитывания и восстановления архива, а также
 	/// после импорта 1.4.0: снимки относятся к прежней версии файлов игры.
 	pub fn clear_baselines(&self) -> AppResult<()> {
-		self.baselines_mut().clear().map_err(CommandError::io)?;
+		self.workspace.clear_baselines().map_err(CommandError::io)?;
 
 		Ok(())
 	}
 
 	/// Управление длительными операциями.
 	pub fn operation(&self) -> &OperationControl {
-		&self.operation
+		&self.services.operation
 	}
 
 	/// Кэш разобранных `.epf` между сканированием и пакетным импортом.
 	pub fn epf_cache(&self) -> &EpfScanCache {
-		&self.epf_cache
+		&self.caches.epf
 	}
 
 	/// Состояние режима AI и MCP.
 	pub fn ai(&self) -> &AiState {
-		&self.ai
+		&self.services.ai
 	}
 
 	/// Игровые переводы языка: `EN`/`RU`/`DE`/`CH` (или `en`/`ru`/…).
 	pub fn game_texts(&self, lang: &str) -> Arc<GameTexts> {
-		self.texts
-			.get(&self.paths.strings(), &self.paths.mods_temp(), lang)
+		let paths = self.workspace.paths();
+
+		self.caches
+			.texts
+			.get(&paths.strings(), &paths.mods_temp(), lang)
 	}
 
 	/// Кэш индекса имён файлов игры.
 	pub fn names(&self) -> &NameIndexCache {
-		&self.names
+		&self.caches.names
 	}
 
 	/// Сбрасывает кэши переводов и индекса имён после смены файлов игры.
 	pub fn invalidate_game_caches(&self) {
-		self.texts.clear();
-		self.names.clear();
+		self.caches.texts.clear();
+		self.caches.names.clear();
 	}
 
 	/// Отклоняет мутирующую команду интерфейса в активном режиме AI.
@@ -440,7 +469,7 @@ impl AppState {
 	/// Оверлей — только UX; настоящая блокировка живёт в Rust. Читающие команды
 	/// (списки, статус, документы на чтение) гвард не получают.
 	pub fn reject_if_ai(&self) -> AppResult<()> {
-		if self.ai.is_active() {
+		if self.ai().is_active() {
 			return Err(CommandError::ai_mode_active(
 				"режим AI активен: интерфейс заблокирован, выключите режим в меню AI",
 			));
@@ -454,20 +483,8 @@ impl AppState {
 	/// Удаляет распакованные данные игры, бэкапы, избранное, правки и моды,
 	/// затем записывает стандартную конфигурацию — как при первом запуске.
 	pub fn reset(&self) -> AppResult<()> {
-		let mut config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
-		let fresh = sxmle_app::reset::reset(&self.paths, &config.version, tauri::is_dev())?;
-
-		*config = fresh;
-		drop(config);
-
-		*self.library() = Library::load(
-			self.paths.json("favorites"),
-			self.paths.json("edited"),
-			self.paths.edited_documents(),
-		);
-		*self.mods() = Mods::load(self.paths.json("mods"));
-		*self.baselines_mut() = Baselines::load(self.paths.action_baselines());
-		self.epf_cache.clear();
+		self.workspace.reset(tauri::is_dev())?;
+		self.caches.epf.clear();
 		self.invalidate_game_caches();
 
 		Ok(())

@@ -69,10 +69,11 @@ pub struct RecoveryCandidatesDto {
 pub async fn recovery_candidates(state: State<'_, AppState>) -> AppResult<RecoveryCandidatesDto> {
 	let previous = state.paths().backup_initial_data();
 	let main = state.paths().main_temp();
+	let archive = state.archive_arc();
 	let (edited, documents) = changes(&state);
 
 	let candidates = tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = archive.guard();
 
 		recovery::candidates(
 			&recovery::RecoveryChanges {
@@ -114,10 +115,11 @@ pub async fn recovery_plan(state: State<'_, AppState>) -> AppResult<RecoveryPlan
 	let previous = state.paths().backup_initial_data();
 	let main = state.paths().main_temp();
 	let store = state.paths().archive_fingerprint();
+	let archive_service = state.archive_arc();
 	let (edited, documents) = changes(&state);
 
 	let plan = tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = archive_service.guard();
 
 		recovery::plan(
 			&recovery::RecoveryChanges {
@@ -177,11 +179,12 @@ pub async fn recover_previous(
 	let paths = state.paths().clone();
 	let (edited, documents) = changes(&state);
 	let cancel = state.operation().flag();
+	let archive_service = state.archive_arc();
 	let progress_app = app.clone();
 	let task_app = app.clone();
 
 	let outcome = tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = archive_service.guard();
 		let state = task_app.state::<AppState>();
 		let files = GameFiles::new(GameDirs::from_paths(&paths), None);
 		let mut open = state.documents();
@@ -252,9 +255,10 @@ pub async fn discard_previous(state: State<'_, AppState>) -> AppResult<bool> {
 	}
 
 	let previous = state.paths().backup_initial_data();
+	let archive = state.archive_arc();
 
 	tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = archive.guard();
 
 		if !previous.is_dir() {
 			return Ok(false);

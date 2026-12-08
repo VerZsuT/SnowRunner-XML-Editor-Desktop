@@ -469,7 +469,7 @@ state, outcome, fields, actions, skippedFields, error }`; `outcome` — `restore
 * выполняется в `spawn_blocking` под `OperationKind::LegacyImport`; прогресс идёт
   событием `operation-progress` по копируемым файлам, отмена — общим `cancel_operation`
   между файлами: уже скопированное остаётся, отчёт возвращается с `cancelled: true`;
-* копирование бэкапов идёт под общим замком архива.
+* копирование бэкапов идёт под `ArchiveService` (замок архивных операций из `Services`).
 
 Ошибки: `notFound` — каталог не является данными 1.4.0; `io` — не прочитан каталог
 или файл; `invalidArgument` — битый json 1.4.0 или каталог совпал с данными 2.0.0;

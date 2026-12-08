@@ -7,6 +7,7 @@
 //! работают с датированными копиями архива, как кнопки интерфейса.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -14,6 +15,7 @@ use serde_json::{Value, json};
 use sxmle_app::archive;
 use sxmle_app::backups;
 use sxmle_app::integrity::{self, ArchiveState};
+use sxmle_app::locks::ArchiveService;
 use sxmle_app::mods::ModEntry;
 use sxmle_app::paths::DataMode;
 use tauri::{AppHandle, Manager, UserAttentionType};
@@ -114,7 +116,12 @@ fn status(app: AppHandle, _args: Value) -> ToolFuture {
 			)
 		};
 
-		let archive = archive_facts(input.archive_path.clone(), paths).await?;
+		let archive = archive_facts(
+			input.archive_path.clone(),
+			paths,
+			app.state::<AppState>().archive_arc(),
+		)
+		.await?;
 
 		Ok(status_json(input, archive))
 	})
@@ -199,8 +206,9 @@ fn backup(app: AppHandle, _args: Value) -> ToolFuture {
 			);
 		}
 
+		let archive = app.state::<AppState>().archive_arc();
 		let (path, size) = blocking(move || {
-			let _guard = crate::commands::archive_guard();
+			let _guard = archive.guard();
 			let backup = backups::create_now(&source, &folder)
 				.map_err(|error| ToolError::internal(error.to_string()))?;
 			let (removed, failed) = backups::prune(&folder, keep);
@@ -304,9 +312,10 @@ struct ArchiveFacts {
 async fn archive_facts(
 	archive_path: Option<String>,
 	paths: sxmle_app::paths::Paths,
+	archive: Arc<ArchiveService>,
 ) -> Result<ArchiveFacts, ToolError> {
 	blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = archive.guard();
 		let file = archive_path.map(PathBuf::from);
 		let shown = file
 			.as_ref()

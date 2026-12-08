@@ -699,9 +699,10 @@ async fn create_backup(state: &AppState, archive: &str) -> AppResult<String> {
 	let source = PathBuf::from(archive);
 	let folder = state.paths().backup_folder();
 	let keep = usize::from(state.config().backup_limit);
+	let archive_service = state.archive_arc();
 
 	tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = archive_service.guard();
 		let backup = backups::create_now(&source, &folder)?;
 		let (removed, failed) = backups::prune(&folder, keep);
 

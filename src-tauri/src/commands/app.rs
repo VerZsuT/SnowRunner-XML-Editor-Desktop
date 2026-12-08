@@ -29,7 +29,7 @@ pub fn reset_to_defaults(app: AppHandle, state: State<'_, AppState>) -> AppResul
 	state.reject_if_ai()?;
 
 	// Не удаляем каталоги, пока фоновая команда пишет архив.
-	let _guard = crate::commands::archive_guard();
+	let _guard = state.archive().guard();
 
 	state.reset()?;
 	app.restart();

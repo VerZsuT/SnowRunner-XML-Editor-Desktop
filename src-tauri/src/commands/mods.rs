@@ -61,9 +61,10 @@ pub async fn add_mod(state: State<'_, AppState>, path: String) -> AppResult<Vec<
 	let target = state.paths().mods_temp();
 	let unpack_pak = pak.clone();
 	let unpack_name = name.clone();
+	let archive = state.archive_arc();
 
 	let size = tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = archive.guard();
 
 		mods::unpack(&unpack_pak, &target, &unpack_name)
 	})
@@ -108,8 +109,10 @@ pub async fn remove_mod(state: State<'_, AppState>, name: String) -> AppResult<V
 		state.paths().mods_temp().join(&name)
 	};
 
+	let archive = state.archive_arc();
+
 	tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = archive.guard();
 
 		if dir.is_dir()
 			&& let Err(error) = fs::remove_dir_all(&dir)
@@ -146,10 +149,11 @@ pub async fn sync_mods(app: AppHandle, state: State<'_, AppState>) -> AppResult<
 	let entries = state.mods().entries().to_vec();
 	let target = state.paths().mods_temp();
 	let cancel = state.operation().flag();
+	let archive = state.archive_arc();
 	let progress_app = app.clone();
 
 	let (synced, cancelled) = tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = archive.guard();
 		let mut throttle = ProgressThrottle::new();
 
 		mods::sync(

@@ -173,10 +173,11 @@ pub async fn unpack_initial(
 	let guard = start(&state, OperationKind::Unpack)?;
 	let started = Instant::now();
 	let cancel = state.operation().flag();
+	let archive = state.archive_arc();
 	let progress_app = app.clone();
 
 	let outcome = tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = archive.guard();
 		let mut throttle = ProgressThrottle::new();
 		let mut progress = |current: usize, total: usize| {
 			if throttle.should_emit(current, total) {
@@ -251,10 +252,11 @@ pub async fn refresh_archive(
 	let guard = start(&state, OperationKind::Refresh)?;
 	let started = Instant::now();
 	let cancel = state.operation().flag();
+	let archive = state.archive_arc();
 	let progress_app = app.clone();
 
 	let outcome = tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = archive.guard();
 		let mut throttle = ProgressThrottle::new();
 		let mut progress = |current: usize, total: usize| {
 			if throttle.should_emit(current, total) {
@@ -320,9 +322,10 @@ pub async fn archive_status(state: State<'_, AppState>) -> AppResult<ArchiveStat
 	let edited_count = state.library().edited().len() as u32;
 	let path = config.initial_path.clone().map(PathBuf::from);
 	let shown = config.initial_path;
+	let archive = state.archive_arc();
 
 	let status = tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = archive.guard();
 		let status = integrity::check(path.as_deref(), &paths.archive_fingerprint());
 		let writable = path
 			.as_deref()
@@ -395,10 +398,11 @@ pub async fn update_archive(
 	}
 
 	let guard = start(&state, OperationKind::UpdateArchive)?;
+	let archive = state.archive_arc();
 	let progress_app = app.clone();
 
 	let (result, updated) = tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = archive.guard();
 		let mut throttle = ProgressThrottle::new();
 		let mut progress = |current: usize, total: usize| {
 			if throttle.should_emit(current, total) {
@@ -454,9 +458,10 @@ pub async fn backup_archive(state: State<'_, AppState>, archive_path: String) ->
 	let source = PathBuf::from(archive_path);
 	let folder = state.paths().backup_folder();
 	let keep = usize::from(state.config().backup_limit);
+	let archive = state.archive_arc();
 
 	tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = archive.guard();
 		let backup = backups::create_now(&source, &folder)?;
 		let (removed, failed) = backups::prune(&folder, keep);
 
@@ -530,9 +535,10 @@ pub async fn restore_backup(
 	let progress_app = app.clone();
 	let progress_name = name.clone();
 	let restore_name = name.clone();
+	let archive = state.archive_arc();
 
 	let outcome = tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = archive.guard();
 		let backup = backups::find(&folder, &name)?;
 		let mut throttle = ProgressThrottle::new();
 		let mut progress = |current: usize, total: usize| {

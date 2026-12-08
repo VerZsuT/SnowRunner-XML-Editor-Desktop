@@ -457,10 +457,19 @@ PNG или пишут `.epf`. `game_texts` берёт результат из к
 `src-tauri/src`:
 
 * `commands/` — по файлу на группу команд; все регистрируются в `commands/mod.rs`;
-* `state.rs` — `AppState` с мьютексами и путями, в том числе `Mutex<Baselines>`,
-  `clear_baselines()` и `EpfScanCache`: разобранные `.epf` переживают шаг
-  «сканирование → импорт», если размер и время изменения файла не поменялись; после
-  импорта кэш очищается, ошибки чтения не кэшируются;
+* `state.rs` — `AppState` из трёх частей: `Arc<Workspace>` (`sxmle_app::workspace`:
+  пути, конфигурация, документы, `Library`, `Mods`, `Baselines` — по мьютексу на
+  хранилище), `Services` (`OperationControl`, `AiState`, `Arc<ArchiveService>`) и
+  `Caches` (`GameTextsCache`, `NameIndexCache`, `EpfScanCache`). Публичные геттеры
+  делегируют владельцу, сигнатуры прежние: `paths`, `config`, `library`, `mods`,
+  `documents`, `baselines`, `operation`, `ai`, `game_texts`, `names`, `epf_cache`.
+  Замок архивных операций — `sxmle_app::locks::ArchiveService` в `Services`, а не
+  глобальный `static`: команды берут его через `state.archive()`, а
+  `spawn_blocking`-замыкания — через `state.archive_arc()`. `reset` передаёт
+  сброс в `Workspace::reset`, затем очищает `epf_cache` и кэши игровых данных;
+  `clear_baselines` пишет файл через `Workspace`. `EpfScanCache` хранит разобранные
+  `.epf`: они переживают шаг «сканирование → импорт», если размер и время изменения
+  файла не поменялись; после импорта кэш очищается, ошибки чтения не кэшируются;
 * `commands/operations.rs` — `ProgressThrottle` (интервал `PROGRESS_INTERVAL` = 100 мс):
   первое событие проходит, промежуточные — не чаще интервала, последнее
   (`current >= total`) — всегда; `emit_progress`/`cancel_operation` и событие
@@ -525,7 +534,9 @@ PNG или пишут `.epf`. `game_texts` берёт результат из к
    архив (`initial.pak` или `.pak` мода) один раз обновляется **только своими записями**
    (`update_changed`, для основного — `update_changed_checked` с отпечатком). Пустой
    список изменений (например, `force` без правок) пересобирает каталог целиком
-   прежним `update_from_dir`;
+   прежним `update_from_dir`. На всё время пересборки берётся
+   `Arc<ArchiveService>` (`state.archive_arc()`), поэтому она не пересекается с
+   распаковкой, бэкапом и восстановлением копии;
 7. очистка `pending` только после успешной пересборки.
 
 `force_rebuild = true` при пустых списках правок и `pending`-записей выполняет те же

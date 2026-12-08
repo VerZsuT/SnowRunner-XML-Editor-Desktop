@@ -201,7 +201,7 @@ mtime и CRC32 канонического представления запис�
 
 Процесс блокирующий: Tauri-слой занимает `OperationControl` (одна длительная операция на
 приложение, `OperationKind::Recovery`, флаг отмены проверяется между файлами), выключает
-watcher и сериализует работу общим замком архива; прогресс идёт событием
+watcher и сериализует работу `ArchiveService`; прогресс идёт событием
 `operation-progress`.
 
 ### Обновление программы
@@ -260,7 +260,8 @@ MCP-клиент ──stdio──► SnowRunnerXMLEditor.exe --mcp ──named 
 | `mcp/error.rs` | `ToolError` и коды ошибок инструментов |
 
 Команды интерфейса (`ai_*`) и DTO живут в `src-tauri/src/commands/ai.rs`, модуль поднят
-в `lib.rs`; в `AppState` находятся `AiState`, кэш `GameTexts` по языку и кэш `NameIndex`.
+в `lib.rs`; в `AppState` находятся `Services` (`AiState`) и `Caches` (кэш `GameTexts`
+по языку и кэш `NameIndex`).
 Инструменты не добавляют Tauri-команд: их обработчики вызывают сценарии `sxmle-app`
 напрямую, поэтому `bindings.ts` и страницы интерфейса от набора инструментов не зависят.
 
@@ -379,30 +380,36 @@ MCP-клиент ──stdio──► SnowRunnerXMLEditor.exe --mcp ──named 
 
 | Состояние | Владелец | Где живёт |
 |---|---|---|
-| Файлы игры, XML-деревья, документы | Rust | `AppState` → `Documents` |
-| Конфигурация | Rust + снимок в UI | `jsons/config.json`, zustand |
-| Избранное и изменённые | Rust | `jsons/favorites.json`, `edited.json` |
+| Файлы игры, XML-деревья, документы | Rust | `AppState` → `Arc<Workspace>` → `Documents` |
+| Конфигурация | Rust + снимок в UI | `jsons/config.json`, `Workspace` → `Mutex<Config>`, zustand |
+| Избранное и изменённые | Rust | `jsons/favorites.json`, `edited.json` (`Workspace` → `Library`) |
 | Журнал полей документов | Rust | `jsons/edited-documents.json` (`Library` → `EditedDocument`) |
-| Моды | Rust | `jsons/mods.json` |
+| Моды | Rust | `jsons/mods.json` (`Workspace` → `Mods`) |
 | Отпечаток архива | Rust | `jsons/archive.json` |
 | Датированные бэкапы | Rust | `backups/initial_<штамп>.pak`, `config.json` → `backupLimit` |
-| Длительная операция и её отмена | Rust → React | `OperationControl`, событие `operation-progress` |
+| Замок архивных операций | Rust | `Services` → `Arc<ArchiveService>` (`sxmle_app::locks`) |
+| Длительная операция и её отмена | Rust → React | `Services` → `OperationControl`, событие `operation-progress` |
 | Состояние целостности архива | Rust → React | `ArchiveStatusDto`, событие `archive-status-changed`, `ArchiveGuardProvider` |
 | Открытый экран, фильтры, черновики полей | React | локальное состояние компонентов |
 | Язык интерфейса | Rust + модуль локализации | `config.json`, `T`, `LOCALES` |
 | Наблюдаемые файлы документов | Rust | `WatcherState` (`notify`) |
-| Режим AI, право записи, запросы доступа, журнал вызовов, сессии MCP | Rust | `AppState` → `AiState` (`mcp/ai.rs`) |
+| Режим AI, право записи, запросы доступа, журнал вызовов, сессии MCP | Rust | `Services` → `AiState` (`mcp/ai.rs`) |
 | Выданные разрешения на записи архива и `pending`-записи | Rust | `AiState.grants`, `PendingEntries` рядом с `Documents` |
-| Индекс имён и кэш игровых переводов для MCP | Rust | `AppState` → `NameIndexCache`, `GameTextsCache` |
+| Индекс имён и кэш игровых переводов для MCP | Rust | `Caches` → `NameIndexCache`, `GameTextsCache` |
 | Настройка MCP | Rust + снимок в UI | `config.json` → `aiMcp`, zustand |
 
 zustand хранит только UI-состояние. Игровые данные и документы в нём не дублируются.
 
 ## Конкурентность
 
-* `AppState` хранит `Mutex` для конфигурации, документов, избранного и модов, а также
-  `EpfScanCache` — разобранные `.epf` между шагом сканирования и пакетным импортом
-  (ключ — путь + размер + время изменения; после импорта кэш очищается).
+* `AppState` разделён на `Arc<Workspace>`, `Services` и `Caches`. `Workspace`
+  (`sxmle_app::workspace`) хранит по мьютексу на хранилище: конфигурация, документы,
+  `Library`, `Mods`, `Baselines`; геттеры `AppState` делегируют `Workspace`, поэтому
+  конкурентные чтения не сериализуются, а блокировка одного хранилища не задевает
+  остальные. `Caches` (`EpfScanCache`, `GameTextsCache`, `NameIndexCache`) — производные
+  снимки, которые сбрасываются после смены файлов игры; разобранные `.epf` переживают
+  шаг сканирования и пакетного импорта (ключ — путь + размер + время изменения; после
+  импорта кэш очищается).
 * Документ имеет `revision`; мутация с устаревшей версией получает `Conflict`.
 * `DocumentSession` в UI выстраивает операции в очередь, поэтому версия всегда актуальна.
 * `OperationControl` в `AppState` допускает одну длительную операцию за раз: `try_start`
@@ -424,11 +431,13 @@ zustand хранит только UI-состояние. Игровые данн
   пересборки архива (`Drop` для `TauriSaveUi`), в том числе при ошибке. Временных окон
   ожидания в интерфейсе нет, поэтому внешняя правка во время долгой пересборки не
   теряется.
-* Долгие операции с архивом выполняются в `spawn_blocking` и сериализуются общим замком
-  (распаковка, перечитывание, пересборка, сохранение, бэкап, восстановление копии,
-  синхронизация модов, восстановление параметров, импорт 1.4.0). Все они сообщают прогресс
-  событием `operation-progress`; операции `UpdateArchive`, `SaveDocuments` и `Restore`
-  не прерываются, остальные проверяют флаг между файлами. `archive_status`
+* Долгие операции с архивом выполняются в `spawn_blocking` и сериализуются
+  `ArchiveService` (`sxmle_app::locks`, живёт в `Services`; команды берут его через
+  `state.archive()`, замыкания — через `state.archive_arc()`): распаковка,
+  перечитывание, пересборка, сохранение, бэкап, восстановление копии,
+  синхронизация модов, восстановление параметров, импорт 1.4.0. Все они сообщают
+  прогресс событием `operation-progress`; операции `UpdateArchive`, `SaveDocuments` и
+  `Restore` не прерываются, остальные проверяют флаг между файлами. `archive_status`
   тоже выполняется под этим замком, чтобы не читать архив во время пересборки;
   `discard_previous` при любой идущей операции возвращает `conflict`.
 * Один экземпляр на пользователя: `tauri-plugin-single-instance` не даёт запустить второй

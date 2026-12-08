@@ -891,9 +891,10 @@ async fn update_archives(
 	ui.progress(kind, 0, 0);
 
 	let progress_ui = Arc::clone(ui);
+	let archive = state.archive_arc();
 
 	let updated = tauri::async_runtime::spawn_blocking(move || {
-		let _guard = crate::commands::archive_guard();
+		let _guard = archive.guard();
 
 		for target in targets {
 			// Событие на каждую запись — это тысячи сообщений IPC: пропускаем

@@ -1,0 +1,165 @@
+//! Данные программы, которыми владеет состояние приложения.
+//!
+//! [`Workspace`] — это доменная часть `AppState`: пути, конфигурация, реестр
+//! документов, избранное и изменённые файлы, список модов и снимки действий.
+//! На каждое хранилище — свой мьютекс: конкурентные чтения не сериализуются,
+//! а блокировка одного хранилища не задевает остальные.
+//!
+//! Модуль живёт в `sxmle-app`, потому что не знает Tauri: `Workspace::new`
+//! принимает уже прочитанную конфигурацию, а `reset` — признак отладочной
+//! сборки. Tauri-слой (`state.rs`) держит `Arc<Workspace>` и делегирует ему
+//! прежние геттеры `AppState`. Замок архивных операций — отдельный сервис
+//! [`crate::locks::ArchiveService`], он не входит в `Workspace`: это служебный
+//! эксклюзив, а не данные.
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use crate::action_baselines::{Baselines, BaselinesError};
+use crate::config::{Config, ConfigError, ConfigStore};
+use crate::documents::Documents;
+use crate::lists::Library;
+use crate::mods::Mods;
+use crate::paths::Paths;
+use crate::reset::{self, ResetError};
+
+/// Данные программы: пути, конфигурация, документы и пользовательские списки.
+pub struct Workspace {
+	/// Пути программы.
+	path: Paths,
+
+	/// Текущая конфигурация.
+	config: Mutex<Config>,
+
+	/// Реестр открытых документов.
+	documents: Mutex<Documents>,
+
+	/// Избранное и изменённые файлы, журнал полей.
+	library: Mutex<Library>,
+
+	/// Установленные модификации.
+	mods: Mutex<Mods>,
+
+	/// Снимки действий траков.
+	baselines: Mutex<Baselines>,
+}
+
+impl Workspace {
+	/// Создаёт хранилища по путям и уже прочитанной конфигурации.
+	///
+	/// Чтение конфигурации, версия программы и `tauri::is_dev()` остаются в
+	/// Tauri-слое: `Workspace` не знает ни об окружении, ни о Tauri.
+	pub fn new(paths: Paths, config: Config) -> Self {
+		let library = Library::load(
+			paths.json("favorites"),
+			paths.json("edited"),
+			paths.edited_documents(),
+		);
+		let mods = Mods::load(paths.json("mods"));
+		let baselines = Baselines::load(paths.action_baselines());
+
+		Self {
+			path: paths,
+			config: Mutex::new(config),
+			documents: Mutex::new(Documents::new()),
+			library: Mutex::new(library),
+			mods: Mutex::new(mods),
+			baselines: Mutex::new(baselines),
+		}
+	}
+
+	/// Пути программы.
+	pub fn paths(&self) -> &Paths {
+		&self.path
+	}
+
+	/// Текущая конфигурация.
+	pub fn config(&self) -> Config {
+		self.config
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.clone()
+	}
+
+	/// Сохраняет конфигурацию: версия и тип сборки остаются от текущей.
+	pub fn save_config(&self, next: Config) -> Result<Config, ConfigError> {
+		let mut current = self.config.lock().unwrap_or_else(PoisonError::into_inner);
+		let mut next = next;
+
+		next.version.clone_from(&current.version);
+		next.build_type.clone_from(&current.build_type);
+		next.sanitize_lang();
+		next.sanitize_backup_limit();
+
+		ConfigStore::new(self.path.json("config")).save(&next)?;
+		*current = next.clone();
+
+		Ok(next)
+	}
+
+	/// Избранное и изменённые файлы.
+	pub fn library(&self) -> MutexGuard<'_, Library> {
+		self.library.lock().unwrap_or_else(PoisonError::into_inner)
+	}
+
+	/// Установленные модификации.
+	pub fn mods(&self) -> MutexGuard<'_, Mods> {
+		self.mods.lock().unwrap_or_else(PoisonError::into_inner)
+	}
+
+	/// Реестр открытых документов.
+	pub fn documents(&self) -> MutexGuard<'_, Documents> {
+		self.documents
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+	}
+
+	/// Снимки действий траков.
+	pub fn baselines(&self) -> MutexGuard<'_, Baselines> {
+		self.baselines
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+	}
+
+	/// Снимки действий для замены набора (сброс программы).
+	pub fn baselines_mut(&self) -> MutexGuard<'_, Baselines> {
+		self.baselines
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+	}
+
+	/// Очищает снимки действий: и память, и файл.
+	///
+	/// Возвращает число удалённых снимков. Нужно после распаковки, перечитывания
+	/// и восстановления архива, а также после импорта 1.4.0: снимки относятся к
+	/// прежней версии файлов игры.
+	pub fn clear_baselines(&self) -> Result<usize, BaselinesError> {
+		self.baselines_mut().clear()
+	}
+
+	/// Возвращает программу к первоначальному состоянию.
+	///
+	/// Удаляет распакованные данные игры, бэкапы, избранное, правки и моды,
+	/// затем записывает стандартную конфигурацию — как при первом запуске.
+	/// Реестр документов не очищается: команда Tauri перезапускает программу,
+	/// а прежнее поведение сохраняется.
+	pub fn reset(&self, is_dev: bool) -> Result<(), ResetError> {
+		let mut config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
+		let fresh = reset::reset(&self.path, &config.version, is_dev)?;
+
+		*config = fresh;
+		drop(config);
+
+		*self.library() = Library::load(
+			self.path.json("favorites"),
+			self.path.json("edited"),
+			self.path.edited_documents(),
+		);
+		*self.mods() = Mods::load(self.path.json("mods"));
+		*self.baselines_mut() = Baselines::load(self.path.action_baselines());
+
+		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod tests;

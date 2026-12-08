@@ -160,25 +160,33 @@ fn search_kind(kind: DocumentKind) -> SearchKind {
 }
 
 /// Индекс имён из кэша `AppState` (строится один раз на распаковку).
+///
+/// Входные данные считаются до `get_or_build`: замок кэша имён не должен
+/// держаться, пока берутся замки модов, переводов и конфигурации. `names` —
+/// листовой замок, как в `read.rs::name_index`.
 fn name_index(state: &AppState) -> Arc<NameIndex> {
-	state.names().get_or_build(|| {
-		let files = GameFiles::new(GameDirs::from_paths(state.paths()), None);
-		let mut texts: BTreeMap<String, Arc<GameTexts>> = BTreeMap::new();
+	if let Some(cached) = state.names().get() {
+		return cached;
+	}
 
-		for lang in ["EN", "RU", "DE", "CH"] {
-			texts.insert(lang.to_owned(), state.game_texts(lang));
-		}
+	let files = GameFiles::new(GameDirs::from_paths(state.paths()), None);
+	let mut texts: BTreeMap<String, Arc<GameTexts>> = BTreeMap::new();
 
-		let mods: Vec<String> = state
-			.mods()
-			.entries()
-			.iter()
-			.map(|entry| entry.name.clone())
-			.collect();
-		let archive = state.config().initial_path.map(PathBuf::from);
+	for lang in ["EN", "RU", "DE", "CH"] {
+		texts.insert(lang.to_owned(), state.game_texts(lang));
+	}
 
-		NameIndex::build(&files, &texts, &mods, archive.as_deref())
-	})
+	let mods: Vec<String> = state
+		.mods()
+		.entries()
+		.iter()
+		.map(|entry| entry.name.clone())
+		.collect();
+	let archive = state.config().initial_path.map(PathBuf::from);
+
+	state
+		.names()
+		.get_or_build(|| NameIndex::build(&files, &texts, &mods, archive.as_deref()))
 }
 
 /// Разрешает имя документа резолвером §4.18 в надёжных уровнях (запись).
