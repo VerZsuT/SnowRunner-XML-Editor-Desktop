@@ -22,6 +22,7 @@ pub mod paths;
 pub mod perf;
 pub mod recovery;
 pub mod reset;
+pub mod save;
 pub mod search;
 pub mod sockets;
 pub mod system;
