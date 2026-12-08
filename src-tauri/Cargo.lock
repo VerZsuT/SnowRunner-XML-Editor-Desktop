@@ -3507,6 +3507,7 @@ version = "2.0.0"
 dependencies = [
  "base64 0.23.1",
  "chrono",
+ "crc32fast",
  "flate2",
  "notify",
  "serde",

@@ -215,8 +215,7 @@ describe('EditorPage: внешнее изменение', () => {
 		await waitFor(() => expect(screen.getByRole('button', { name: 'save' })).toBeEnabled())
 	})
 
-	// Дальше файл не перечитывается сразу: сохранение ставит паузу watcher,
-	// поэтому проверки ждут её окончания явным таймаутом.
+	// Временных окон после сохранения больше нет: событие сразу проверяется.
 	it('разрешает сохранение после перечитывания чистого документа', async () => {
 		const handle = await openEditor(false)
 
@@ -238,7 +237,7 @@ describe('EditorPage: внешнее изменение', () => {
 		const handle = await openEditor(false)
 
 		act(() => handle.emit(['scout_trailer_flatbed_1.xml']))
-		await waitFor(() => expect(handle.client.reset).toHaveBeenCalledTimes(1), { timeout: 5000 })
+		await waitFor(() => expect(handle.client.reset).toHaveBeenCalledTimes(1))
 
 		let finish: ((value: SaveResult[]) => void) | undefined
 
@@ -249,18 +248,22 @@ describe('EditorPage: внешнее изменение', () => {
 		await userEvent.click(screen.getByRole('button', { name: 'save' }))
 		await waitFor(() => expect(handle.client.saveAll).toHaveBeenCalledWith(true))
 
-		// Файл изменили ещё раз, пока шла запись: событие не должно потеряться.
+		// Файл изменили ещё раз, пока шла запись: событие обрабатывается сразу,
+		// без ожидания окончания сохранения.
 		act(() => handle.emit(['scout_trailer_flatbed_1.xml']))
-		await act(async () => finish?.([]))
+		await waitFor(() => expect(handle.client.reset).toHaveBeenCalledTimes(2))
 
-		await waitFor(() => expect(handle.client.reset).toHaveBeenCalledTimes(2), { timeout: 5000 })
+		await act(async () => finish?.([]))
 	})
 
-	it('не перечитывает файл, записанный своим сохранением', async () => {
+	// Свою запись Rust отбрасывает по содержимому (CRC32 + размер, см.
+	// watcher/tests.rs), поэтому интерфейс не ставит пауз и сразу реагирует
+	// на событие после сохранения.
+	it('обрабатывает событие после сохранения без задержки', async () => {
 		const handle = await openEditor(false)
 
 		act(() => handle.emit(['scout_trailer_flatbed_1.xml']))
-		await waitFor(() => expect(handle.client.reset).toHaveBeenCalledTimes(1), { timeout: 5000 })
+		await waitFor(() => expect(handle.client.reset).toHaveBeenCalledTimes(1))
 
 		let finish: ((value: SaveResult[]) => void) | undefined
 
@@ -271,7 +274,6 @@ describe('EditorPage: внешнее изменение', () => {
 		await userEvent.click(screen.getByRole('button', { name: 'save' }))
 		await waitFor(() => expect(handle.client.saveAll).toHaveBeenCalledWith(true))
 
-		act(() => handle.emit(['scout_trailer_flatbed_1.xml']))
 		await act(async () => finish?.([{
 			docId: 'doc-1',
 			path: 'scout_trailer_flatbed_1.xml',
@@ -279,12 +281,9 @@ describe('EditorPage: внешнее изменение', () => {
 			revision: 7
 		}]))
 
-		// Отложенная проверка после паузы: событие своей записи документ не перечитывает.
-		await act(async () => {
-			await new Promise(resolve => setTimeout(resolve, 2_500))
-		})
+		act(() => handle.emit(['scout_trailer_flatbed_1.xml']))
 
-		expect(handle.client.reset).toHaveBeenCalledTimes(1)
+		await waitFor(() => expect(handle.client.reset).toHaveBeenCalledTimes(2))
 		expect(screen.queryByText('Файл изменён вне редактора')).not.toBeInTheDocument()
 	})
 })

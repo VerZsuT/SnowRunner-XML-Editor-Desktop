@@ -71,30 +71,6 @@ interface EditorData {
 	addons: AddonDocument[]
 }
 
-/** До какого времени события watcher игнорируются: своё сохранение тоже меняет файлы. */
-let suppressWatcherUntil = 0
-
-/** Обычная пауза после своей записи: watcher успевает прислать событие. */
-const WATCH_SUPPRESSION = 1_500
-
-/**
- * Пауза на всё время сохранения: пересборка большого архива длится дольше.
- * События за это время не выбрасываются, а проверяются после сохранения.
- */
-const SAVE_WATCH_SUPPRESSION = Number.POSITIVE_INFINITY
-
-/** Задержка повторной проверки событий, пришедших во время своей записи. */
-const WATCH_RECHECK_DELAY = 500
-
-/** Сколько от начала сохранения события его файлов считаются своей записью. */
-const OWN_WRITE_GRACE = 3_000
-
-/**
- * Ключи файлов, записанных последним сохранением, и время его начала: документы
- * пишутся в первые мгновения, а пересборка архива может идти минутами.
- */
-let savedWrites: { paths: Set<string>, startedAt: number } | null = null
-
 /** Минимальное время показа окна сохранения: короткая запись не должна мигать. */
 const SAVE_MODAL_MIN_MS = 500
 
@@ -112,11 +88,6 @@ const DEFAULT_EPF_SCOPE: EpfScope = {
 	related: true,
 	addons: true,
 	actions: true
-}
-
-/** Откладывает реакцию на события watcher. */
-function suppressWatcher(ms = WATCH_SUPPRESSION): void {
-	suppressWatcherUntil = Date.now() + ms
 }
 
 /** Параметры страницы редактора. */
@@ -428,6 +399,8 @@ export function EditorPage({
 	}, [data])
 
 	// Файлы могли изменить во внешнем редакторе: перечитываем модели без потери окна.
+	// Свои записи сюда не доходят: Rust отбрасывает их по содержимому (CRC32+размер),
+	// поэтому временных окон ожидания в интерфейсе нет.
 	useEffect(() => {
 		if (!watchKey || !client.watch) {
 			return
@@ -436,64 +409,8 @@ export function EditorPage({
 		const paths = watchKey.split('\u0000')
 		let stop: (() => void) | undefined
 		let disposed = false
-		// События, пришедшие во время своей записи: не выбрасываем, а повторяем
-		// проверку после паузы — внешняя правка во время сохранения иначе
-		// осталась бы незамеченной до следующего изменения файла.
-		const pending = new Map<string, number>()
-		let timer: ReturnType<typeof setTimeout> | null = null
-
-		/** Повторная проверка отложенных событий, когда пауза закончится. */
-		function scheduleCheck(): void {
-			if (disposed || timer !== null) {
-				return
-			}
-
-			const wait = Math.min(Math.max(suppressWatcherUntil - Date.now(), 0), WATCH_RECHECK_DELAY)
-
-			timer = setTimeout(() => {
-				timer = null
-
-				if (disposed) {
-					return
-				}
-
-				// Сохранение ещё идёт: ждём дальше, ничего не теряя.
-				if (Date.now() < suppressWatcherUntil) {
-					scheduleCheck()
-
-					return
-				}
-
-				const own = savedWrites
-				const changed = [...pending.entries()]
-					.filter(([path, arrived]) => (
-						!own
-						|| !own.paths.has(pathKey(path))
-						|| arrived > own.startedAt + OWN_WRITE_GRACE
-					))
-					.map(([path]) => path)
-
-				pending.clear()
-
-				if (changed.length > 0) {
-					void refresh(changed)
-				}
-			}, wait + 50)
-		}
 
 		async function refresh(changed: string[]) {
-			if (Date.now() < suppressWatcherUntil) {
-				const now = Date.now()
-
-				for (const path of changed) {
-					pending.set(path, now)
-				}
-
-				scheduleCheck()
-
-				return
-			}
-
 			const current = dataRef.current
 
 			if (!current) {
@@ -559,10 +476,6 @@ export function EditorPage({
 		return () => {
 			disposed = true
 			stop?.()
-
-			if (timer !== null) {
-				clearTimeout(timer)
-			}
 		}
 	}, [client, ignoredPaths, message, reloadPaths, watchKey])
 
@@ -819,7 +732,6 @@ export function EditorPage({
 			return
 		}
 
-		suppressWatcher(SAVE_WATCH_SUPPRESSION)
 		setIgnoredPaths(new Set())
 		setExternal(null)
 		const started = Date.now()
@@ -833,12 +745,6 @@ export function EditorPage({
 			// документы уже записаны, dirty в Rust снят, и обычный saveAll
 			// не стал бы пересобирать архив.
 			const saved = await client.saveAll(true)
-
-			// События по этим файлам в начале записи — своя запись, а не внешняя правка.
-			savedWrites = {
-				paths: new Set(saved.map(entry => pathKey(entry.path))),
-				startedAt: started
-			}
 
 			// saveAll сохраняет документы в Rust, минуя сессии: без этого
 			// звёздочка несохранённых правок осталась бы после записи.
@@ -887,9 +793,6 @@ export function EditorPage({
 			} else {
 				message.error(toMessage(reason))
 			}
-		} finally {
-			// Пауза кончилась и после ошибки: иначе watcher молчал бы лишнюю минуту.
-			suppressWatcher()
 		}
 
 		// Короткая запись не должна мигать окном: сообщение уже показано.
@@ -1189,7 +1092,6 @@ export function EditorPage({
 		let addons: DefaultsReport[] = []
 
 		setResetBusy(true)
-		suppressWatcher(2000)
 		setIgnoredPaths(new Set())
 		setExternal(null)
 

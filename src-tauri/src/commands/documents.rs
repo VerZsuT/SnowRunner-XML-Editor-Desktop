@@ -23,7 +23,7 @@ use sxmle_domain::game::entities::{
 	Engine, Gearbox, SuspensionSet, Truck, TruckAddon, Wheel, Wheels, Winch,
 };
 use sxmle_domain::xml::{Element, parse_bytes};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::commands::archive::emit_state;
 use crate::commands::game::files;
@@ -31,6 +31,7 @@ use crate::commands::operations::{OperationKind, ProgressThrottle, emit_progress
 use crate::defaults::{self, DefaultValue};
 use crate::error::{AppResult, CommandError};
 use crate::state::{AppState, OperationGuard};
+use crate::watcher::WatcherState;
 
 /// Элемент документа по имени.
 fn element<'a>(document: &'a Document, name: &str) -> AppResult<&'a Element> {
@@ -462,9 +463,22 @@ impl SaveUi for TauriSaveUi {
 	}
 
 	fn documents_written(&self, paths: &[PathBuf], bytes: &[Vec<u8>]) {
-		// Этап 2 подключит `WatcherState`: сохранение запомнит пути, CRC32 и
-		// размеры, чтобы watcher отбрасывал свои записи по содержимому.
-		let _ = (paths, bytes);
+		// Сохранение запоминает размер и CRC32 записанных файлов: watcher
+		// отбросит события о них по содержимому, а не по времени.
+		self.app
+			.state::<WatcherState>()
+			.remember_written(paths, bytes);
+	}
+}
+
+impl Drop for TauriSaveUi {
+	fn drop(&mut self) {
+		// `Arc<dyn SaveUi>` дропается после `update_archives` — и при ошибке
+		// пересборки тоже, поэтому отпечатки снимаются на любом пути. Иначе
+		// следующее внешнее изменение файла приняли бы за свою запись.
+		if let Some(watcher) = self.app.try_state::<WatcherState>() {
+			watcher.clear_written();
+		}
 	}
 }
 

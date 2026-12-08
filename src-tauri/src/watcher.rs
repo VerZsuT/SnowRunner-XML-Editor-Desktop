@@ -3,8 +3,8 @@
 //! Внешний редактор может изменить файл, пока окно открыто: watcher сообщает
 //! webview пути изменённых файлов, а интерфейс перечитывает модели.
 
-use std::collections::{BTreeSet, HashSet};
-use std::path::PathBuf;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -26,6 +26,54 @@ pub struct DocumentsChanged {
 	pub paths: Vec<String>,
 }
 
+/// Отпечаток своего записанного файла: размер и CRC32 содержимого.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WriteStamp {
+	/// Длина файла в байтах.
+	pub len: u64,
+
+	/// CRC32 содержимого файла.
+	pub crc32: u32,
+}
+
+/// Ключ пути для сравнения своих записей.
+///
+/// Windows не различает регистр и слэши, а watcher и сохранение могут отдать
+/// один и тот же файл по-разному, поэтому ключ — как `pathKey` в интерфейсе:
+/// обратные слэши заменяются прямыми, строка приводится к нижнему регистру.
+fn path_key(path: &Path) -> PathBuf {
+	PathBuf::from(path.to_string_lossy().replace('\\', "/").to_lowercase())
+}
+
+/// Проверяет, что событие относится к своей записи, и снимает отпечаток.
+///
+/// Сравниваются размер и CRC32 файла на диске: время изменения не участвует,
+/// поэтому медленная запись и долгая пересборка архива ложных событий не дают.
+///
+/// Отпечаток снимается в любом случае: он описывает одну запись. Если файл
+/// совпал, событие своё и подавляется; если не совпал или не читается — на
+/// диске уже другое содержимое, события по нему внешние, а хранить несовпавший
+/// отпечаток незачем: он лишь заставлял бы читать и хэшировать файл на каждое
+/// следующее событие. Второе событие той же записи после снятия отпечатка
+/// дойдёт до интерфейса, но документ к этому моменту уже чистый — перечитывание
+/// безвредно.
+fn take_own_write(writes: &Mutex<HashMap<PathBuf, WriteStamp>>, path: &Path) -> bool {
+	let stamp = writes
+		.lock()
+		.unwrap_or_else(|error| error.into_inner())
+		.remove(&path_key(path));
+
+	let Some(stamp) = stamp else {
+		return false;
+	};
+
+	let Ok(bytes) = std::fs::read(path) else {
+		return false;
+	};
+
+	stamp.len == bytes.len() as u64 && stamp.crc32 == crc32fast::hash(&bytes)
+}
+
 /// Один watcher на окно: набор наблюдаемых файлов заменяется при открытии редактора.
 #[derive(Default)]
 pub struct WatcherState {
@@ -33,9 +81,39 @@ pub struct WatcherState {
 	watched: Arc<Mutex<HashSet<PathBuf>>>,
 	pending: Arc<Mutex<HashSet<PathBuf>>>,
 	scheduled: Arc<AtomicBool>,
+	/// Отпечатки своих записей: watcher отбрасывает события о них по содержимому.
+	writes: Arc<Mutex<HashMap<PathBuf, WriteStamp>>>,
 }
 
 impl WatcherState {
+	/// Запоминает записанные документы: размер и CRC32 считаются из переданных
+	/// байтов, без чтения диска.
+	pub fn remember_written(&self, paths: &[PathBuf], bytes: &[Vec<u8>]) {
+		let mut writes = self
+			.writes
+			.lock()
+			.unwrap_or_else(|error| error.into_inner());
+
+		for (path, bytes) in paths.iter().zip(bytes) {
+			writes.insert(
+				path_key(path),
+				WriteStamp {
+					len: bytes.len() as u64,
+					crc32: crc32fast::hash(bytes),
+				},
+			);
+		}
+	}
+
+	/// Снимает все отпечатки: пересборка архива закончилась (или сорвалась),
+	/// своих записей больше не ждём.
+	pub fn clear_written(&self) {
+		self.writes
+			.lock()
+			.unwrap_or_else(|error| error.into_inner())
+			.clear();
+	}
+
 	/// Выключает наблюдение: пустой набор путей освобождает watcher.
 	///
 	/// Нужно на входе в режим AI и во время операций, которые сами пишут файлы
@@ -75,6 +153,7 @@ impl WatcherState {
 		}
 
 		let watched = Arc::clone(&self.watched);
+		let writes = Arc::clone(&self.writes);
 		let pending = Arc::clone(&self.pending);
 		let scheduled = Arc::clone(&self.scheduled);
 		let on_change: Arc<dyn Fn(Vec<String>) + Send + Sync> = Arc::new(on_change);
@@ -100,6 +179,14 @@ impl WatcherState {
 						.filter(|path| watched.contains(path))
 						.collect::<Vec<_>>()
 				};
+
+				// Свои записи отбрасываются по содержимому: файл читается и
+				// хэшируется только для путей из `writes`, то есть документов,
+				// записанных сохранением; чужие события не читают диск вовсе.
+				let changed = changed
+					.into_iter()
+					.filter(|path| !take_own_write(&writes, path))
+					.collect::<Vec<_>>();
 
 				if changed.is_empty() {
 					return;
