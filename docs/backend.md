@@ -443,6 +443,17 @@ pub fn apply_vehicle_batch(/* ... */) -> Result<AppliedVehicle, EpfError>;
 
 ## Tauri-слой
 
+Правило потоков: команда, которая читает или пишет файловую систему, помечается
+`#[tauri::command(async)]` — тело исполняется в пуле потоков Tauri, а не в главном,
+сигнатуры и `State<'_, AppState>` при этом не меняются. Синхронной остаётся только
+команда с дешёвым чтением из памяти (`list_documents`, `document_info`,
+`state.mods().entries()`, `document_truck` и т. п.). По этому правилу в пул потоков
+переведены `scan_epf`, `export_epf`, `game_texts`, `open_document`,
+`open_addon_document`, `find_mods`, `mod_preview`: они читают `.epf`, строки, XML и
+PNG или пишут `.epf`. `game_texts` берёт результат из кэша `AppState::game_texts`,
+поэтому файлы строк читаются один раз на язык, а `invalidate_game_caches` сбрасывает
+кэш после смены файлов игры.
+
 `src-tauri/src`:
 
 * `commands/` — по файлу на группу команд; все регистрируются в `commands/mod.rs`;
@@ -456,7 +467,12 @@ pub fn apply_vehicle_batch(/* ... */) -> Result<AppliedVehicle, EpfError>;
   `operation-progress`. Ограничитель применён во всех длительных сценариях распаковки,
   пересборки, сохранения, восстановления, синхронизации модов и импорта 1.4.0.
   В `OperationKind` добавлены `ImportEpf`/`ExportEpf`, оба отменяемые: отмена — до
-  бэкапа/записи, после неё команда доводит операцию до конца;
+  бэкапа/записи, после неё команда доводит операцию до конца. `ScanEpf` введён только
+  для взаимного исключения с импортом: скан и пакетный импорт делят `EpfScanCache`,
+  поэтому одновременный запуск даёт `conflict`. Операция не отменяется
+  (`cancellable() == false`) и не эмитит `operation-progress` — окна прогресса у
+  сканирования нет. Одиночный `export_epf` занимает `ExportEpf` — тот же вид, что
+  пакетный `export_epf_many`, поэтому они не идут одновременно;
 * `commands/documents.rs` — `SaveSession`/`SaveUi`/`TauriSaveUi`: единственный вход
   сохранения (`begin`/`adopt`/`run`) — проверка архива, журнал, запись документов,
   метка «изменён», пересборка архивов; его используют `save_document`,
@@ -464,7 +480,8 @@ pub fn apply_vehicle_batch(/* ... */) -> Result<AppliedVehicle, EpfError>;
   `save: true`);
 * `commands/epf.rs` — `scan_epf`, `import_epf` (`scope`, `save`), `export_epf`,
   `import_epf_many`, `export_epf_many`: тонкий слой над `sxmle-app::epf`/`graph`,
-  операциями и `SaveSession`. `scan_epf` наполняет `EpfScanCache`, пакетный импорт
+  операциями и `SaveSession`. `scan_epf` под охранником `OperationKind::ScanEpf`
+  наполняет `EpfScanCache`, пакетный импорт
   забирает оттуда файлы и очищает кэш, пакетный экспорт не закрывает документы между
   автомобилями (`collect_vehicle_batch`) и делает `close_all` на любом исходе;
   фазы сценариев размечены `sxmle_app::perf`;

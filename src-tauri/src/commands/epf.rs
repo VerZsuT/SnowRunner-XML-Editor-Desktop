@@ -36,10 +36,28 @@ use crate::state::AppState;
 /// приходит в отчёте. Нужен модалке массового импорта. Разобранные файлы
 /// запоминаются для `import_epf_many`: следующий шаг забирает их, если файл
 /// не изменился с момента сканирования.
-#[tauri::command]
+///
+/// Чтение — ввод-вывод, поэтому команда исполняется в пуле потоков Tauri
+/// (`#[tauri::command(async)]`), а не в главном. Занимает
+/// `OperationKind::ScanEpf` только ради взаимного исключения с импортом:
+/// скан и импорт делят `EpfScanCache`. Отмены и прогресса у операции нет.
+#[tauri::command(async)]
 #[specta::specta]
 pub fn scan_epf(state: State<'_, AppState>, paths: Vec<String>) -> AppResult<EpfScanReport> {
-	Ok(scan_files(&state, paths))
+	scan_epf_guarded(&state, paths)
+}
+
+/// Сканирование под захватом операции; вынесено из команды ради тестов без Tauri.
+///
+/// Занято — `conflict` (как у импорта): одновременный скан и импорт испортили
+/// бы общий кэш разбора. Прогресс не эмитится: у хелпера нет `AppHandle`.
+fn scan_epf_guarded(state: &AppState, paths: Vec<String>) -> AppResult<EpfScanReport> {
+	let _guard = state
+		.operation()
+		.try_start(OperationKind::ScanEpf)
+		.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?;
+
+	Ok(scan_files(state, paths))
 }
 
 /// Общая часть сканирования: разбор и кэш для пакетного импорта.
@@ -77,7 +95,10 @@ fn scan_files(state: &AppState, paths: Vec<String>) -> EpfScanReport {
 ///
 /// Файл дополняется: чужие профили сохраняются, профиль этого автомобиля
 /// заменяется выбранным составом. Пишутся только редактируемые поля.
-#[tauri::command]
+/// Чтение и запись файла — ввод-вывод, поэтому команда исполняется в пуле
+/// потоков Tauri. Занимает `OperationKind::ExportEpf` до записи: одиночный и
+/// пакетный экспорт не идут одновременно (пакетный занимает тот же вид).
+#[tauri::command(async)]
 #[specta::specta]
 pub fn export_epf(
 	state: State<'_, AppState>,
@@ -87,6 +108,10 @@ pub fn export_epf(
 ) -> AppResult<EpfExportReport> {
 	state.reject_if_ai()?;
 
+	let _guard = state
+		.operation()
+		.try_start(OperationKind::ExportEpf)
+		.ok_or_else(|| CommandError::conflict("другая операция уже выполняется"))?;
 	let main = state.documents().get(&doc_id)?.info().clone();
 	let files = files(&state, main.mod_name.clone());
 	let mut documents = state.documents();
@@ -817,6 +842,103 @@ mod tests {
 			state.epf_cache().len(),
 			1,
 			"новый скан не тащит прошлый выбор"
+		);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn scan_epf_во_время_импорта_возвращает_conflict() {
+		let dir = temp_dir("scan-conflict-import");
+		let state = app_state(&dir);
+		let guard = state
+			.operation()
+			.try_start(OperationKind::ImportEpf)
+			.expect("импорт занят");
+
+		let error = scan_epf_guarded(&state, Vec::new()).expect_err("скан не начинается");
+
+		assert_eq!(error.code, ErrorCode::Conflict);
+		assert_eq!(state.operation().kind(), Some(OperationKind::ImportEpf));
+
+		drop(guard);
+		assert!(
+			scan_epf_guarded(&state, Vec::new()).is_ok(),
+			"после импорта скан свободен"
+		);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn импорт_во_время_скана_возвращает_conflict() {
+		let dir = temp_dir("import-conflict-scan");
+		let state = app_state(&dir);
+		let _scan = state
+			.operation()
+			.try_start(OperationKind::ScanEpf)
+			.expect("скан занят");
+
+		assert!(
+			state
+				.operation()
+				.try_start(OperationKind::ImportEpf)
+				.is_none(),
+			"импорт не начинается во время скана"
+		);
+		assert_eq!(state.operation().kind(), Some(OperationKind::ScanEpf));
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn scan_epf_не_отменяется_и_не_эмитит_прогресс() {
+		let dir = temp_dir("scan-no-progress");
+		let state = app_state(&dir);
+		let _scan = state
+			.operation()
+			.try_start(OperationKind::ScanEpf)
+			.expect("скан занят");
+
+		assert!(!OperationKind::ScanEpf.cancellable(), "вид не отменяется");
+		assert_eq!(state.operation().cancel(), None, "отменять нечего");
+		assert!(
+			!state.operation().flag().load(Ordering::SeqCst),
+			"флаг отмены не выставлен"
+		);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn scan_epf_и_импорт_подряд_не_теряют_кэш() {
+		let dir = temp_dir("scan-import-cache");
+		let path = dir.join("sample.epf");
+		let state = app_state(&dir);
+
+		fs::write(
+			&path,
+			r#"{"version":"4.0","vehicles":[{"info":{"name":"ank_mk38","isTrailer":false},"data":{"/Truck/TruckData":{"FuelCapacity":"200"}}}]}"#,
+		)
+		.expect("файл .epf");
+
+		let report =
+			scan_epf_guarded(&state, vec![path.to_string_lossy().into_owned()]).expect("скан");
+
+		assert_eq!(report.files.len(), 1);
+		assert_eq!(state.epf_cache().len(), 1, "скан наполнил кэш");
+
+		// Путь импорта забирает разобранный файл, пока тот не изменился.
+		let file = state.epf_cache().take(&path).expect("файл из кэша скана");
+
+		assert_eq!(file.version, "4.0");
+		assert!(state.epf_cache().is_empty(), "запись израсходована");
+		assert!(
+			state
+				.operation()
+				.try_start(OperationKind::ImportEpf)
+				.is_some(),
+			"после скана операция свободна"
 		);
 
 		let _ = fs::remove_dir_all(&dir);

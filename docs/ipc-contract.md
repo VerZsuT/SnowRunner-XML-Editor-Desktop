@@ -154,12 +154,21 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 
 Все длительные сценарии занимают `OperationControl` до конца команды; повторный запуск
 операции во время операции возвращает `conflict` («другая операция уже выполняется»).
+I/O-команды (`scan_epf`, `export_epf`, `game_texts`, `open_document`,
+`open_addon_document`, `find_mods`, `mod_preview`) исполняются вне главного потока
+(`#[tauri::command(async)]`); это исполнение, а не контракт — сигнатуры, DTO и события
+те же.
 `OperationKind`: `unpack`, `refresh`, `updateArchive`, `saveDocuments`, `restore`,
-`syncMods`, `recovery`, `legacyImport`, `importEpf`, `exportEpf`. Отмена между файлами
-работает для `unpack`, `refresh`, `syncMods`, `recovery`, `legacyImport`; не отменяются
-`updateArchive`, `saveDocuments`, `restore` — для них `cancel_operation` возвращает `false`.
+`syncMods`, `recovery`, `legacyImport`, `importEpf`, `exportEpf`, `scanEpf`. Отмена между
+файлами работает для `unpack`, `refresh`, `syncMods`, `recovery`, `legacyImport`; не
+отменяются `updateArchive`, `saveDocuments`, `restore`, `scanEpf` — для них
+`cancel_operation` возвращает `false`.
 У `importEpf` и `exportEpf` отмена доступна до старта бэкапа/записи; если флаг выставлен
 после него, команда доводит операцию до конца и возвращает `cancelled: false`.
+`scanEpf` введён только для взаимного исключения с импортом: `scan_epf` и
+`import_epf_many` делят кэш разбора `EpfScanCache`, поэтому скан во время импорта и
+импорт во время скана возвращают `conflict`. Событий `operation-progress` для
+`scanEpf` нет — окно прогресса не открывается.
 Отдельной `cancel_recovery` больше нет: восстановление параметров отменяется тем же
 `cancel_operation`.
 
@@ -363,7 +372,9 @@ CSP уже разрешает `data:` в `img-src`, поэтому webview не 
 | `errors` | `EpfImportFailure { name, message }[]`; ошибка одного автомобиля не отменяет остальные |
 
 `export_epf` пишет профиль одного автомобиля с графом в `.epf` 4.0; файл дополняется
-записями выбранного автомобиля, чужие профили сохраняются. Отчёт `EpfExportReport`:
+записями выбранного автомобиля, чужие профили сохраняются. Команда занимает
+`OperationKind::ExportEpf` — тот же вид, что пакетный `export_epf_many`, поэтому
+одновременно они не идут (`conflict`). Отчёт `EpfExportReport`:
 `path`, `selectors` (селекторов с редактируемыми полями), `attributes`, `actions`,
 `related`/`addons` (записей с непустыми `data`), `missingRelated`/`missingAddons`
 (связанных документов и аддонов, которые не удалось открыть). `export_epf_many`

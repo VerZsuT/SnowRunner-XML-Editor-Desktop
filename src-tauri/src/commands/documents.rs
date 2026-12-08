@@ -41,7 +41,11 @@ fn element<'a>(document: &'a Document, name: &str) -> AppResult<&'a Element> {
 }
 
 /// Открывает документ игры и регистрирует его в реестре.
-#[tauri::command]
+///
+/// Разбор одного файла короткий, но чтение — ввод-вывод: команда исполняется в
+/// пуле потоков Tauri (`#[tauri::command(async)]`), отдельный охранник
+/// операции не нужен.
+#[tauri::command(async)]
 #[specta::specta]
 pub fn open_document(
 	state: State<'_, AppState>,
@@ -58,7 +62,10 @@ pub fn open_document(
 }
 
 /// Открывает аддон по пути из списка аддонов.
-#[tauri::command]
+///
+/// Чтение файла — ввод-вывод: команда исполняется в пуле потоков Tauri,
+/// отдельный охранник операции не нужен.
+#[tauri::command(async)]
 #[specta::specta]
 pub fn open_addon_document(state: State<'_, AppState>, path: String) -> AppResult<DocumentInfo> {
 	state.reject_if_ai()?;

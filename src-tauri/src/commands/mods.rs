@@ -33,7 +33,10 @@ pub fn list_mods(state: State<'_, AppState>) -> Vec<ModEntry> {
 }
 
 /// Моды, найденные по стандартному пути SnowRunner.
-#[tauri::command]
+///
+/// Поиск читает каталоги игры, поэтому команда исполняется в пуле потоков
+/// Tauri (`#[tauri::command(async)]`), а не в главном.
+#[tauri::command(async)]
 #[specta::specta]
 pub fn find_mods() -> Vec<ModCandidate> {
 	mods::find_candidates()
@@ -188,7 +191,8 @@ pub async fn sync_mods(app: AppHandle, state: State<'_, AppState>) -> AppResult<
 ///
 /// Читает PNG из `modsTemp/<мод>/ui/textures` по значению `UiIcon328x458`.
 /// Готовый data URL разрешён CSP для `img-src`: webview не читает файлы сам.
-#[tauri::command]
+/// Чтение файла — ввод-вывод, поэтому команда исполняется в пуле потоков Tauri.
+#[tauri::command(async)]
 #[specta::specta]
 pub fn mod_preview(
 	state: State<'_, AppState>,

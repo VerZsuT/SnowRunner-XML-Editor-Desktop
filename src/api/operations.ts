@@ -71,6 +71,10 @@ export function operationTitle(kind: OperationKind, texts: OperationTexts): stri
 			return texts.title
 		case 'legacyImport':
 			return texts.title
+		// Скан .epf не показывает окно прогресса: операция нужна только для
+		// взаимного исключения с импортом. Ветка обязательна для exhaustive switch.
+		case 'scanEpf':
+			return texts.importEpf
 	}
 }
 

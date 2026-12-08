@@ -109,6 +109,13 @@ pub enum OperationKind {
 
 	/// Пакетный экспорт параметров в `.epf` с графом автомобиля.
 	ExportEpf,
+
+	/// Сканирование выбранных `.epf` перед импортом.
+	///
+	/// Операция нужна только для взаимного исключения с импортом: скан и
+	/// пакетный импорт делят кэш разбора `EpfScanCache`. Прогресса и отмены у
+	/// неё нет — сканирование короткое, а окно прогресса не открывается.
+	ScanEpf,
 }
 
 impl OperationKind {
@@ -116,7 +123,7 @@ impl OperationKind {
 	///
 	/// Истинно для `Unpack`, `Refresh`, `SyncMods`, `Recovery`, `LegacyImport`,
 	/// `ImportEpf`, `ExportEpf`; ложно для `UpdateArchive`, `SaveDocuments`,
-	/// `Restore`.
+	/// `Restore`, `ScanEpf`.
 	pub fn cancellable(self) -> bool {
 		matches!(
 			self,
@@ -182,6 +189,16 @@ mod tests {
 	/// Интервал тестов: любой, тесты двигают время вручную.
 	fn throttle() -> ProgressThrottle {
 		ProgressThrottle::with_interval(Duration::from_millis(100))
+	}
+
+	#[test]
+	fn scan_epf_не_отменяется_и_не_в_списке_отменяемых() {
+		assert!(!OperationKind::ScanEpf.cancellable());
+		assert_eq!(
+			serde_json::to_string(&OperationKind::ScanEpf).expect("сериализация вида"),
+			"\"scanEpf\"",
+			"контракт bindings.ts: вариант в camelCase"
+		);
 	}
 
 	#[test]

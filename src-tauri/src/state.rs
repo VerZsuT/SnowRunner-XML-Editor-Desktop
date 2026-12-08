@@ -571,6 +571,7 @@ mod tests {
 			OperationKind::UpdateArchive,
 			OperationKind::SaveDocuments,
 			OperationKind::Restore,
+			OperationKind::ScanEpf,
 		] {
 			let control = OperationControl::default();
 			let _guard = control.try_start(kind).expect("старт");

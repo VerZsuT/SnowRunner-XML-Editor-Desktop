@@ -142,7 +142,12 @@ export const commands = {
 	unmarkEdited: (name: string, options?: InvokeOptions) => typedError<boolean, CommandError>(__TAURI_INVOKE("unmark_edited", { name }, options)),
 	/**  Установленные моды. */
 	listMods: (options?: InvokeOptions) => __TAURI_INVOKE<ModEntry[]>("list_mods", undefined, options),
-	/**  Моды, найденные по стандартному пути SnowRunner. */
+	/**
+	 *  Моды, найденные по стандартному пути SnowRunner.
+	 * 
+	 *  Поиск читает каталоги игры, поэтому команда исполняется в пуле потоков
+	 *  Tauri (`#[tauri::command(async)]`), а не в главном.
+	 */
 	findMods: (options?: InvokeOptions) => __TAURI_INVOKE<ModCandidate[]>("find_mods", undefined, options),
 	/**  Добавляет `.pak` моду: распаковывает файлы игры и сохраняет запись в списке. */
 	addMod: (path: string, options?: InvokeOptions) => typedError<ModEntry[], CommandError>(__TAURI_INVOKE("add_mod", { path }, options)),
@@ -166,6 +171,7 @@ export const commands = {
 	 * 
 	 *  Читает PNG из `modsTemp/<мод>/ui/textures` по значению `UiIcon328x458`.
 	 *  Готовый data URL разрешён CSP для `img-src`: webview не читает файлы сам.
+	 *  Чтение файла — ввод-вывод, поэтому команда исполняется в пуле потоков Tauri.
 	 */
 	modPreview: (modName: string, texture: string, options?: InvokeOptions) => typedError<string | null, CommandError>(__TAURI_INVOKE("mod_preview", { modName, texture }, options)),
 	/**  Траки из основной игры, DLC и модов. */
@@ -174,11 +180,30 @@ export const commands = {
 	listTrailers: (options?: InvokeOptions) => typedError<VehicleFile[], CommandError>(__TAURI_INVOKE("list_trailers", undefined, options)),
 	/**  Аддоны трака: <трак>_tuning, trucks/addons, DLC и моды. */
 	listAddons: (truck: string, modName: string | null, options?: InvokeOptions) => typedError<AddonFile[], CommandError>(__TAURI_INVOKE("list_addons", { truck, modName }, options)),
-	/**  Игровые переводы языка интерфейса: строки игры и распакованных модов. */
+	/**
+	 *  Игровые переводы языка интерфейса: строки игры и распакованных модов.
+	 * 
+	 *  Загрузка читает файлы строк, поэтому команда исполняется в пуле потоков
+	 *  Tauri (`#[tauri::command(async)]`), а не в главном. Результат кэшируется в
+	 *  `AppState`: повторный вызов того же языка файлы не перечитывает, а
+	 *  `invalidate_game_caches` сбрасывает кэш после распаковки, перечитывания,
+	 *  восстановления архива и синхронизации модов.
+	 */
 	gameTexts: (lang: string, options?: InvokeOptions) => __TAURI_INVOKE<GameTexts>("game_texts", { lang }, options),
-	/**  Открывает документ игры и регистрирует его в реестре. */
+	/**
+	 *  Открывает документ игры и регистрирует его в реестре.
+	 * 
+	 *  Разбор одного файла короткий, но чтение — ввод-вывод: команда исполняется в
+	 *  пуле потоков Tauri (`#[tauri::command(async)]`), отдельный охранник
+	 *  операции не нужен.
+	 */
 	openDocument: (kind: DocumentKind, name: string, modName: string | null, options?: InvokeOptions) => typedError<DocumentInfo, CommandError>(__TAURI_INVOKE("open_document", { kind, name, modName }, options)),
-	/**  Открывает аддон по пути из списка аддонов. */
+	/**
+	 *  Открывает аддон по пути из списка аддонов.
+	 * 
+	 *  Чтение файла — ввод-вывод: команда исполняется в пуле потоков Tauri,
+	 *  отдельный охранник операции не нужен.
+	 */
 	openAddonDocument: (path: string, options?: InvokeOptions) => typedError<DocumentInfo, CommandError>(__TAURI_INVOKE("open_addon_document", { path }, options)),
 	/**  Сведения об открытом документе. */
 	documentInfo: (docId: string, options?: InvokeOptions) => typedError<DocumentInfo, CommandError>(__TAURI_INVOKE("document_info", { docId }, options)),
@@ -227,7 +252,7 @@ export const commands = {
 	/**
 	 *  Сохраняет все изменённые документы и сразу обновляет их архивы.
 	 * 
-	 *  `force` обновляет архив даже без dirty-правок: так сброс сразу
+	 *  `force` пересобирает архивы и без dirty-правок: так сброс сразу
 	 *  переносится в исходный `.pak`, не дожидаясь отдельного «Обновить архив».
 	 */
 	saveAllDocuments: (force: boolean | null, options?: InvokeOptions) => typedError<SaveResult[], CommandError>(__TAURI_INVOKE("save_all_documents", { force }, options)),
@@ -244,6 +269,11 @@ export const commands = {
 	 *  приходит в отчёте. Нужен модалке массового импорта. Разобранные файлы
 	 *  запоминаются для `import_epf_many`: следующий шаг забирает их, если файл
 	 *  не изменился с момента сканирования.
+	 * 
+	 *  Чтение — ввод-вывод, поэтому команда исполняется в пуле потоков Tauri
+	 *  (`#[tauri::command(async)]`), а не в главном. Занимает
+	 *  `OperationKind::ScanEpf` только ради взаимного исключения с импортом:
+	 *  скан и импорт делят `EpfScanCache`. Отмены и прогресса у операции нет.
 	 */
 	scanEpf: (paths: string[], options?: InvokeOptions) => typedError<EpfScanReport, CommandError>(__TAURI_INVOKE("scan_epf", { paths }, options)),
 	/**
@@ -251,6 +281,9 @@ export const commands = {
 	 * 
 	 *  Файл дополняется: чужие профили сохраняются, профиль этого автомобиля
 	 *  заменяется выбранным составом. Пишутся только редактируемые поля.
+	 *  Чтение и запись файла — ввод-вывод, поэтому команда исполняется в пуле
+	 *  потоков Tauri. Занимает `OperationKind::ExportEpf` до записи: одиночный и
+	 *  пакетный экспорт не идут одновременно (пакетный занимает тот же вид).
 	 */
 	exportEpf: (docId: string, path: string, scope: EpfScope | null, options?: InvokeOptions) => typedError<EpfExportReport, CommandError>(__TAURI_INVOKE("export_epf", { docId, path, scope }, options)),
 	/**
@@ -1295,7 +1328,15 @@ export type OperationKind =
 /**  Пакетный импорт параметров из `.epf` с графом автомобиля. */
 "importEpf" | 
 /**  Пакетный экспорт параметров в `.epf` с графом автомобиля. */
-"exportEpf";
+"exportEpf" | 
+/**
+ *  Сканирование выбранных `.epf` перед импортом.
+ * 
+ *  Операция нужна только для взаимного исключения с импортом: скан и
+ *  пакетный импорт делят кэш разбора `EpfScanCache`. Прогресса и отмены у
+ *  неё нет — сканирование короткое, а окно прогресса не открывается.
+ */
+"scanEpf";
 
 /**  Прогресс длительной операции. */
 export type OperationProgress = {
