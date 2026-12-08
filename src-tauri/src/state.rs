@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::commands::operations::OperationKind;
 use crate::error::{AppResult, CommandError};
@@ -13,7 +13,7 @@ use sxmle_app::config::{Config, ConfigError, ConfigStore};
 use sxmle_app::documents::Documents;
 use sxmle_app::epf::{EpfFile, EpfMeta, meta as epf_meta};
 use sxmle_app::lists::Library;
-use sxmle_app::locks::ArchiveService;
+use sxmle_app::locks::{ArchiveService, TrackedGuard};
 use sxmle_app::mods::Mods;
 use sxmle_app::paths::{Paths, PathsContext};
 use sxmle_app::search::NameIndex;
@@ -395,27 +395,27 @@ impl AppState {
 	}
 
 	/// Избранное и изменённые файлы.
-	pub fn library(&self) -> MutexGuard<'_, Library> {
+	pub fn library(&self) -> TrackedGuard<'_, Library> {
 		self.workspace.library()
 	}
 
 	/// Установленные модификации.
-	pub fn mods(&self) -> MutexGuard<'_, Mods> {
+	pub fn mods(&self) -> TrackedGuard<'_, Mods> {
 		self.workspace.mods()
 	}
 
 	/// Реестр открытых документов.
-	pub fn documents(&self) -> MutexGuard<'_, Documents> {
+	pub fn documents(&self) -> TrackedGuard<'_, Documents> {
 		self.workspace.documents()
 	}
 
 	/// Снимки действий траков.
-	pub fn baselines(&self) -> MutexGuard<'_, Baselines> {
+	pub fn baselines(&self) -> TrackedGuard<'_, Baselines> {
 		self.workspace.baselines()
 	}
 
 	/// Снимки действий для замены набора (сброс программы).
-	pub fn baselines_mut(&self) -> MutexGuard<'_, Baselines> {
+	pub fn baselines_mut(&self) -> TrackedGuard<'_, Baselines> {
 		self.workspace.baselines_mut()
 	}
 

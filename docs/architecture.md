@@ -388,6 +388,7 @@ MCP-клиент ──stdio──► SnowRunnerXMLEditor.exe --mcp ──named 
 | Отпечаток архива | Rust | `jsons/archive.json` |
 | Датированные бэкапы | Rust | `backups/initial_<штамп>.pak`, `config.json` → `backupLimit` |
 | Замок архивных операций | Rust | `Services` → `Arc<ArchiveService>` (`sxmle_app::locks`) |
+| Порядок захвата замков данных | Rust | `sxmle_app::locks::{LockKind, TrackedGuard}`; проверка в debug-сборке |
 | Длительная операция и её отмена | Rust → React | `Services` → `OperationControl`, событие `operation-progress` |
 | Состояние целостности архива | Rust → React | `ArchiveStatusDto`, событие `archive-status-changed`, `ArchiveGuardProvider` |
 | Открытый экран, фильтры, черновики полей | React | локальное состояние компонентов |
@@ -399,6 +400,9 @@ MCP-клиент ──stdio──► SnowRunnerXMLEditor.exe --mcp ──named 
 | Настройка MCP | Rust + снимок в UI | `config.json` → `aiMcp`, zustand |
 
 zustand хранит только UI-состояние. Игровые данные и документы в нём не дублируются.
+Замки данных берутся по иерархии (см. [«Конкурентность»](#конкурентность)):
+геттеры `Workspace` и `AppState` возвращают `TrackedGuard`, который в
+debug-сборке проверяет порядок захвата, а в release работает как `MutexGuard`.
 
 ## Конкурентность
 
@@ -410,6 +414,20 @@ zustand хранит только UI-состояние. Игровые данн
   снимки, которые сбрасываются после смены файлов игры; разобранные `.epf` переживают
   шаг сканирования и пакетного импорта (ключ — путь + размер + время изменения; после
   импорта кэш очищается).
+* Порядок захвата замков зафиксирован: `ArchiveService` (1) → `documents` (2) →
+  `baselines` (3) → `library` (4) → `mods` (5), ранги задаёт
+  `sxmle_app::locks::LockKind`. Держа замок ранга `N`, можно брать только более
+  нижние; повторный вход того же вида запрещён. Цепочка `documents → library`
+  разрешена (журнал полей пишется из-под реестра), а `library → documents` — нет.
+  `config` в иерархию не входит: геттер отдаёт клон, guard наружу не выдаётся;
+  кэши `Caches` — листовые замки. Геттеры `Workspace` и `AppState` возвращают
+  `TrackedGuard`: в debug-сборке он регистрирует вход в thread-local реестре и
+  паникует при нарушении порядка с цепочкой зажатых замков, в release проверки нет.
+  `OperationControl` — логическая аренда, а не мьютекс: `SaveSession::begin`
+  занимает операцию до замка архива; `AiState` не удерживается одновременно с
+  документами (`reject_if_ai` до захвата, `ai.enter/leave` без них, `ai_exit`
+  берёт `SaveSession` до `ai.leave`). Стресс-тест 8 потоков × 1250 итераций
+  проверяет отсутствие дедлока по таймауту и целостность `edited-documents.json`.
 * Документ имеет `revision`; мутация с устаревшей версией получает `Conflict`.
 * `DocumentSession` в UI выстраивает операции в очередь, поэтому версия всегда актуальна.
 * `OperationControl` в `AppState` допускает одну длительную операцию за раз: `try_start`

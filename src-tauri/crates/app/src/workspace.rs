@@ -3,7 +3,10 @@
 //! [`Workspace`] — это доменная часть `AppState`: пути, конфигурация, реестр
 //! документов, избранное и изменённые файлы, список модов и снимки действий.
 //! На каждое хранилище — свой мьютекс: конкурентные чтения не сериализуются,
-//! а блокировка одного хранилища не задевает остальные.
+//! а блокировка одного хранилища не задевает остальные. Геттеры отдают
+//! [`TrackedGuard`]: в debug-сборке он проверяет порядок захвата
+//! (`documents` → `baselines` → `library` → `mods`, см. [`crate::locks`]), а в
+//! release ведёт себя как обычный `MutexGuard`.
 //!
 //! Модуль живёт в `sxmle-app`, потому что не знает Tauri: `Workspace::new`
 //! принимает уже прочитанную конфигурацию, а `reset` — признак отладочной
@@ -12,12 +15,13 @@
 //! [`crate::locks::ArchiveService`], он не входит в `Workspace`: это служебный
 //! эксклюзив, а не данные.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 use crate::action_baselines::{Baselines, BaselinesError};
 use crate::config::{Config, ConfigError, ConfigStore};
 use crate::documents::Documents;
 use crate::lists::Library;
+use crate::locks::{LockKind, TrackedGuard};
 use crate::mods::Mods;
 use crate::paths::Paths;
 use crate::reset::{self, ResetError};
@@ -97,34 +101,52 @@ impl Workspace {
 	}
 
 	/// Избранное и изменённые файлы.
-	pub fn library(&self) -> MutexGuard<'_, Library> {
-		self.library.lock().unwrap_or_else(PoisonError::into_inner)
+	///
+	/// Замок [`LockKind::Library`]: держа документы, его брать можно, а наоборот
+	/// (списки → документы) — нет; порядок проверяет [`TrackedGuard`].
+	pub fn library(&self) -> TrackedGuard<'_, Library> {
+		TrackedGuard::new(
+			LockKind::Library,
+			self.library.lock().unwrap_or_else(PoisonError::into_inner),
+		)
 	}
 
 	/// Установленные модификации.
-	pub fn mods(&self) -> MutexGuard<'_, Mods> {
-		self.mods.lock().unwrap_or_else(PoisonError::into_inner)
+	pub fn mods(&self) -> TrackedGuard<'_, Mods> {
+		TrackedGuard::new(
+			LockKind::Mods,
+			self.mods.lock().unwrap_or_else(PoisonError::into_inner),
+		)
 	}
 
 	/// Реестр открытых документов.
-	pub fn documents(&self) -> MutexGuard<'_, Documents> {
-		self.documents
-			.lock()
-			.unwrap_or_else(PoisonError::into_inner)
+	pub fn documents(&self) -> TrackedGuard<'_, Documents> {
+		TrackedGuard::new(
+			LockKind::Documents,
+			self.documents
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner),
+		)
 	}
 
 	/// Снимки действий траков.
-	pub fn baselines(&self) -> MutexGuard<'_, Baselines> {
-		self.baselines
-			.lock()
-			.unwrap_or_else(PoisonError::into_inner)
+	pub fn baselines(&self) -> TrackedGuard<'_, Baselines> {
+		TrackedGuard::new(
+			LockKind::Baselines,
+			self.baselines
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner),
+		)
 	}
 
 	/// Снимки действий для замены набора (сброс программы).
-	pub fn baselines_mut(&self) -> MutexGuard<'_, Baselines> {
-		self.baselines
-			.lock()
-			.unwrap_or_else(PoisonError::into_inner)
+	pub fn baselines_mut(&self) -> TrackedGuard<'_, Baselines> {
+		TrackedGuard::new(
+			LockKind::Baselines,
+			self.baselines
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner),
+		)
 	}
 
 	/// Очищает снимки действий: и память, и файл.
