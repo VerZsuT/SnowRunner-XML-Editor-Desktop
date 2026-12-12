@@ -15,10 +15,8 @@ use serde_json::{Map, Value, json};
 use sxmle_app::action_baselines::ActionBaseline;
 use sxmle_app::actions::{self as actions, ActionError, Crane, Trailer};
 use sxmle_app::changes;
-use sxmle_app::documents::{
-	Document, DocumentInfo, DocumentKind, PendingEntry, WRITE_TEXT_LIMIT, WriteTextError,
-	document_hash, parse_replacement,
-};
+use sxmle_app::documents::{Document, DocumentInfo, DocumentKind, PendingEntry};
+use sxmle_app::edit::{self, ReplaceError, ReplaceRequest};
 use sxmle_app::editable;
 use sxmle_app::game::{GameDirs, GameFiles};
 use sxmle_app::integrity::{self, ArchiveState};
@@ -26,6 +24,8 @@ use sxmle_app::save::{SaveReason, SaveRequest, SaveSession};
 use sxmle_app::search::{NameIndex, ResolveError, ResolveTrust, Resolved, SearchKind};
 use sxmle_app::texts::GameTexts;
 use sxmle_domain::game::editable as field_rules;
+use sxmle_domain::game::position::Position;
+use sxmle_domain::game::value::{self as field_value, FieldValue};
 use sxmle_domain::xml::{XmlDocument, XmlError, ensure_path, resolve, resolve_mut};
 use tauri::{AppHandle, Manager};
 
@@ -412,21 +412,26 @@ fn invalid_xml(error: &sxmle_app::documents::DocumentError) -> ToolError {
 }
 
 /// Ошибка замены дерева в формате инструмента.
-fn write_text_error(error: WriteTextError) -> ToolError {
+fn replace_error(error: ReplaceError) -> ToolError {
 	match error {
-		WriteTextError::Document(error) => document_error(error),
-		WriteTextError::Xml(xml) => xml_error(&xml),
-		WriteTextError::TooLarge { size, limit } => ToolError::new(
+		ReplaceError::Document(error) => document_error(error),
+		ReplaceError::Xml(xml) => xml_error(&xml),
+		ReplaceError::TooLarge { size, limit } => ToolError::new(
 			codes::FILE_TOO_LARGE,
 			format!("XML is {size} bytes; the write limit is {limit} bytes."),
 		)
 		.with_hint("Edit known fields with sxmle_set_fields instead of replacing the whole file.")
 		.with_extra("size", size)
 		.with_extra("limit", limit),
-		WriteTextError::RootChanged { expected, actual } => ToolError::invalid_argument(format!(
+		ReplaceError::RootChanged { expected, actual } => ToolError::invalid_argument(format!(
 			"The root element changed: expected {expected}, got {actual}."
 		))
 		.with_hint("Keep the top-level elements of the document; edit inside them."),
+		ReplaceError::StaleHash { current, expected } => {
+			ToolError::conflict("File hash does not match `expectHash`; the file is unchanged.")
+				.with_current_expected(current, expected)
+				.with_hint("Read the file again with sxmle_read_file and retry with its new hash.")
+		}
 	}
 }
 
@@ -474,11 +479,89 @@ struct FieldEdit {
 	/// Имя атрибута.
 	attribute: String,
 
-	/// Новое значение; `null` удаляет атрибут.
-	value: Option<String>,
+	/// Новое значение; `Null` удаляет атрибут.
+	value: FieldValue,
 
 	/// Ожидаемое текущее значение (compare-and-swap); Some(None) — атрибута нет.
 	expect: Option<Option<String>>,
+}
+
+impl FieldEdit {
+	/// Значение в виде текста атрибута; `None` — удалить атрибут.
+	///
+	/// Формат задан `sxmle_domain::game::value::format` — тот же, что у
+	/// `set_field`, поэтому XML совпадает.
+	fn formatted(&self) -> Option<String> {
+		field_value::format(&self.value)
+	}
+}
+
+/// Разбирает значение поля из JSON в типизированное [`FieldValue`].
+///
+/// Принимаются строка (сырой текст атрибута), число, `bool`, массив строк,
+/// позиция `{x, y, z}` и `null` (удалить атрибут). Всё остальное — ошибка
+/// аргумента: формат значения задан в одном месте, догадываться не нужно.
+fn parse_field_value(map: &Map<String, Value>, attribute: &str) -> Result<FieldValue, ToolError> {
+	let hint = "Use a string, number, boolean, array of strings, {x, y, z} position or null.";
+
+	match map.get("value") {
+		None | Some(Value::Null) => Ok(FieldValue::Null),
+		Some(Value::String(value)) => Ok(FieldValue::String(value.clone())),
+		Some(Value::Bool(value)) => Ok(FieldValue::Bool(*value)),
+		Some(Value::Number(value)) => match value.as_f64() {
+			Some(value) => Ok(FieldValue::Number(value)),
+			None => Err(ToolError::invalid_argument(format!(
+				"Value of `{attribute}` must be a finite number."
+			))
+			.with_hint(hint)),
+		},
+		Some(Value::Array(items)) => items
+			.iter()
+			.map(|item| match item {
+				Value::String(item) => Ok(item.clone()),
+				_ => Err(ToolError::invalid_argument(format!(
+					"Value of `{attribute}` must be an array of strings."
+				))
+				.with_hint(hint)),
+			})
+			.collect::<Result<Vec<String>, ToolError>>()
+			.map(FieldValue::List),
+		Some(Value::Object(position)) => {
+			parse_position(position, attribute).map(FieldValue::Position)
+		}
+	}
+}
+
+/// Разбирает позицию `{x, y, z}` в [`Position`].
+fn parse_position(position: &Map<String, Value>, attribute: &str) -> Result<Position, ToolError> {
+	for key in position.keys() {
+		if !matches!(key.as_str(), "x" | "y" | "z") {
+			return Err(ToolError::invalid_argument(format!(
+				"Position `{attribute}` has unknown coordinate `{key}`."
+			))
+			.with_hint("Pass only numeric x, y, z; or the string form `(x; y; z)`."));
+		}
+	}
+
+	let coordinate = |name: &str| -> Result<f64, ToolError> {
+		match position.get(name) {
+			Some(Value::Number(value)) => value.as_f64().ok_or_else(|| {
+				ToolError::invalid_argument(format!(
+					"Position `{attribute}` needs a finite numeric `{name}`."
+				))
+			}),
+			_ => Err(ToolError::invalid_argument(format!(
+				"Position `{attribute}` needs a numeric `{name}` coordinate."
+			))
+			.with_hint("Pass {x, y, z} numbers; or the string form `(x; y; z)`.")),
+		}
+	};
+
+	Ok(Position::new(
+		coordinate("x")?,
+		coordinate("y")?,
+		coordinate("z")?,
+	))
 }
 
 /// Разбирает и проверяет поля запроса, включая правила редактора.
@@ -513,15 +596,7 @@ fn parse_fields(
 			.and_then(Value::as_str)
 			.ok_or_else(|| ToolError::invalid_argument("Each field needs a string `attribute`."))?
 			.to_owned();
-		let value = match map.get("value") {
-			Some(Value::String(value)) => Some(value.clone()),
-			None | Some(Value::Null) => None,
-			Some(_) => {
-				return Err(ToolError::invalid_argument(format!(
-					"Value of `{attribute}` must be a string or null."
-				)));
-			}
-		};
+		let value = parse_field_value(map, &attribute)?;
 		let expect = if map.contains_key("expect") {
 			match map.get("expect") {
 				Some(Value::String(value)) => Some(Some(value.clone())),
@@ -592,6 +667,7 @@ fn set_field_on_tree(
 	view: &XmlDocument,
 	field: &FieldEdit,
 ) -> Result<(Option<String>, bool), ToolError> {
+	let value = field.formatted();
 	let before = match resolve(tree, &field.selector) {
 		Ok(element) => element.attr_value(&field.attribute),
 		Err(sxmle_domain::xml::SelectorError::NotFound(_)) => {
@@ -604,7 +680,7 @@ fn set_field_on_tree(
 		Err(error) => return Err(document_error(error.into())),
 	};
 
-	if before == field.value {
+	if before == value {
 		return Ok((before, false));
 	}
 
@@ -615,7 +691,7 @@ fn set_field_on_tree(
 	let element =
 		resolve_mut(tree, &field.selector).map_err(|error| document_error(error.into()))?;
 
-	match &field.value {
+	match &value {
 		Some(value) => element.set_attr_value(&field.attribute, value),
 		None => {
 			element.remove_attr_value(&field.attribute);
@@ -715,56 +791,37 @@ pub(crate) fn write_file_apply(state: &AppState, args: &Value) -> Result<Applied
 		));
 	}
 
-	if xml.len() as u64 > WRITE_TEXT_LIMIT {
-		return Err(ToolError::new(
-			codes::FILE_TOO_LARGE,
-			format!(
-				"XML is {} bytes; the write limit is {WRITE_TEXT_LIMIT} bytes.",
-				xml.len()
-			),
-		)
-		.with_hint("Edit known fields with sxmle_set_fields instead of replacing the whole file.")
-		.with_extra("size", xml.len() as u64)
-		.with_extra("limit", WRITE_TEXT_LIMIT));
-	}
+	// Предел размера проверяется до разрешения адреса: порядок ошибок прежний.
+	edit::check_write_size(&xml).map_err(replace_error)?;
 
 	let target = resolve_target(state, args)?;
 	let doc_id = target.doc_id.clone();
-	let (info, current_hash, before_tree) = {
-		let documents = state.documents();
-		let document = documents.get(&doc_id).map_err(document_error)?;
+	let outcome = {
+		let mut documents = state.documents();
 
-		(
-			document.info().clone(),
-			document.hash(),
-			document.document().clone(),
+		edit::replace_tree(
+			&mut documents,
+			&ReplaceRequest {
+				doc_id: &doc_id,
+				xml: &xml,
+				expect_hash: expect_hash.as_deref(),
+				dry_run,
+			},
 		)
+		.map_err(replace_error)?
 	};
-
-	if let Some(expected) = &expect_hash
-		&& !expected.eq_ignore_ascii_case(&current_hash)
-	{
-		return Err(ToolError::conflict(
-			"File hash does not match `expectHash`; the file is unchanged.",
-		)
-		.with_current_expected(current_hash.clone(), expected.clone())
-		.with_hint("Read the file again with sxmle_read_file and retry with its new hash."));
-	}
-
-	let parsed = parse_replacement(&before_tree, &xml).map_err(write_text_error)?;
-	let warnings = known_field_changes(info.kind, &before_tree, &parsed);
-	let changed = parsed != before_tree;
+	let warnings = known_field_changes(outcome.info.kind, &outcome.before, &outcome.parsed);
 
 	if dry_run {
 		return Ok(Applied {
 			value: attach_resolved(
 				json!({
-					"document": document_echo(&info),
-					"changed": changed,
-					"revision": info.revision,
-					"hash": current_hash,
-					"dryRunHash": document_hash(&parsed),
-					"unsaved": info.dirty,
+					"document": document_echo(&outcome.info),
+					"changed": outcome.changed,
+					"revision": outcome.info.revision,
+					"hash": outcome.previous_hash,
+					"dryRunHash": outcome.parsed_hash(),
+					"unsaved": outcome.info.dirty,
 					"dryRun": true,
 					"saved": false,
 					"warnings": warnings,
@@ -775,24 +832,12 @@ pub(crate) fn write_file_apply(state: &AppState, args: &Value) -> Result<Applied
 		});
 	}
 
-	let written = {
-		let mut documents = state.documents();
-
-		documents
-			.write_text(&doc_id, &xml)
-			.map_err(write_text_error)?
-	};
-	let info = {
-		let documents = state.documents();
-
-		documents
-			.get(&doc_id)
-			.map_err(document_error)?
-			.info()
-			.clone()
-	};
+	let written = outcome
+		.written
+		.as_ref()
+		.ok_or_else(|| ToolError::internal("replace_tree: нет результата записи без dryRun"))?;
 	let mut value = json!({
-		"document": document_echo(&info),
+		"document": document_echo(&outcome.info),
 		"changed": written.changed,
 		"revision": written.revision,
 		"hash": written.hash,
@@ -869,7 +914,7 @@ pub(crate) fn set_fields_apply(state: &AppState, args: &Value) -> Result<Applied
 					"selector": field.selector,
 					"attribute": field.attribute,
 					"before": value_json(before.as_deref()),
-					"after": value_json(field.value.as_deref()),
+					"after": value_json(field.formatted().as_deref()),
 					"changed": changed,
 				}));
 			}
@@ -932,14 +977,15 @@ pub(crate) fn set_fields_apply(state: &AppState, args: &Value) -> Result<Applied
 
 				current_field_value(document, &field.selector, &field.attribute)?
 			};
+			let value = field.formatted();
 
 			documents
-				.set_attr(
+				.set_field(
 					&doc_id,
 					revision,
 					&field.selector,
 					&field.attribute,
-					field.value.as_deref(),
+					&field.value,
 				)
 				.map_err(document_error)?;
 
@@ -947,8 +993,8 @@ pub(crate) fn set_fields_apply(state: &AppState, args: &Value) -> Result<Applied
 				"selector": field.selector,
 				"attribute": field.attribute,
 				"before": value_json(before.as_deref()),
-				"after": value_json(field.value.as_deref()),
-				"changed": before != field.value,
+				"after": value_json(value.as_deref()),
+				"changed": before != value,
 			}));
 		}
 	}
@@ -1616,6 +1662,29 @@ fn document_schema() -> Value {
 	})
 }
 
+/// Варианты значения поля: `null` удаляет атрибут.
+///
+/// Значение типизировано, как у команды `set_field`: строка остаётся сырым
+/// текстом атрибута, число, `bool`, список и позиция форматируются в Rust.
+pub(crate) fn value_variants() -> Value {
+	json!([
+		{ "type": "string" },
+		{ "type": "number" },
+		{ "type": "boolean" },
+		{ "type": "array", "items": { "type": "string" } },
+		{
+			"type": "object",
+			"properties": {
+				"x": { "type": "number" },
+				"y": { "type": "number" },
+				"z": { "type": "number" }
+			},
+			"required": ["x", "y", "z"]
+		},
+		{ "type": "null" }
+	])
+}
+
 /// Поле запроса `sxmle_set_fields`.
 fn field_schema() -> Value {
 	json!({
@@ -1623,7 +1692,10 @@ fn field_schema() -> Value {
 		"properties": {
 			"selector": { "type": "string", "description": "Element path from sxmle_read_fields, for example /EngineVariants/Engine." },
 			"attribute": { "type": "string", "description": "XML attribute name, for example Torque." },
-			"value": { "type": ["string", "null"], "description": "New value; null removes the attribute." },
+			"value": {
+				"description": "New value: string (raw attribute text), number, boolean, array of strings, {x, y, z} position or null (removes the attribute). The format lives in one place, the same as the set_field command.",
+				"oneOf": value_variants()
+			},
 			"expect": { "type": ["string", "null"], "description": "Compare-and-swap: current value that must match, else conflict." }
 		},
 		"required": ["selector", "attribute"],
@@ -1654,7 +1726,7 @@ pub fn defs() -> Vec<ToolDef> {
 		ToolDef {
 			name: "sxmle_set_fields",
 			title: "Set document fields",
-			description: "Set known editable fields of a document by XML selector and attribute. Validates each field against the known editable fields of the document: an unknown selector or attribute returns invalidArgument with the valid attribute names. `expect` is compare-and-swap: a mismatch returns conflict and changes nothing. Repeating the current value returns changed:false. Use dryRun to preview on a copy. Prefer this over sxmle_write_file for one known field; edits stay in memory until sxmle_save.",
+			description: "Set known editable fields by XML selector and attribute. Validates each field against the document editable fields: an unknown selector or attribute returns invalidArgument with the valid names. Values are typed: a string is raw attribute text; a number, boolean, array of strings or {x, y, z} position is formatted once in Rust (same as set_field); null removes the attribute. `expect` is compare-and-swap: a mismatch returns conflict and changes nothing. Repeating the current value returns changed:false. dryRun previews. Prefer it for one known field; edits stay in memory until sxmle_save.",
 			schema: || {
 				object_schema(
 					json!({
@@ -1761,6 +1833,7 @@ mod tests {
 	use std::fs;
 	use std::path::{Path, PathBuf};
 
+	use sxmle_app::documents::WRITE_TEXT_LIMIT;
 	use sxmle_app::paths::{DataMode, Paths};
 	use sxmle_domain::xml::resolve;
 
@@ -2161,6 +2234,200 @@ mod tests {
 		assert!(!document.dirty);
 
 		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn set_fields_принимает_типизированные_значения() {
+		let (state, dir) = app_state("set-fields-typed");
+		open_truck(&state, &dir, "truck", TRUCK);
+
+		let applied = set_fields_apply(
+			&state,
+			&json!({
+				"document": { "kind": "truck", "name": "truck" },
+				"fields": [
+					{ "selector": "/Truck/TruckData", "attribute": "FuelCapacity", "value": 210 },
+					{ "selector": "/Truck/GameData", "attribute": "Price", "value": ["RU", "US"] },
+					{ "selector": "/Truck/TruckData/Winch", "attribute": "Length", "value": { "x": 1.5, "y": 2, "z": -3 } },
+					{ "selector": "/Truck/GameData", "attribute": "UnlockByExploration", "value": true },
+					{ "selector": "/Truck/GameData", "attribute": "UnlockByRank", "value": 3 },
+				],
+			}),
+		)
+		.unwrap();
+		let changes = applied.value["changes"].as_array().unwrap();
+		let after: Vec<&Value> = changes.iter().map(|change| &change["after"]).collect();
+
+		assert_eq!(
+			after,
+			vec![
+				&json!("210"),
+				&json!("RU,US"),
+				&json!("(1.5; 2; -3)"),
+				&json!("true"),
+				&json!("3"),
+			],
+			"тип значения и формат"
+		);
+
+		{
+			let documents = state.documents();
+			let tree = documents.get("doc-1").unwrap().document();
+			let value = |selector: &str, attribute: &str| {
+				resolve(tree, selector)
+					.unwrap()
+					.attr_value(attribute)
+					.map(|value| value.to_owned())
+			};
+
+			assert_eq!(
+				value("/Truck/TruckData", "FuelCapacity").as_deref(),
+				Some("210")
+			);
+			assert_eq!(value("/Truck/GameData", "Price").as_deref(), Some("RU,US"));
+			assert_eq!(
+				value("/Truck/TruckData/Winch", "Length").as_deref(),
+				Some("(1.5; 2; -3)")
+			);
+		}
+
+		// Строковое значение по-прежнему принимается как сырой текст.
+		let applied = set_fields_apply(
+			&state,
+			&json!({
+				"document": { "kind": "truck", "name": "truck" },
+				"fields": [{ "selector": "/Truck/TruckData", "attribute": "FuelCapacity", "value": "300" }],
+			}),
+		)
+		.unwrap();
+
+		assert_eq!(applied.value["changes"][0]["after"], "300");
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn set_fields_отклоняет_мусор_в_значении() {
+		let (state, dir) = app_state("set-fields-garbage");
+		open_truck(&state, &dir, "truck", TRUCK);
+
+		for value in [
+			json!([1, 2]),
+			json!({ "x": 1, "y": 2 }),
+			json!({ "x": 1, "y": 2, "z": 3, "w": 4 }),
+			json!({ "x": "1", "y": 2, "z": 3 }),
+		] {
+			let error = set_fields_apply(
+				&state,
+				&json!({
+					"document": { "kind": "truck", "name": "truck" },
+					"fields": [{ "selector": "/Truck/TruckData", "attribute": "FuelCapacity", "value": value }],
+				}),
+			)
+			.unwrap_err();
+
+			assert_eq!(
+				error.code,
+				codes::INVALID_ARGUMENT,
+				"значение {value}: {error:?}"
+			);
+			assert!(error.hint.is_some(), "подсказка о формате: {error:?}");
+		}
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn mcp_set_fields_и_set_field_дают_один_xml() {
+		// Один набор значений: MCP разбирает JSON и вызывает `set_field`, второй
+		// реестр идёт тем же `set_field` напрямую — XML обязан совпасть.
+		let fields: [(&str, &str, FieldValue); 5] = [
+			(
+				"/Truck/TruckData",
+				"FuelCapacity",
+				FieldValue::Number(210.0),
+			),
+			(
+				"/Truck/TruckData/Winch",
+				"Length",
+				FieldValue::Position(Position::new(1.5, 2.0, -3.0)),
+			),
+			(
+				"/Truck/GameData",
+				"Price",
+				FieldValue::List(vec!["RU".to_owned(), "US".to_owned()]),
+			),
+			(
+				"/Truck/GameData",
+				"UnlockByExploration",
+				FieldValue::Bool(true),
+			),
+			(
+				"/Truck/TruckData",
+				"FuelCapacity",
+				FieldValue::String("350".to_owned()),
+			),
+		];
+
+		let (state, dir) = app_state("contract-mcp");
+		open_truck(&state, &dir, "truck", TRUCK);
+		let json_fields: Vec<Value> = fields
+			.iter()
+			.map(|(selector, attribute, value)| match value {
+				FieldValue::Number(number) => {
+					json!({ "selector": selector, "attribute": attribute, "value": number })
+				}
+				FieldValue::Position(position) => {
+					json!({ "selector": selector, "attribute": attribute, "value": { "x": position.x, "y": position.y, "z": position.z } })
+				}
+				FieldValue::List(values) => {
+					json!({ "selector": selector, "attribute": attribute, "value": values })
+				}
+				FieldValue::Bool(value) => {
+					json!({ "selector": selector, "attribute": attribute, "value": value })
+				}
+				FieldValue::String(value) => {
+					json!({ "selector": selector, "attribute": attribute, "value": value })
+				}
+				FieldValue::Null => {
+					json!({ "selector": selector, "attribute": attribute, "value": null })
+				}
+			})
+			.collect();
+		set_fields_apply(
+			&state,
+			&json!({ "document": { "kind": "truck", "name": "truck" }, "fields": json_fields }),
+		)
+		.unwrap();
+		let mcp_xml = {
+			let documents = state.documents();
+
+			documents.get("doc-1").unwrap().document().to_xml()
+		};
+
+		let (direct_state, direct_dir) = app_state("contract-direct");
+		open_truck(&direct_state, &direct_dir, "truck", TRUCK);
+		{
+			let mut documents = direct_state.documents();
+
+			for (selector, attribute, value) in &fields {
+				let revision = documents.get("doc-1").unwrap().info().revision;
+
+				documents
+					.set_field("doc-1", revision, selector, attribute, value)
+					.unwrap();
+			}
+		}
+		let direct_xml = {
+			let documents = direct_state.documents();
+
+			documents.get("doc-1").unwrap().document().to_xml()
+		};
+
+		assert_eq!(mcp_xml, direct_xml, "MCP и set_field дают одинаковый XML");
+
+		let _ = fs::remove_dir_all(&dir);
+		let _ = fs::remove_dir_all(&direct_dir);
 	}
 
 	#[test]

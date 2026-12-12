@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::game::GameDirs;
+use sxmle_domain::game::position::Position;
 
 /// Документ трака с атрибутом, вложенным элементом и сокетом.
 const TRUCK: &str = "<Truck>\r\n\t<TruckData FuelCapacity=\"200\" />\r\n\t<GameData>\r\n\t\t<WinchSocket Pos=\"(1; 2; 3)\" />\r\n\t</GameData>\r\n</Truck>\r\n";
@@ -934,6 +935,116 @@ fn правка_raw_пересобирает_вид_открытого_доку�
 		Some("210"),
 		"вид открытого документа обновлён"
 	);
+
+	let _ = fs::remove_dir_all(&dir);
+}
+
+/// Открывает трак в новом реестре и возвращает его с файлами игры.
+fn open_fresh(dir: &Path) -> Documents {
+	let files = files(dir);
+	let mut documents = Documents::new();
+
+	documents
+		.open(&files, DocumentKind::Truck, "truck")
+		.unwrap();
+
+	documents
+}
+
+#[test]
+fn set_field_даёт_тот_же_xml_что_set_attr() {
+	// Векторы формата значения: типизированное значение → текст атрибута.
+	let vectors: [(FieldValue, &str); 6] = [
+		(FieldValue::String("300".to_owned()), "300"),
+		(FieldValue::Number(210.0), "210"),
+		(FieldValue::Number(-0.25), "-0.25"),
+		(FieldValue::Bool(true), "true"),
+		(
+			FieldValue::List(vec!["RU".to_owned(), "US".to_owned()]),
+			"RU,US",
+		),
+		(
+			FieldValue::Position(Position::new(1.5, 2.0, -3.0)),
+			"(1.5; 2; -3)",
+		),
+	];
+
+	for (value, expected) in vectors {
+		let dir = work_dir();
+		write_truck(&dir, "truck", TRUCK);
+
+		let mut via_field = open_fresh(&dir);
+		let result = via_field
+			.set_field("doc-1", 0, "/Truck/TruckData", "FuelCapacity", &value)
+			.unwrap();
+
+		assert_eq!(
+			result.value.as_deref(),
+			Some(expected),
+			"значение {value:?}"
+		);
+
+		let mut via_attr = open_fresh(&dir);
+		via_attr
+			.set_attr(
+				"doc-1",
+				0,
+				"/Truck/TruckData",
+				"FuelCapacity",
+				Some(expected),
+			)
+			.unwrap();
+
+		assert_eq!(
+			via_field.get("doc-1").unwrap().document().to_xml(),
+			via_attr.get("doc-1").unwrap().document().to_xml(),
+			"XML совпадает для {value:?}"
+		);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+}
+
+#[test]
+fn set_field_удаляет_атрибут_и_не_меняет_версию_повтором() {
+	let dir = work_dir();
+	write_truck(&dir, "truck", TRUCK);
+
+	let mut documents = open_fresh(&dir);
+	let same = documents
+		.set_field(
+			"doc-1",
+			0,
+			"/Truck/TruckData",
+			"FuelCapacity",
+			&FieldValue::String("200".to_owned()),
+		)
+		.unwrap();
+
+	assert_eq!(same.revision, 0, "совпавшее значение — не мутация");
+	assert!(!same.dirty);
+
+	let removed = documents
+		.set_field(
+			"doc-1",
+			0,
+			"/Truck/TruckData",
+			"FuelCapacity",
+			&FieldValue::Null,
+		)
+		.unwrap();
+
+	assert_eq!(removed.revision, 1);
+	assert_eq!(removed.value, None);
+	assert!(removed.dirty);
+
+	let element = resolve(
+		documents.get("doc-1").unwrap().document(),
+		"/Truck/TruckData",
+	)
+	.unwrap();
+
+	assert_eq!(element.attr_value("FuelCapacity"), None, "атрибут удалён");
 
 	let _ = fs::remove_dir_all(&dir);
 }

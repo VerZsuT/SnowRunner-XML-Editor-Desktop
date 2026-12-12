@@ -33,6 +33,7 @@ use sxmle_domain::game::entities::{
 use sxmle_domain::game::field::Field;
 use sxmle_domain::game::limit::Limit;
 use sxmle_domain::game::position::Position;
+use sxmle_domain::game::value::FieldValue;
 use tauri::Manager;
 use tauri_specta::{ErrorHandlingMode, collect_events};
 
@@ -96,6 +97,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
 		.typ::<Field<Position>>()
 		.typ::<Limit>()
 		.typ::<Position>()
+		.typ::<FieldValue>()
 		.typ::<Config>()
 		.typ::<EditedFile>()
 		.typ::<GameTexts>()

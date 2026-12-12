@@ -19,6 +19,7 @@ use specta::Type;
 use sxmle_domain::game::entities::Truck;
 use sxmle_domain::game::inherit;
 use sxmle_domain::game::templates::Templates;
+use sxmle_domain::game::value::{self, FieldValue};
 use sxmle_domain::xml::{
 	Element, FormatPolicy, SelectorError, XmlDocument, XmlError, add_element as xml_add_element,
 	ensure_path, move_element as xml_move_element, parse, parse_bytes,
@@ -691,6 +692,25 @@ impl Documents {
 		Ok(document.mutated(selector, value.map(str::to_owned)))
 	}
 
+	/// Устанавливает типизированное значение атрибута.
+	///
+	/// Единственный формат значения задан [`value::format`]: команда
+	/// `set_field` и MCP-инструмент `sxmle_set_fields` идут этим путём, поэтому
+	/// одинаковые значения дают одинаковый XML. `FieldValue::Null` удаляет
+	/// атрибут, совпавшее значение не увеличивает версию.
+	pub fn set_field(
+		&mut self,
+		doc_id: &str,
+		revision: u32,
+		selector: &str,
+		attribute: &str,
+		value: &FieldValue,
+	) -> Result<MutationResult, DocumentError> {
+		let formatted = value::format(value);
+
+		self.set_attr(doc_id, revision, selector, attribute, formatted.as_deref())
+	}
+
 	/// Применяет изменение к дереву; ненулевой результат увеличивает версию и ставит dirty.
 	///
 	/// Нужен сценариям, которые меняют сразу несколько полей (восстановление после
@@ -1284,11 +1304,30 @@ impl Documents {
 			});
 		}
 
+		let parsed = {
+			let document = self.get(doc_id)?;
+
+			parse_replacement(&document.document, xml_text)?
+		};
+
+		self.write_tree(doc_id, parsed)
+	}
+
+	/// Заменяет реальное дерево уже разобранным деревом.
+	///
+	/// Проверки размера, корня и `expectHash` выполняет сценарий
+	/// [`crate::edit::replace_tree`]; этот метод только применяет дерево к
+	/// документу: пересобирает вид, увеличивает версию и ставит `dirty`.
+	/// Вызывать напрямую можно только после `parse_replacement`.
+	pub fn write_tree(
+		&mut self,
+		doc_id: &str,
+		parsed: XmlDocument,
+	) -> Result<WrittenText, WriteTextError> {
 		let document = self
 			.items
 			.get_mut(doc_id)
 			.ok_or_else(|| DocumentError::NotFound(doc_id.to_owned()))?;
-		let parsed = parse_replacement(&document.document, xml_text)?;
 		let root = parsed.root.name.clone();
 
 		if parsed == document.document {

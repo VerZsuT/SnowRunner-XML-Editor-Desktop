@@ -128,8 +128,22 @@ UI не парсит `selector`: он передаёт его обратно в 
 * список — через запятую, элементы обрезаются, пустые отбрасываются;
 * позиция — `(x; y; z)`, координаты через `;` или `,`.
 
-При записи: числа как `String(number)`, boolean — `true`/`false`, список — через запятую,
-позиция — `(x; y; z)`.
+При записи значения формат задан в одном месте — `game::value::format`:
+
+| `FieldValue` | Текст атрибута |
+|---|---|
+| `String(строка)` | как есть, без разбора и переформатирования |
+| `Number(f64)` | `String(number)`: `210`, `1.5`, `-0.25` |
+| `Bool(bool)` | `true`/`false` |
+| `List(Vec<String>)` | через запятую без пробелов |
+| `Position(Position)` | `(x; y; z)` |
+| `Null` | `None` — атрибут удаляется |
+
+`FieldValue` — DTO Tauri-команды `set_field` и MCP-инструмента `sxmle_set_fields`
+(adjacent-tag `{kind, value}`); оба адаптера приводят значение одним `format`,
+поэтому одинаковый вход даёт одинаковый XML. `Documents::set_field` форматирует
+значение и вызывает `set_attr`. Модуль `game::editable` использует для собранных
+строк XML другое имя — `CollectedField`: это не DTO, а результат `collect`.
 
 ### Шаблоны `_templates`
 
@@ -180,6 +194,7 @@ UI не парсит `selector`: он передаёт его обратно в 
 | `action_baselines` | снимки пяти переключателей действий в `jsons/action-baselines.json` |
 | `game` | `GameDirs`, `GameFiles`, приоритет DLC → мод → `classes`, списки траков/прицепов/аддонов, кэш каталога аддонов (`OnceLock`), `UiDesc/region:default` и `ui_icon` для списков |
 | `documents` | реестр `Documents`, `docId`, `revision`, `dirty`, индекс путей, raw-открытие без вида, сохранение/сброс, снимок действий и `reset_actions`, EPF-обёртки |
+| `edit` | замена реального дерева XML: предел размера, `expectHash`, разбор и неизменность корня (`replace_tree`); общий сценарий адаптеров |
 | `defaults` | выгрузка значений по умолчанию: формат v3 (значения полей и базовые действия траков), проверка метаданных и контрольных сумм, поиск по `archive_name` |
 | `archive` | распаковка по спискам, обновление из каталога и по изменениям (`ArchiveChange`), атомарные бэкап и восстановление |
 | `actions` | краны, прицепы, «Банан бандита»: правки сокетов и блокировок, снимок состояния |
@@ -228,6 +243,13 @@ UI не парсит `selector`: он передаёт его обратно в 
   и не прерывает остальные;
 * `dirty` ставится мутацией и снимается сохранением; `reset_document` перечитывает файл
   с диска, `reset_document_defaults` меняет значения в памяти; документ изменён только при `changed > 0`;
+* `set_field(doc_id, revision, selector, attribute, &FieldValue)` — типизированная
+  правка атрибута: форматирует значение `game::value::format` и вызывает `set_attr`.
+  Этим путём идут Tauri-команда `set_field` и MCP `sxmle_set_fields`, поэтому формат
+  значения у UI и MCP один; `set_attr`/`set_text` остаются внутренними методами;
+* `write_text` проверяет предел размера и разбирает присланный XML
+  (`parse_replacement`), `write_tree` применяет уже проверенное дерево; проверки
+  `sxmle_write_file` (размер, `expectHash`, корень) живут в `sxmle_app::edit::replace_tree`;
 * закрытие изменённого документа без `force` — ошибка `Conflict`;
 * `open_at` принимает только путь внутри данных игры, DLC или мода;
 * путь → `docId` хранится в индексе `HashMap<PathBuf, String>`: повторное открытие —
@@ -486,9 +508,10 @@ PNG или пишут `.epf`. `game_texts` берёт результат из к
   сканирования нет. Одиночный `export_epf` занимает `ExportEpf` — тот же вид, что
   пакетный `export_epf_many`, поэтому они не идут одновременно;
 * `commands/documents.rs` — тонкий адаптер реестра документов: открытие, чтение
-  сущностей, мутации, `save_document`/`save_all_documents` (разбор аргументов,
-  `SaveSession` и `run_save`); действия траков (краны, прицепы, «Банан бандита»
-  и их сброс) вынесены в `commands/actions.rs`;
+  сущностей, мутации (`set_field` — типизированное значение, `set_attr`/`set_text`
+  пока остаются для старых вызовов), `save_document`/`save_all_documents` (разбор
+  аргументов, `SaveSession` и `run_save`); действия траков (краны, прицепы, «Банан
+  бандита» и их сброс) вынесены в `commands/actions.rs`;
 * `save_progress.rs` — Tauri-адаптер сценария сохранения: `TauriSaveProgress`
   реализует порт `SaveProgress` (прогресс и состояние архива — события
   `operation-progress`/`archive-status-changed`, записанные файлы — отпечатки в

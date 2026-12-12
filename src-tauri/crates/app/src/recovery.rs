@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use sxmle_domain::game::editable::{self, FieldValue};
+use sxmle_domain::game::editable::{self, CollectedField};
 use sxmle_domain::xml::{Element, XmlDocument, parse_bytes, resolve};
 use thiserror::Error;
 
@@ -852,7 +852,7 @@ fn apply_actions(tree: &mut XmlDocument, old: &XmlDocument) -> u32 {
 fn ensure_addon_data(
 	tree: &mut XmlDocument,
 	file: &RecoveryPlanFile,
-	values: &[FieldValue],
+	values: &[CollectedField],
 ) -> u32 {
 	if file.kind != DocumentKind::Addon
 		|| !values
@@ -1177,7 +1177,7 @@ fn planned_values(
 	file: &RecoveryPlanFile,
 	file_index: u32,
 	decisions: &RecoveryDecisions,
-) -> Vec<FieldValue> {
+) -> Vec<CollectedField> {
 	if file.mode == RecoveryPlanMode::Legacy {
 		let restore = decisions
 			.legacy
@@ -1192,7 +1192,7 @@ fn planned_values(
 		return file
 			.fields
 			.iter()
-			.map(|field| FieldValue {
+			.map(|field| CollectedField {
 				selector: field.selector.clone(),
 				attribute: field.attribute.clone(),
 				value: field.mine.clone(),
@@ -1211,13 +1211,13 @@ fn planned_values(
 				.map(|decision| decision.keep);
 
 			match field.state {
-				RecoveryPlanFieldState::Apply => Some(FieldValue {
+				RecoveryPlanFieldState::Apply => Some(CollectedField {
 					selector: field.selector.clone(),
 					attribute: field.attribute.clone(),
 					value: field.mine.clone(),
 				}),
 				RecoveryPlanFieldState::Conflict if keep == Some(RecoveryKeep::Mine) => {
-					Some(FieldValue {
+					Some(CollectedField {
 						selector: field.selector.clone(),
 						attribute: field.attribute.clone(),
 						value: field.mine.clone(),

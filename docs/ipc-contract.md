@@ -6,7 +6,7 @@ Webview общается с Rust только через команды Tauri и
 ## Как устроен вызов
 
 ```text
-React → commands.setAttr(...) → invoke("set_attr", {...})
+React → commands.setField(...) → invoke("set_field", {...})
       → #[tauri::command] в src-tauri/src/commands
       → app-сценарий → domain/storage
       → CommandResult<T> → call() → T или CommandFailure
@@ -248,6 +248,7 @@ CSP уже разрешает `data:` в `img-src`, поэтому webview не 
 | `document_wheel` | `docId` | `Wheel` |
 | `document_addon` | `docId` | `TruckAddon` |
 | `set_attr` | `docId`, `revision`, `selector`, `name`, `value` | `MutationResult` |
+| `set_field` | `docId`, `revision`, `selector`, `attribute`, `value` | `MutationResult` |
 | `set_text` | `docId`, `revision`, `selector`, `text` | `MutationResult` |
 | `add_element` | `docId`, `revision`, `parent`, `name`, `index` | `MutationResult` |
 | `remove_element` | `docId`, `revision`, `selector` | `MutationResult` |
@@ -267,6 +268,11 @@ CSP уже разрешает `data:` в `img-src`, поэтому webview не 
 
 `DocumentKind`: `truck`, `trailer`, `engines`, `gearboxes`, `suspensions`, `winches`,
 `wheels`, `wheel`, `addon`. `Crane`: `ru`, `us`. `Trailer`: `scout`, `truck`.
+
+`FieldValue` (`set_field`) — adjacent-tag DTO: `{kind:"string", value}`, `{kind:"number", value}`,
+`{kind:"bool", value}`, `{kind:"list", value: string[]}`, `{kind:"position", value: {x, y, z}}`
+или `{kind:"null"}`. Rust форматирует значение один раз (`value::format`) и вызывает
+`Documents::set_attr`; `{kind:"null"}` удаляет атрибут.
 
 `value = null` в `set_attr` удаляет атрибут. `index = null` в `add_element` добавляет в конец.
 `force = null` в `close_document` трактуется как `false`.
@@ -589,6 +595,13 @@ MCP-инструмент `sxmle_save` проверяет архив заране
 Если редактор закрыт, первый `tools/call` запускает его тем же exe без `--mcp` и ждёт
 канал до 20 секунд. Описания инструментов и их аргументы — [architecture.md](architecture.md),
 «MCP и режим AI» (перечень — план 14, §7).
+
+`sxmle_set_fields` принимает типизированные значения полей: строку (сырой текст
+атрибута), число, `bool`, массив строк, позицию `{x, y, z}` и `null`. MCP разбирает JSON
+в `FieldValue` и вызывает тот же `Documents::set_field`, поэтому формат XML совпадает
+с командой `set_field`; мусор в значении — `invalidArgument`. Проверки `sxmle_write_file`
+(размер, `expectHash`, неизменность корня) — общий сценарий
+`sxmle_app::edit::replace_tree`.
 
 ### Система и обновления
 

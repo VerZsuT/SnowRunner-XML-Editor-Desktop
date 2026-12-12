@@ -338,9 +338,13 @@ pub const ADDON: &[FieldRule] = &[
 	),
 ];
 
-/// Значение атрибута: Some — есть, None — атрибут удалён или отсутствует.
+/// Собранное значение атрибута: Some — есть, None — атрибут удалён или отсутствует.
+///
+/// Имя не `FieldValue`: так называется типизированное значение записи
+/// (`game::value::FieldValue`), которое приходит из Tauri и MCP. Здесь — уже
+/// прочитанная строка XML, с которой работают правила переноса полей.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FieldValue {
+pub struct CollectedField {
 	/// Путь элемента.
 	pub selector: String,
 	/// Имя атрибута.
@@ -353,7 +357,7 @@ pub struct FieldValue {
 ///
 /// Служебные атрибуты и элементы шаблонов `_templates` не попадают: правила
 /// перечисляют только поля редактора, а шаблоны описывают структуру.
-pub fn collect(document: &XmlDocument, rules: &[FieldRule]) -> Vec<FieldValue> {
+pub fn collect(document: &XmlDocument, rules: &[FieldRule]) -> Vec<CollectedField> {
 	let mut values = Vec::new();
 
 	walk_paths(document, &mut |path, element| {
@@ -370,7 +374,7 @@ pub fn collect(document: &XmlDocument, rules: &[FieldRule]) -> Vec<FieldValue> {
 				continue;
 			};
 
-			values.push(FieldValue {
+			values.push(CollectedField {
 				selector: path.clone(),
 				attribute: rule.attribute.to_owned(),
 				value: Some(value),
@@ -385,7 +389,7 @@ pub fn collect(document: &XmlDocument, rules: &[FieldRule]) -> Vec<FieldValue> {
 ///
 /// Пропущенным считается поле, элемента которого нет в документе; совпавшее
 /// значение изменением не считается.
-pub fn apply(document: &mut XmlDocument, values: &[FieldValue]) -> (u32, u32) {
+pub fn apply(document: &mut XmlDocument, values: &[CollectedField]) -> (u32, u32) {
 	let mut changed = 0_u32;
 	let mut skipped = 0_u32;
 

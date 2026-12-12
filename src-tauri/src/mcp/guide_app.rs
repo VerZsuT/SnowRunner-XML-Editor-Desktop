@@ -250,7 +250,7 @@ const API_FIELDS: &str = r#"Field Reference
 How fields are addressed
 - `sxmle_read_fields` returns `fields[]` with `selector`, `attribute`, `value`, `label`, `defaultValue?` and the document `revision`.
 - `selector` = path inside the document (`/EngineVariants/Engine`, `/TruckData/Wheels/Wheel`); `attribute` = XML attribute name (`Torque`, `Mass`); `label` = stable label key (`engine.torque`, `truckWheel.mass`).
-- `sxmle_set_fields` accepts `fields[{selector, attribute, value, expect?}]`; `expect` is compare-and-swap: a mismatch returns `conflict` with `current`/`expected`.
+- `sxmle_set_fields` accepts `fields[{selector, attribute, value, expect?}]`; `value` is typed: a string is written as raw attribute text, a number, boolean, array of strings or `{x, y, z}` position is formatted in Rust (numbers as-is, booleans `true`/`false`, arrays comma-separated, position `(x; y; z)`), `null` removes the attribute. `expect` is compare-and-swap: a mismatch returns `conflict` with `current`/`expected`.
 - Use `fields:"changed"` in `read_fields` to get only values that differ from the game defaults.
 - Inherited fields from `_templates`/`_parent` are materialized by `set_fields`; the result reports `before`/`after`.
 
@@ -269,7 +269,7 @@ Common attributes (English - Russian / German)
 - `Mass` on `<Body>`/`<Constraint>` - physics model mass (RU: масса).
 
 Practical rules
-- Attribute names are case-sensitive; values are strings in JSON, the tool writes them as XML attribute text.
+- Attribute names are case-sensitive. Pass a string for arbitrary text and a number/boolean/array/position for typed values: the server formats them once, the same as the `set_field` command; do not pre-format lists or positions.
 - Prefer `read_fields` over `write_file` for scalar tuning: it validates the selector, handles defaults and returns a compact diff.
 - Units are game units, not SI conversions: do not convert, copy values from similar files.
 - For a structural change (new tag, new attribute, changed hierarchy) use `read_file` + `write_file`; `set_fields` only touches existing attributes.

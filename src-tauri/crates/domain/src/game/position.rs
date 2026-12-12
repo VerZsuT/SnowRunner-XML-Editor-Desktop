@@ -1,12 +1,15 @@
 //! Позиция: набор координат `(x; y; z)`.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 
 use super::value::parse_float;
 
 /// Позиция (`Pos`, `Offset`, `Origin`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Type)]
+///
+/// `Deserialize` нужен типизированному значению поля (`FieldValue`): оно
+/// приходит из Tauri-команды и MCP в виде `{x, y, z}`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Position {
 	/// Координата X.

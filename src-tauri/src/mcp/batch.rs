@@ -377,7 +377,10 @@ pub fn defs() -> Vec<ToolDef> {
 								"document": { "type": "object" },
 								"selector": { "type": "string", "description": "set_field: element path." },
 								"attribute": { "type": "string", "description": "set_field: XML attribute." },
-								"value": { "type": ["string", "null"], "description": "set_field/set_socket value." },
+								"value": {
+									"description": "set_field: string (raw attribute text), number, boolean, array of strings, {x, y, z} position or null (removes the attribute). set_socket: socket type name as a string.",
+									"oneOf": tools::write::value_variants()
+								},
 								"expect": { "type": ["string", "null"], "description": "set_field: compare-and-swap." },
 								"xml": { "type": "string", "description": "write_file: full XML." },
 								"archiveName": { "type": "string", "description": "write_entry: archive entry name." }

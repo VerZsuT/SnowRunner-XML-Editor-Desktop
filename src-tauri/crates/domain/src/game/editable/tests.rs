@@ -30,27 +30,27 @@ fn собирает_поля_двигателя() {
 	assert_eq!(
 		values,
 		[
-			FieldValue {
+			CollectedField {
 				selector: "/EngineVariants/Engine".to_owned(),
 				attribute: "Torque".to_owned(),
 				value: Some("100000".to_owned()),
 			},
-			FieldValue {
+			CollectedField {
 				selector: "/EngineVariants/Engine".to_owned(),
 				attribute: "Price".to_owned(),
 				value: Some("1200".to_owned()),
 			},
-			FieldValue {
+			CollectedField {
 				selector: "/EngineVariants/Engine".to_owned(),
 				attribute: "UnlockByRank".to_owned(),
 				value: Some("2".to_owned()),
 			},
-			FieldValue {
+			CollectedField {
 				selector: "/EngineVariants/Engine[1]".to_owned(),
 				attribute: "Torque".to_owned(),
 				value: Some("90000".to_owned()),
 			},
-			FieldValue {
+			CollectedField {
 				selector: "/EngineVariants/Engine[1]".to_owned(),
 				attribute: "BrakesDelay".to_owned(),
 				value: Some("0.2".to_owned()),
@@ -202,7 +202,7 @@ fn служебные_атрибуты_и_шаблоны_не_попадают()
 
 	assert_eq!(
 		values,
-		[FieldValue {
+		[CollectedField {
 			selector: "/Truck/TruckData".to_owned(),
 			attribute: "FuelCapacity".to_owned(),
 			value: Some("100".to_owned()),
@@ -242,22 +242,22 @@ fn применяет_и_удаляет_значения() {
 		</Truck>",
 	);
 	let values = [
-		FieldValue {
+		CollectedField {
 			selector: "/Truck/TruckData".to_owned(),
 			attribute: "FuelCapacity".to_owned(),
 			value: Some("150".to_owned()),
 		},
-		FieldValue {
+		CollectedField {
 			selector: "/Truck/TruckData".to_owned(),
 			attribute: "Responsiveness".to_owned(),
 			value: None,
 		},
-		FieldValue {
+		CollectedField {
 			selector: "/Truck/TruckData".to_owned(),
 			attribute: "SteerSpeed".to_owned(),
 			value: Some("2".to_owned()),
 		},
-		FieldValue {
+		CollectedField {
 			selector: "/Truck/TruckData/Nope".to_owned(),
 			attribute: "Torque".to_owned(),
 			value: Some("5".to_owned()),

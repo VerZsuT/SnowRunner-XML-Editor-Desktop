@@ -8,6 +8,7 @@ pub mod changes;
 pub mod config;
 pub mod defaults;
 pub mod documents;
+pub mod edit;
 pub mod editable;
 pub mod entries;
 pub mod epf;

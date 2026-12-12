@@ -1,9 +1,59 @@
-//! Разбор значений атрибутов из строк XML.
+//! Значения полей: разбор строк XML и единый формат записи.
 //!
-//! Повторяет `AttrValue` из текущей модели: числа разбираются как
+//! Разбор повторяет `AttrValue` из текущей модели: числа разбираются как
 //! `Number.parseInt`/`Number.parseFloat` (по префиксу), логическое значение —
-//! строго строка `true`. Запись значений идёт из интерфейса: в XML попадает
-//! строка, которую пользователь видит в поле.
+//! строго строка `true`.
+//!
+//! [`FieldValue`] — типизированное значение поля, которое приходит из Tauri и
+//! MCP. В XML попадает строка, поэтому формат значения задан в одном месте —
+//! [`format`]: интерфейс и MCP не преобразуют значения сами.
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use super::position::Position;
+
+/// Значение поля документа: то, что интерфейс и MCP передают на запись.
+///
+/// В XML значение всегда попадает строкой: функция `format` приводит его к
+/// тексту атрибута, `Null` удаляет атрибут.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", tag = "kind", content = "value")]
+pub enum FieldValue {
+	/// Готовая строка атрибута; не разбирается и не переформатируется.
+	String(String),
+
+	/// Число: записывается как `String(number)`.
+	Number(f64),
+
+	/// Логическое значение: записывается как `true`/`false`.
+	Bool(bool),
+
+	/// Список строк: записывается через запятую без пробелов.
+	List(Vec<String>),
+
+	/// Позиция с координатами `(x; y; z)`.
+	Position(Position),
+
+	/// Атрибут нужно удалить.
+	Null,
+}
+
+/// Приводит типизированное значение к тексту атрибута.
+///
+/// `None` означает «удалить атрибут». Формат совпадает с историческим
+/// `formatValue` интерфейса: числа — `String(number)`, `bool` — `true`/`false`,
+/// список — через запятую, позиция — `(x; y; z)`.
+pub fn format(value: &FieldValue) -> Option<String> {
+	match value {
+		FieldValue::String(value) => Some(value.clone()),
+		FieldValue::Number(value) => Some(value.to_string()),
+		FieldValue::Bool(value) => Some(value.to_string()),
+		FieldValue::List(values) => Some(values.join(",")),
+		FieldValue::Position(value) => Some(value.format()),
+		FieldValue::Null => None,
+	}
+}
 
 /// Разбирает целое по префиксу строки, как `Number.parseInt`.
 pub fn parse_integer(value: &str) -> Option<i64> {

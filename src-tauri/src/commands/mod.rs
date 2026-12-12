@@ -85,6 +85,7 @@ pub fn collect() -> Commands<Wry> {
 		documents::document_wheel,
 		documents::document_addon,
 		documents::set_attr,
+		documents::set_field,
 		documents::set_text,
 		documents::add_element,
 		documents::remove_element,

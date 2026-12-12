@@ -20,6 +20,7 @@ use sxmle_app::save::{SaveReason, SaveRequest, SaveSession};
 use sxmle_domain::game::entities::{
 	Engine, Gearbox, SuspensionSet, Truck, TruckAddon, Wheel, Wheels, Winch,
 };
+use sxmle_domain::game::value::FieldValue;
 use sxmle_domain::xml::Element;
 use tauri::{AppHandle, State};
 
@@ -215,6 +216,28 @@ pub fn set_attr(
 	let mut documents = state.documents();
 
 	Ok(documents.set_attr(&doc_id, revision, &selector, &name, value.as_deref())?)
+}
+
+/// Устанавливает типизированное значение атрибута: единый формат записи.
+///
+/// В отличие от `set_attr` интерфейс передаёт не строку, а значение: число,
+/// `bool`, список, позицию или `null` (удалить атрибут). Формат задан в
+/// `sxmle_domain::game::value::format` — тот же, что у MCP-инструментов.
+#[tauri::command]
+#[specta::specta]
+pub fn set_field(
+	state: State<'_, AppState>,
+	doc_id: String,
+	revision: u32,
+	selector: String,
+	attribute: String,
+	value: FieldValue,
+) -> AppResult<MutationResult> {
+	state.reject_if_ai()?;
+
+	let mut documents = state.documents();
+
+	Ok(documents.set_field(&doc_id, revision, &selector, &attribute, &value)?)
 }
 
 /// Заменяет текст элемента.

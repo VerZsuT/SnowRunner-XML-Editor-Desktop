@@ -35,7 +35,7 @@ use sxmle_app::search::{
 use sxmle_app::sockets;
 use sxmle_app::texts::GameTexts;
 use sxmle_domain::game::editable as domain_editable;
-use sxmle_domain::game::editable::{FieldRule, FieldValue, label as field_label};
+use sxmle_domain::game::editable::{CollectedField, FieldRule, label as field_label};
 use sxmle_domain::game::entities::Truck;
 use sxmle_domain::game::entities::TruckSocket;
 use sxmle_domain::xml::{Element, FormatPolicy, Node, XmlDocument, resolve, walk_paths};
@@ -1255,7 +1255,7 @@ fn collect_fields(
 	defaults: &sxmle_app::defaults::FileDefaults,
 ) -> Vec<Value> {
 	let real_values = domain_editable::collect(real, rules);
-	let mut inherited: Vec<FieldValue> = match view {
+	let mut inherited: Vec<CollectedField> = match view {
 		Some(view) => domain_editable::collect(view, rules),
 		None => Vec::new(),
 	};
