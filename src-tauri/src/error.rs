@@ -31,6 +31,9 @@ pub enum ErrorCode {
 	/// Конфликт версий или несохранённые правки.
 	Conflict,
 
+	/// Операция отменена пользователем или сценарием.
+	Cancelled,
+
 	/// Команда интерфейса недоступна: включён режим AI.
 	AiModeActive,
 
@@ -109,6 +112,11 @@ impl CommandError {
 	/// Конфликт версий или несохранённые правки.
 	pub fn conflict(error: impl std::fmt::Display) -> Self {
 		Self::new(ErrorCode::Conflict, error.to_string())
+	}
+
+	/// Операция отменена пользователем или сценарием.
+	pub fn cancelled(error: impl std::fmt::Display) -> Self {
+		Self::new(ErrorCode::Cancelled, error.to_string())
 	}
 
 	/// Режим AI активен: команда интерфейса недоступна.
@@ -242,7 +250,7 @@ impl From<sxmle_app::archive::ArchiveError> for CommandError {
 
 		match error {
 			ArchiveError::Zip(error) => Self::zip(error),
-			ArchiveError::Cancelled => Self::internal("операция отменена"),
+			ArchiveError::Cancelled => Self::cancelled("операция отменена"),
 			ArchiveError::Io(error) => Self::io(error),
 			ArchiveError::DirNotFound(path) => {
 				Self::not_found(format!("каталог не найден: {}", path.display()))
@@ -452,3 +460,25 @@ impl From<sxmle_app::system::SystemError> for CommandError {
 
 /// Результат команды.
 pub type AppResult<T> = Result<T, CommandError>;
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use sxmle_app::archive::ArchiveError;
+
+	#[test]
+	fn отмена_архивной_операции_даёт_код_cancelled() {
+		let error = CommandError::from(ArchiveError::Cancelled);
+
+		assert_eq!(error.code, ErrorCode::Cancelled);
+		assert_eq!(error.message, "операция отменена");
+	}
+
+	#[test]
+	fn конструктор_cancelled_выставляет_код() {
+		let error = CommandError::cancelled("операция отменена");
+
+		assert_eq!(error.code, ErrorCode::Cancelled);
+		assert!(error.path.is_none());
+	}
+}

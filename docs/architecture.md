@@ -54,7 +54,8 @@ src/                       интерфейс (webview)
 src-tauri/
   crates/domain/           XML и модель игры
   crates/storage/          zip и ФС
-  crates/app/              сценарии; documents/ — реестр документов и граф автомобиля
+  crates/app/              сценарии; documents/ — реестр по модулям (types, registry,
+                           edit, text, pending, view) и граф автомобиля (documents/graph/)
   src/commands/            Tauri-команды
   src/mcp/                 MCP-сервер, исполнитель, режим AI, мост, канал
   src/state.rs             AppState
@@ -148,10 +149,13 @@ initialpak/                локальная фикстура (не в git)
 временных окон в интерфейсе для этого нет, а внешняя правка во время пересборки
 остаётся видимой после её окончания.
 
-Редактор ведёт открытые документы хуком `useEditorSession`: `DocumentSession` остаются
-мутабельными объектами в ref-ах, а zustand-стор `stores/editor.ts` хранит только счётчик
-версии UI-снимка — подписка сессии увеличивает его, и страница перерисовывается, хотя
-`revision`/`dirty` меняются внутри класса.
+Редактор ведёт открытые документы хуками: `useEditorSession` открывает документы,
+связанные и аддоны, `useExternalChanges` следит за watcher и решением «Перечитать /
+Оставить моё», `useEditorTexts`/`useDefaults`/`useEpfTransfer`/`useSaveFlow` отвечают за
+переводы, сброс, обмен `.epf` и сохранение. `DocumentSession` остаются
+мутабельными объектами в ref-ах хуков, а zustand-стор `stores/editor.ts` хранит только
+счётчик версии UI-снимка — подписка сессии увеличивает его, и страница перерисовывается,
+хотя `revision`/`dirty` меняются внутри класса.
 
 ### Пересборка архива
 

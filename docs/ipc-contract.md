@@ -52,6 +52,7 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 | `invalidArgument` | плохой путь, имя мода, версия `.epf`, пустой состав данных `.epf` | исправить ввод |
 | `notFound` | нет документа, файла, элемента, сокета | обновить список |
 | `conflict` | устаревшая `revision`, изменённый документ, занятая длительная операция, устаревший план восстановления | перечитать/подтвердить закрытие, дождаться окончания операции, перестроить план |
+| `cancelled` | операция отменена пользователем во внутреннем сценарии архива | сообщение «Операция отменена», ничего не перечитывать |
 | `aiModeActive` | мутирующая команда интерфейса вызвана в активном режиме AI | интерфейс заблокирован: работать командами MCP или выйти из режима |
 | `archiveLocked` | архив занят игрой или другим процессом: `initial.pak` не открывается на запись | закрыть SnowRunner и повторить сохранение |
 | `accessDenied` | нет разрешения на чтение/запись записи архива (MCP) | запросить доступ заново в меню AI |
@@ -60,6 +61,10 @@ const info = await call(commands.openDocument('truck', 'ank_mk38', null))
 
 Ошибки с путём содержат `path`; `Display` добавляет путь в текст.
 Маппинг доменных ошибок — в [error.rs](../src-tauri/src/error.rs).
+Отмена обычно не ошибка: `unpack_initial`/`refresh_archive`/`sync_mods`/`legacy_import`
+возвращают `Ok` с `cancelled: true`. Код `cancelled` приходит, если отмена произошла
+внутри архивного сценария и вышла как `ArchiveError::Cancelled` (раньше он превращался
+во `internal`).
 
 ## Команды
 
@@ -271,6 +276,13 @@ CSP уже разрешает `data:` в `img-src`, поэтому webview не 
 `{kind:"bool", value}`, `{kind:"list", value: string[]}`, `{kind:"position", value: {x, y, z}}`
 или `{kind:"null"}`. Rust форматирует значение один раз (`value::format`) и вызывает
 `Documents::set_attr`; `{kind:"null"}` удаляет атрибут.
+Команд `set_attr`/`set_text` больше нет: точечная правка атрибута — только `set_field`,
+внутренние методы `Documents::set_attr`/`set_text` живут в `sxmle-app`.
+Сохранение идёт через `sxmle_app::save::SaveSession` (UI и MCP — равноправные адаптеры
+одного сценария); публичные DTO, события, имена и сигнатуры команд при переносе не
+менялись, поэтому `bindings.ts` остался совместимым — изменились только состав
+`OperationKind` (`scanEpf`) и пара команд правки (`set_field` вместо
+`set_attr`/`set_text`).
 
 `value = null` в `set_field` не бывает: удаление атрибута — `{kind:"null"}`.
 `index = null` в `add_element` добавляет в конец.

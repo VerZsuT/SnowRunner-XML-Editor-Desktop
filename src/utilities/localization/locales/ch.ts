@@ -453,6 +453,7 @@ export const ch: Locale = {
 		dirty: '请先保存打开文档的更改',
 		aiModeActive: 'AI 模式已启用：更改由 AI 智能体进行。关闭模式以手动编辑。',
 		archiveLocked: 'SnowRunner 正在运行 — 更改将在关闭游戏后保存到压缩包。',
+		cancelled: '操作已取消',
 		accessDenied: '权限不足：智能体无法访问该压缩包条目。'
 	},
 

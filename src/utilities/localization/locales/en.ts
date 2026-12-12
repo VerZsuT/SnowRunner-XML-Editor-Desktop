@@ -453,6 +453,7 @@ export const en: Locale = {
 		dirty: 'Save changes in open documents first',
 		aiModeActive: 'AI mode is active: changes are made by the AI agent. Disable the mode to edit manually.',
 		archiveLocked: 'SnowRunner is running — changes will be saved into the archive after the game closes.',
+		cancelled: 'Operation cancelled',
 		accessDenied: 'Access denied: the agent has no permission for this archive entry.'
 	},
 

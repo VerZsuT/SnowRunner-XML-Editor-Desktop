@@ -23,6 +23,8 @@ export function localizedErrorText(code: ErrorCode): string | null {
 			return T.errors.aiModeActive
 		case 'archiveLocked':
 			return T.errors.archiveLocked
+		case 'cancelled':
+			return T.errors.cancelled
 		case 'accessDenied':
 			return T.errors.accessDenied
 		default:

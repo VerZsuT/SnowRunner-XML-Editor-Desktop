@@ -81,7 +81,7 @@ zustand хранит только снимок конфигурации, игр�
 | [invoke.ts](../src/api/invoke.ts) | `call()`, `CommandResult`, `CommandFailure` |
 | [documents.ts](../src/api/documents.ts) | `DocumentClient`, `DocumentSession`, `sync`, очередь мутаций, `resetActions` |
 | [epf.ts](../src/api/epf.ts) | клиент массового обмена `.epf`: `scan`, `importMany`, `exportMany` |
-| [fields.ts](../src/api/fields.ts) | `Field<T>` → строка атрибута и запись значения |
+| [fields.ts](../src/api/fields.ts) | `Field<T>` → типизированное `FieldValue` (по `attrType`) и запись значения |
 | [settings.ts](../src/api/settings.ts) | конфигурация, пути, режим данных, перезапуск |
 | [archive.ts](../src/api/archive.ts) | распаковка, обновление, копии архива, восстановление |
 | [operations.ts](../src/api/operations.ts) | прогресс и отмена длительных операций, тексты прогресса |
@@ -638,8 +638,11 @@ watcher; `useExternalChanges` (`hooks/use-external-changes.ts`) следит з�
 `importEpf`, `exportEpf`, `archive`, `files`, `cancel`, `cancelled`, `busy`) обслуживает
 окна прогресса; `backups` — окно копий (`title`, `empty`, `dated`, `original`, `size`,
 `date`, `restore`, `refresh`, `confirm`, `confirmText`, `done`); `errors` — общие сообщения
-(`dirty`); `editor.externalChange` — окно внешнего изменения (`title`, `text`, `reload`,
-`keep`, `files`); `settings.backupLimit`/`backupLimitHint` — настройку числа копий.
+по коду ошибки (`dirty`, `aiModeActive`, `archiveLocked`, `cancelled`, `accessDenied`):
+`localizedErrorText` в [errors.ts](../src/api/errors.ts) отдаёт текст только для этих
+кодов, остальные показывают сообщение ядра; `editor.externalChange` — окно внешнего
+изменения (`title`, `text`, `reload`, `keep`, `files`); `settings.backupLimit`/
+`backupLimitHint` — настройку числа копий.
 
 Ключи сброса 2.0.0: `editor.resetTitle`, `resetMain`, `resetRelated`, `resetAddons`,
 `resetAddonsHint`, `resetActions`, `resetActionsHint`, `resetPartialMark`,

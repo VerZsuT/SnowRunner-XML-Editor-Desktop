@@ -453,6 +453,7 @@ export const de: Locale = {
 		dirty: 'Speichern Sie zuerst die Änderungen in geöffneten Dokumenten',
 		aiModeActive: 'Der KI-Modus ist aktiv: Änderungen nimmt der KI-Agent vor. Deaktivieren Sie den Modus, um manuell zu bearbeiten.',
 		archiveLocked: 'SnowRunner läuft — Änderungen werden nach dem Beenden des Spiels im Archiv gespeichert.',
+		cancelled: 'Vorgang abgebrochen',
 		accessDenied: 'Keine Berechtigung: Der Agent hat keinen Zugriff auf diesen Archiveintrag.'
 	},
 

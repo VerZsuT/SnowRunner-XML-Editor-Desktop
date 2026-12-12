@@ -145,7 +145,7 @@ cargo test --manifest-path src-tauri/Cargo.toml -p sxmle-app
   проверяется наравне с `files`/`fields`.
 * `crates/app/src/defaults/generate/tests.rs` — генератор пишет действия и для трака без
   редактируемых значений, но не для других видов.
-* `crates/app/src/documents/tests.rs` — `reset_actions`: добавленный кран удаляется,
+* `crates/app/src/documents/edit/tests.rs` — `reset_actions`: добавленный кран удаляется,
   прицепы возвращаются к базовому состоянию, `changed` считает только изменения,
   повторный сброс не растит `revision`, отсутствующий сокет попадает в `skipped`.
 * `crates/app/src/system/tests.rs` — командная строка отложенного запуска: путь с пробелом
@@ -226,6 +226,37 @@ cargo test --manifest-path src-tauri/Cargo.toml -p sxmle-app
 * `src-tauri/src/commands/epf.rs` (unit) — пустой состав и пустой `items` дают
   `invalidArgument`; `scan_epf` читает файл и не открывает документы.
 
+### Архитектура, сохранение и конкурентность (план 15)
+
+* `crates/app/src/save/tests.rs` — сценарий сохранения без Tauri: `SaveSession::begin`
+  занимает операцию, `adopt` не берёт второй замок, `RecordingProgress` получает пути и
+  байты записанных документов, `force` без правок пересобирает архив, второй `begin`
+  получает `Conflict`, `save_идемпотентен`, `save_после_ошибки_архива_оставляет_dirty`,
+  `pending_записи_уходят_в_основной_архив`,
+  `mcp_read_во_время_mcp_save_не_ждёт_архив`,
+  `mcp_и_ui_используют_один_сценарий_последовательно`.
+* `src-tauri/src/watcher/tests.rs` — причинное подавление своих записей: отпечаток
+  `WriteStamp { len, crc32 }`, совпадение при другом mtime, изменение после штампа,
+  удалённый файл, `clear_written`; без задержек и `sleep`.
+* `crates/app/src/workspace/tests.rs` — стресс-тест
+  `стресс_восемь_потоков_не_нарушают_порядок_замков` (8 потоков × 1250 итераций,
+  `archive → documents → library`, таймаут 60 с) и проверка целостности
+  `edited-documents.json`; `TrackedGuard` в debug-сборке паникует при нарушении порядка,
+  в release проверки нет.
+* `crates/app/src/documents/{registry,edit,text,pending}/tests.rs` — тесты реестра после
+  разбиения `Documents`; `crates/app/src/documents/graph/tests.rs` — граф после переноса
+  в `documents::graph`.
+* Значения поля: `FieldValue`/`format` в `crates/domain/src/game/value.rs` (тесты —
+  `value/tests.rs`: строка, число, `bool`, список, позиция, `null`), контракт
+  «`set_field` == `set_attr`» — в `src-tauri/src/commands/documents.rs`, «MCP
+  `set_fields` == `set_field`» — в `src-tauri/src/mcp/tools/write.rs`.
+* `src-tauri/src/error.rs` — `ArchiveError::Cancelled` даёт `ErrorCode::Cancelled`;
+  `src-tauri/src/mcp/error.rs` — `ErrorCode::Cancelled` → код `cancelled`;
+  `src/tests/api/errors.test.ts` — `localizedErrorText('cancelled')` и `errorMessage`
+  показывают отмену, а не сообщение ядра.
+* Typegen: `npm run typegen` не должен давать diff в `src/api/bindings.ts` — это
+  отдельный шаг CI «Типы для TS не расходятся с Rust».
+
 ## Vitest
 
 Два проекта в [vitest.config.ts](../vitest.config.ts):
@@ -292,7 +323,7 @@ cargo test --manifest-path src-tauri/Cargo.toml -p sxmle-app
 | Job | Шаги |
 |---|---|
 | `verify` | Node 24, `npm ci`, `check`, `lint`, `test` |
-| `rust` | `npm ci`, `npx vite build`, `typegen` + `git diff --exit-code bindings.ts`, `cargo test`, `clippy`, `fmt --check` |
+| `rust` | `npm ci`, `npx vite build`, `typegen` + `git diff --exit-code bindings.ts` (пустой diff: типы совпадают с Rust), `cargo test`, `clippy`, `fmt --check` |
 | `package` | по тегу или `workflow_dispatch`: `npm run tauri:build`, установщик и портативный zip в артефакты |
 
 `package` не публикует релиз автоматически: файлы нужно приложить к GitHub Release.

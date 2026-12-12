@@ -54,6 +54,9 @@ pub mod codes {
 	/// Конфликт `expect`/`expectHash`/ревизии.
 	pub const CONFLICT: &str = "conflict";
 
+	/// Операция отменена пользователем или сценарием.
+	pub const CANCELLED: &str = "cancelled";
+
 	/// Внутренняя ошибка.
 	pub const INTERNAL: &str = "internal";
 }
@@ -201,6 +204,11 @@ impl ToolError {
 		Self::new(codes::CONFLICT, message)
 	}
 
+	/// Операция отменена пользователем или сценарием.
+	pub fn cancelled(message: impl Into<String>) -> Self {
+		Self::new(codes::CANCELLED, message)
+	}
+
 	/// Нет разрешения.
 	pub fn access_denied(message: impl Into<String>) -> Self {
 		Self::new(codes::ACCESS_DENIED, message)
@@ -264,6 +272,7 @@ impl From<crate::error::CommandError> for ToolError {
 			ErrorCode::InvalidArgument => codes::INVALID_ARGUMENT,
 			ErrorCode::NotFound => codes::NOT_FOUND,
 			ErrorCode::Conflict => codes::CONFLICT,
+			ErrorCode::Cancelled => codes::CANCELLED,
 			ErrorCode::AiModeActive => codes::AI_MODE_REQUIRED,
 			ErrorCode::ArchiveLocked => codes::ARCHIVE_LOCKED,
 			ErrorCode::AccessDenied => codes::ACCESS_DENIED,
@@ -291,4 +300,26 @@ impl From<sxmle_app::save::SaveError> for ToolError {
 /// мост сам оборачивает результат; здесь только JSON-значение.
 pub fn error_result(error: &ToolError) -> Value {
 	json!({ "isError": true, "error": error.to_json() })
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::error::CommandError;
+
+	#[test]
+	fn отмена_команды_мапится_в_код_cancelled() {
+		let error = ToolError::from(CommandError::cancelled("операция отменена"));
+
+		assert_eq!(error.code, codes::CANCELLED);
+		assert_eq!(error.message, "операция отменена");
+	}
+
+	#[test]
+	fn конструктор_cancelled_ставит_код_и_сообщение() {
+		let error = ToolError::cancelled("Operation cancelled.");
+
+		assert_eq!(error.code, "cancelled");
+		assert_eq!(error.to_json()["code"], "cancelled");
+	}
 }

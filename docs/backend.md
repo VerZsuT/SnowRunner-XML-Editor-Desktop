@@ -539,8 +539,9 @@ PNG или пишут `.epf`. `game_texts` берёт результат из к
   сканирования нет. Одиночный `export_epf` занимает `ExportEpf` — тот же вид, что
   пакетный `export_epf_many`, поэтому они не идут одновременно;
 * `commands/documents.rs` — тонкий адаптер реестра документов: открытие, чтение
-  сущностей, мутации (`set_field` — типизированное значение, `set_attr`/`set_text`
-  пока остаются для старых вызовов), `save_document`/`save_all_documents` (разбор
+  сущностей, мутации (`set_field` — типизированное значение; команд `set_attr`/`set_text`
+  больше нет, их внутренние методы `Documents::set_attr`/`set_text` остаются),
+  `save_document`/`save_all_documents` (разбор
   аргументов, `SaveSession` и `run_save`); действия траков (краны, прицепы, «Банан
   бандита» и их сброс) вынесены в `commands/actions.rs`;
 * `save_progress.rs` — Tauri-адаптер сценария сохранения: `TauriSaveProgress`
@@ -559,7 +560,10 @@ PNG или пишут `.epf`. `game_texts` берёт результат из к
   скрывает окно, запускает деинсталлятор отложенно через `system::run_after_exit` и
   завершает процесс `std::process::exit(0)`; портативной сборке без `uninstall.exe` —
   `notFound`;
-* `error.rs` — `CommandError` и `ErrorCode`, преобразования из доменных ошибок;
+* `error.rs` — `CommandError` и `ErrorCode`, преобразования из доменных ошибок.
+  Отмена — отдельный код: `ArchiveError::Cancelled` превращается в
+  `ErrorCode::Cancelled` (сообщение «операция отменена»), а не во `Internal`; в MCP тот
+  же случай даёт код `cancelled`, интерфейс показывает `errors.cancelled`;
 * `defaults.rs` — обёртка над `sxmle-app::defaults`: `include_bytes!` ассета
   `assets/defaults.json.gz` (формат v3), `OnceLock<Store>`, `values`/`attributes`/
   `action`/`authoritative` по `DocumentInfo`. Битый или отсутствующий ассет — `None`:
