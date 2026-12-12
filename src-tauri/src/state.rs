@@ -19,7 +19,7 @@ use sxmle_app::paths::{Paths, PathsContext};
 use sxmle_app::save::{SaveGate, SaveReason};
 use sxmle_app::search::NameIndex;
 use sxmle_app::texts::GameTexts;
-use sxmle_app::workspace::Workspace;
+use sxmle_app::workspace::{GameRevision, Workspace};
 use tauri::{AppHandle, Manager};
 
 /// Управление длительными операциями.
@@ -252,10 +252,11 @@ pub struct Services {
 	ai: AiState,
 }
 
-/// Кэши, перестраиваемые после смены файлов игры.
+/// Кэши, перестраиваемые по ревизии файлов игры.
 ///
-/// Это не данные программы, а производные снимки: их можно сбросить и
-/// построить заново, тогда как `Workspace` хранит сведения пользователя.
+/// Это не данные программы, а производные снимки: у каждого снимка записана
+/// [`GameRevision`], при которой он построен, поэтому смену файлов игры не нужно
+/// размечать списком вызовов очистки — кэш заметит новую ревизию сам.
 #[derive(Debug, Default)]
 pub struct Caches {
 	/// Игровые переводы по языку.
@@ -286,84 +287,124 @@ pub struct AppState {
 	caches: Caches,
 }
 
+/// Снимок переводов одной ревизии: загруженные языки.
+#[derive(Debug, Default)]
+struct TextsSnapshot {
+	/// Ревизия файлов игры, на которой загружены переводы.
+	revision: GameRevision,
+
+	/// Переводы по ключу `EN`/`RU`/`DE`/`CH`.
+	texts: HashMap<String, Arc<GameTexts>>,
+}
+
 /// Кэш игровых переводов по языку.
 ///
-/// Загрузка читает `strings_<язык>.str` игры и моды; кэш сбрасывается после
-/// распаковки, перечитывания, восстановления архива и синхронизации модов.
+/// Снимок привязан к ревизии файлов игры: ревизия изменилась — старый снимок
+/// выбрасывается целиком, и язык загружается заново. Загрузка читает
+/// `strings_<язык>.str` игры и моды; `clear` нужен только при сбросе программы,
+/// когда ревизия меняется без обращения к кэшу.
 #[derive(Debug, Default)]
 pub struct GameTextsCache {
-	texts: Mutex<HashMap<String, Arc<GameTexts>>>,
+	/// Снимок переводов, если он уже загружен.
+	inner: Mutex<Option<TextsSnapshot>>,
 }
 
 impl GameTextsCache {
-	/// Переводы языка; ключ — `EN`/`RU`/`DE`/`CH`.
-	pub fn get(&self, strings: &Path, mods: &Path, lang: &str) -> Arc<GameTexts> {
+	/// Переводы языка на ревизии `revision`.
+	pub fn get(
+		&self,
+		revision: GameRevision,
+		strings: &Path,
+		mods: &Path,
+		lang: &str,
+	) -> Arc<GameTexts> {
 		let key = lang.to_ascii_uppercase();
-		let mut cache = self.texts.lock().unwrap_or_else(PoisonError::into_inner);
+		let mut cache = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+		let snapshot = cache.get_or_insert_with(TextsSnapshot::default);
 
-		if let Some(texts) = cache.get(&key) {
+		if snapshot.revision != revision {
+			*snapshot = TextsSnapshot {
+				revision,
+				..TextsSnapshot::default()
+			};
+		}
+
+		if let Some(texts) = snapshot.texts.get(&key) {
 			return Arc::clone(texts);
 		}
 
 		let texts = Arc::new(GameTexts::load(strings, mods, &key));
 
-		cache.insert(key, Arc::clone(&texts));
+		snapshot.texts.insert(key, Arc::clone(&texts));
 
 		texts
 	}
 
 	/// Сбрасывает кэш: файлы строк могли измениться.
+	///
+	/// Вызывается только из сброса программы: остальные смены файлов игры
+	/// увеличивают [`GameRevision`], и снимок устаревает сам.
 	pub fn clear(&self) {
-		self.texts
-			.lock()
-			.unwrap_or_else(PoisonError::into_inner)
-			.clear();
+		*self.inner.lock().unwrap_or_else(PoisonError::into_inner) = None;
 	}
 }
 
 /// Кэш индекса имён файлов игры (план 14, §4.18).
 ///
-/// Индекс строится сценарием `sxmle_app::search` при первом поиске и живёт до
-/// распаковки, перечитывания, восстановления архива и `sync_mods`.
+/// Индекс строится сценарием `sxmle_app::search` при первом поиске и хранит
+/// ревизию постройки: после распаковки, перечитывания, восстановления архива,
+/// `sync_mods` и правки шаблонов/строк ревизия растёт, и индекс перестраивается.
 #[derive(Debug, Default)]
 pub struct NameIndexCache {
-	index: Mutex<Option<Arc<NameIndex>>>,
+	/// Ревизия снимка и сам индекс.
+	index: Mutex<Option<(GameRevision, Arc<NameIndex>)>>,
 }
 
 impl NameIndexCache {
-	/// Текущий индекс, если он построен.
-	pub fn get(&self) -> Option<Arc<NameIndex>> {
+	/// Индекс, если он построен на этой ревизии.
+	pub fn get(&self, revision: GameRevision) -> Option<Arc<NameIndex>> {
 		self.index
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
-			.clone()
+			.as_ref()
+			.filter(|(built, _)| *built == revision)
+			.map(|(_, index)| Arc::clone(index))
 	}
 
-	/// Берёт индекс из кэша или строит его один раз.
-	pub fn get_or_build(&self, build: impl FnOnce() -> NameIndex) -> Arc<NameIndex> {
+	/// Берёт индекс с ревизии `revision` или строит его один раз.
+	pub fn get_or_build(
+		&self,
+		revision: GameRevision,
+		build: impl FnOnce() -> NameIndex,
+	) -> Arc<NameIndex> {
 		let mut slot = self.index.lock().unwrap_or_else(PoisonError::into_inner);
 
-		if let Some(index) = slot.as_ref() {
+		if let Some((built, index)) = slot.as_ref()
+			&& *built == revision
+		{
 			return Arc::clone(index);
 		}
 
 		let index = Arc::new(build());
-		*slot = Some(Arc::clone(&index));
+		*slot = Some((revision, Arc::clone(&index)));
 
 		index
 	}
 
-	/// Заменяет индекс (например, после сохранения одного документа).
-	pub fn set(&self, index: NameIndex) -> Arc<NameIndex> {
+	/// Заменяет индекс снимком, построенным на ревизии `revision`.
+	pub fn set(&self, revision: GameRevision, index: NameIndex) -> Arc<NameIndex> {
 		let mut slot = self.index.lock().unwrap_or_else(PoisonError::into_inner);
 		let index = Arc::new(index);
 
-		*slot = Some(Arc::clone(&index));
+		*slot = Some((revision, Arc::clone(&index)));
 
 		index
 	}
 
 	/// Сбрасывает индекс.
+	///
+	/// Вызывается только из сброса программы: остальные смены файлов игры
+	/// увеличивают [`GameRevision`], и снимок устаревает сам.
 	pub fn clear(&self) {
 		*self.index.lock().unwrap_or_else(PoisonError::into_inner) = None;
 	}
@@ -393,6 +434,16 @@ impl AppState {
 	/// Те же данные для `spawn_blocking`-замыканий: `Arc` живёт в `'static`.
 	pub fn workspace_arc(&self) -> Arc<Workspace> {
 		Arc::clone(&self.workspace)
+	}
+
+	/// Текущая ревизия файлов игры и модов.
+	pub fn game_revision(&self) -> GameRevision {
+		self.workspace.game_revision()
+	}
+
+	/// Объявляет файлы игры или модов изменившимися: кэши перестроятся сами.
+	pub fn bump_game_revision(&self) -> GameRevision {
+		self.workspace.bump_game_revision()
 	}
 
 	/// Замок архивных операций.
@@ -471,23 +522,26 @@ impl AppState {
 	}
 
 	/// Игровые переводы языка: `EN`/`RU`/`DE`/`CH` (или `en`/`ru`/…).
+	///
+	/// Снимок привязан к текущей ревизии файлов игры: после её роста язык
+	/// загружается заново, без отдельного вызова очистки.
 	pub fn game_texts(&self, lang: &str) -> Arc<GameTexts> {
 		let paths = self.workspace.paths();
 
-		self.caches
-			.texts
-			.get(&paths.strings(), &paths.mods_temp(), lang)
+		self.caches.texts.get(
+			self.game_revision(),
+			&paths.strings(),
+			&paths.mods_temp(),
+			lang,
+		)
 	}
 
 	/// Кэш индекса имён файлов игры.
+	///
+	/// Вызывающие передают ревизию (`state.game_revision()`): снимок другой
+	/// ревизии не отдаётся, и индекс перестраивается.
 	pub fn names(&self) -> &NameIndexCache {
 		&self.caches.names
-	}
-
-	/// Сбрасывает кэши переводов и индекса имён после смены файлов игры.
-	pub fn invalidate_game_caches(&self) {
-		self.caches.texts.clear();
-		self.caches.names.clear();
 	}
 
 	/// Отклоняет мутирующую команду интерфейса в активном режиме AI.
@@ -508,10 +562,14 @@ impl AppState {
 	///
 	/// Удаляет распакованные данные игры, бэкапы, избранное, правки и моды,
 	/// затем записывает стандартную конфигурацию — как при первом запуске.
+	/// `Workspace::reset` увеличивает ревизию; кэши переводов и индекса имён
+	/// очищаются здесь явно — это единственное место, где `clear` кэшей игровых
+	/// данных остаётся.
 	pub fn reset(&self) -> AppResult<()> {
 		self.workspace.reset(tauri::is_dev())?;
 		self.caches.epf.clear();
-		self.invalidate_game_caches();
+		self.caches.texts.clear();
+		self.caches.names.clear();
 
 		Ok(())
 	}
@@ -583,7 +641,111 @@ pub fn resolve_paths(app: &AppHandle) -> AppResult<Paths> {
 
 #[cfg(test)]
 mod tests {
+	use std::fs;
+	use std::sync::atomic::AtomicUsize;
+
+	use sxmle_app::paths::{DataMode, Paths};
+
 	use super::*;
+
+	/// Уникальный каталог теста.
+	fn temp_dir(prefix: &str) -> PathBuf {
+		let dir = std::env::temp_dir().join(format!("sxmle-state-{prefix}-{}", std::process::id()));
+
+		let _ = fs::remove_dir_all(&dir);
+		fs::create_dir_all(&dir).expect("каталог теста");
+
+		dir
+	}
+
+	/// Состояние приложения во временном каталоге.
+	fn app_state(prefix: &str) -> (AppState, PathBuf) {
+		let dir = temp_dir(prefix);
+		let state = AppState::new(Paths {
+			root: dir.clone(),
+			data_root: dir.clone(),
+			mode: DataMode::Installed,
+		});
+
+		(state, dir)
+	}
+
+	/// Строки игры в UTF-16LE, как `strings_<язык>.str`.
+	fn write_strings(dir: &Path, key: &str, value: &str) {
+		let strings = dir.join("mainTemp/[strings]");
+		let text = format!("{key} \"{value}\"\r\n");
+		let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+
+		fs::create_dir_all(&strings).expect("каталог строк");
+		fs::write(strings.join("strings_english.str"), bytes).expect("файл строк");
+	}
+
+	#[test]
+	fn кэш_имён_перестраивается_по_ревизии() {
+		let (state, dir) = app_state("names-revision");
+		let revision = state.game_revision();
+		let builds = AtomicUsize::new(0);
+		let build = || {
+			builds.fetch_add(1, Ordering::SeqCst);
+
+			NameIndex::default()
+		};
+
+		let first = state.names().get_or_build(revision, build);
+		let same = state.names().get_or_build(revision, build);
+
+		assert!(Arc::ptr_eq(&first, &same), "та же ревизия — тот же Arc");
+		assert_eq!(builds.load(Ordering::SeqCst), 1, "повторно не строится");
+
+		let next = state.bump_game_revision();
+
+		assert!(
+			state.names().get(next).is_none(),
+			"снимок старой ревизии не отдаётся"
+		);
+
+		let rebuilt = state.names().get_or_build(next, build);
+
+		assert!(
+			!Arc::ptr_eq(&first, &rebuilt),
+			"новая ревизия — новый индекс"
+		);
+		assert_eq!(
+			builds.load(Ordering::SeqCst),
+			2,
+			"индекс построен второй раз"
+		);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn кэш_переводов_перестраивается_по_ревизии() {
+		let (state, dir) = app_state("texts-revision");
+
+		write_strings(&dir, "KEY", "Первое");
+
+		let first = state.game_texts("EN");
+
+		assert_eq!(first.get("KEY", None), Some("Первое"));
+		assert!(
+			Arc::ptr_eq(&first, &state.game_texts("EN")),
+			"та же ревизия — тот же Arc"
+		);
+
+		state.bump_game_revision();
+		write_strings(&dir, "KEY", "Второе");
+
+		let second = state.game_texts("EN");
+
+		assert!(
+			!Arc::ptr_eq(&first, &second),
+			"новая ревизия — новый снимок"
+		);
+		assert_eq!(second.get("KEY", None), Some("Второе"));
+
+		let _ = fs::remove_dir_all(&dir);
+	}
 
 	#[test]
 	fn второй_старт_отклоняется() {

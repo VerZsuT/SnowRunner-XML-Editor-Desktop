@@ -203,8 +203,8 @@ pub async fn unpack_initial(
 	match outcome {
 		Ok(result) => {
 			clear_documents(&state);
-			// Файлы игры другие: переводы и индекс имён устарели.
-			state.invalidate_game_caches();
+			// Файлы игры другие: ревизия растёт, переводы и индекс имён перестроятся.
+			state.bump_game_revision();
 			emit_state(&app, ArchiveState::Ok);
 			// Снимки действий относятся к прежней версии файлов игры.
 			state.clear_baselines()?;
@@ -282,8 +282,8 @@ pub async fn refresh_archive(
 	match outcome {
 		Ok(result) => {
 			clear_documents(&state);
-			// Файлы игры другие: переводы и индекс имён устарели.
-			state.invalidate_game_caches();
+			// Файлы игры другие: ревизия растёт, переводы и индекс имён перестроятся.
+			state.bump_game_revision();
 			emit_state(&app, ArchiveState::Ok);
 			// Снимки действий относятся к прежней версии файлов игры.
 			state.clear_baselines()?;
@@ -434,8 +434,8 @@ pub async fn update_archive(
 
 	drop(guard);
 	emit_state(&app, updated);
-	// Пересборка меняет файлы игры: переводы и индекс имён устарели.
-	state.invalidate_game_caches();
+	// Пересборка меняет файлы игры: ревизия растёт, кэши перестроятся.
+	state.bump_game_revision();
 
 	Ok(UpdateResultDto {
 		changed: result.changed,
@@ -578,8 +578,8 @@ pub async fn restore_backup(
 		Ok(result) => {
 			drop(guard);
 			clear_documents(&state);
-			// Файлы игры другие: переводы и индекс имён устарели.
-			state.invalidate_game_caches();
+			// Файлы игры другие: ревизия растёт, переводы и индекс имён перестроятся.
+			state.bump_game_revision();
 			emit_state(&app, ArchiveState::Ok);
 			// Снимки действий относятся к прежней версии файлов игры.
 			state.clear_baselines()?;

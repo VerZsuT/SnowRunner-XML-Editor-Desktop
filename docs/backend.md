@@ -473,8 +473,8 @@ pub fn apply_vehicle_batch(/* ... */) -> Result<AppliedVehicle, EpfError>;
 переведены `scan_epf`, `export_epf`, `game_texts`, `open_document`,
 `open_addon_document`, `find_mods`, `mod_preview`: они читают `.epf`, строки, XML и
 PNG или пишут `.epf`. `game_texts` берёт результат из кэша `AppState::game_texts`,
-поэтому файлы строк читаются один раз на язык, а `invalidate_game_caches` сбрасывает
-кэш после смены файлов игры.
+поэтому файлы строк читаются один раз на язык; снимок привязан к `GameRevision`
+и перестраивается, когда файлы игры или модов изменились.
 
 `src-tauri/src`:
 
@@ -491,7 +491,9 @@ PNG или пишут `.epf`. `game_texts` берёт результат из к
   Замок архивных операций — `sxmle_app::locks::ArchiveService` в `Services`, а не
   глобальный `static`: команды берут его через `state.archive()`, а
   `spawn_blocking`-замыкания — через `state.archive_arc()`. `reset` передаёт
-  сброс в `Workspace::reset`, затем очищает `epf_cache` и кэши игровых данных;
+  сброс в `Workspace::reset`, затем очищает `epf_cache` и кэши игровых данных
+  явными `clear` — это единственное такое место, потому что `Workspace::reset`
+  удаляет файлы игры и увеличивает `GameRevision`;
   `clear_baselines` пишет файл через `Workspace`. `EpfScanCache` хранит разобранные
   `.epf`: они переживают шаг «сканирование → импорт», если размер и время изменения
   файла не поменялись; после импорта кэш очищается, ошибки чтения не кэшируются;
@@ -539,6 +541,29 @@ PNG или пишут `.epf`. `game_texts` берёт результат из к
 * `lib.rs` — `specta_builder()`, регистрация типов, событий и `invoke_handler`;
 * `bin/typegen.rs` — запись `src/api/bindings.ts`.
 
+### Кэши игровых данных
+
+Кэши производных данных не сбрасываются списком вызовов: у них есть ревизия.
+`Workspace` хранит `GameRevision` (`AtomicU64`): `game_revision()` читает её,
+`bump_game_revision()` увеличивает. Ревизию увеличивают все места, которые
+меняют файлы игры или модов: `unpack_initial`, `refresh_archive`,
+`update_archive`, `restore_backup`, `add_mod`/`remove_mod`/`sync_mods`,
+`legacy_import`, `recover_previous`, `save_config` при смене `initialPath` или
+`useMods`, запись `.str`/`_templates` через `write_entry` и `reset`.
+
+`GameTextsCache` и `NameIndexCache` (`src-tauri/src/state.rs`) держат под
+мьютексом пару `(GameRevision, снимок)`: снимок отдаётся, только если ревизия
+совпала, иначе строится заново (переводы — язык загружается снова, индекс —
+`NameIndex::build`). Поэтому новый сценарий не может забыть очистку; явный
+`clear` обоих кэшей остался только в `AppState::reset`.
+
+Индекс имён для MCP строится общим `mcp::tools::name_index` и для чтения, и для
+записи: он берёт текущую ревизию и `search::source_fingerprint` (каталоги игры,
+`initial.pak`, список модов). Совпали ревизия и отпечаток — отдаётся снимок;
+иначе индекс строится и запоминается вместе с ревизией. Так `write.rs` видит
+новые имена без перезапуска, а изменения файлов в обход `AppState` ловит
+отпечаток. Снимок переводов и индекс — листовые замки иерархии.
+
 ### Порядок блокировок
 
 Данные состояния защищены несколькими независимыми мьютексами, поэтому порядок
@@ -555,7 +580,7 @@ PNG или пишут `.epf`. `game_texts` берёт результат из к
 | 4 | `library` | избранное, `edited.json`, журнал полей | `Workspace` |
 | 5 | `mods` | установленные модификации | `Workspace` |
 | — | `config` | конфигурация | `Workspace`; guard наружу не выдаётся |
-| — | `texts`, `names`, `epf_cache` | производные снимки | `Caches`; листовые |
+| — | `texts`, `names`, `epf_cache` | производные снимки; тексты и индекс — по `GameRevision` | `Caches`; листовые |
 
 Правила:
 

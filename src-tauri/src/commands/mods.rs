@@ -86,8 +86,12 @@ pub async fn add_mod(state: State<'_, AppState>, path: String) -> AppResult<Vec<
 	let mut store = state.mods();
 
 	store.store(entry)?;
+	let entries = store.entries().to_vec();
+	drop(store);
+	// Файлы модов изменились: ревизия растёт, кэши имён и переводов перестроятся.
+	state.bump_game_revision();
 
-	Ok(store.entries().to_vec())
+	Ok(entries)
 }
 
 /// Убирает мод из списка и удаляет его распакованные файлы; `.pak` остаётся.
@@ -125,6 +129,9 @@ pub async fn remove_mod(state: State<'_, AppState>, name: String) -> AppResult<V
 	})
 	.await
 	.map_err(CommandError::internal)?;
+
+	// Файлы модов изменились: ревизия растёт, кэши индекса и переводов перестроятся.
+	state.bump_game_revision();
 
 	Ok(state.mods().entries().to_vec())
 }
@@ -182,8 +189,8 @@ pub async fn sync_mods(app: AppHandle, state: State<'_, AppState>) -> AppResult<
 
 	store.set(synced.clone())?;
 	drop(store);
-	// Файлы модов могли измениться: переводы и индекс имён устарели.
-	state.invalidate_game_caches();
+	// Файлы модов могли измениться: ревизия растёт, кэши перестроятся.
+	state.bump_game_revision();
 
 	Ok(SyncModsResultDto {
 		mods: synced,

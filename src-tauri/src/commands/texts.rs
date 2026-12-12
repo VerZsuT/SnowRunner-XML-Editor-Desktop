@@ -9,9 +9,9 @@ use crate::state::AppState;
 ///
 /// Загрузка читает файлы строк, поэтому команда исполняется в пуле потоков
 /// Tauri (`#[tauri::command(async)]`), а не в главном. Результат кэшируется в
-/// `AppState`: повторный вызов того же языка файлы не перечитывает, а
-/// `invalidate_game_caches` сбрасывает кэш после распаковки, перечитывания,
-/// восстановления архива и синхронизации модов.
+/// `AppState`: повторный вызов того же языка файлы не перечитывает, а при
+/// росте `GameRevision` (распаковка, перечитывание, восстановление архива,
+/// синхронизация модов, правка строк) кэш перестраивается.
 #[tauri::command(async)]
 #[specta::specta]
 pub fn game_texts(state: State<'_, AppState>, lang: String) -> GameTexts {
@@ -108,7 +108,7 @@ mod tests {
 
 		assert_eq!(first.get("KEY", None), Some("Первое"));
 
-		state.invalidate_game_caches();
+		state.bump_game_revision();
 		write_strings(&dir, "english", "KEY", "Второе");
 
 		let second = state.game_texts("EN");

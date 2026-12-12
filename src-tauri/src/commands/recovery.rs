@@ -230,6 +230,8 @@ pub async fn recover_previous(
 		Ok(report) => {
 			// Деревья документов устарели: следующий редактор откроет файлы заново.
 			state.documents().clear();
+			// Восстановление переписало файлы игры: ревизия растёт, кэши перестроятся.
+			state.bump_game_revision();
 			start_watcher(&app, &state);
 			emit_actual_state(&app, &state);
 

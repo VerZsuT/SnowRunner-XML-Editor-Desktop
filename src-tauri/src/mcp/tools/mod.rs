@@ -12,9 +12,11 @@ pub mod read;
 pub mod system;
 pub mod write;
 
+use std::collections::BTreeMap;
 use std::future::Future;
+use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use serde_json::{Value, json};
@@ -23,6 +25,9 @@ use tauri::{AppHandle, Manager};
 use crate::mcp::ai::CallRecord;
 use crate::mcp::error::{ToolError, codes};
 use crate::state::AppState;
+use sxmle_app::game::{GameDirs, GameFiles};
+use sxmle_app::search::{self, NameIndex};
+use sxmle_app::texts::GameTexts;
 
 /// Будущее обработчика: вызовы одного соединения исполняются конкурентно.
 pub type ToolFuture = Pin<Box<dyn Future<Output = Result<Value, ToolError>> + Send>>;
@@ -149,6 +154,42 @@ where
 	tauri::async_runtime::spawn_blocking(work)
 		.await
 		.map_err(|error| ToolError::internal(error.to_string()))?
+}
+
+/// Индекс имён файлов игры — общий для чтения и записи MCP.
+///
+/// Снимок берётся из `AppState`, только если он построен на текущей ревизии
+/// файлов игры и отпечаток источников (`search::source_fingerprint`: каталоги
+/// игры, архив, список модов) совпал. Ревизию увеличивают все места смены
+/// файлов игры и модов, отпечаток ловит изменения в обход `AppState`; иначе
+/// индекс строится заново и запоминается вместе с ревизией. Раньше `write.rs`
+/// строил индекс один раз и не замечал внешних изменений — теперь путь общий.
+pub(crate) fn name_index(state: &AppState) -> Arc<NameIndex> {
+	let revision = state.game_revision();
+	let files = GameFiles::new(GameDirs::from_paths(state.paths()), None);
+	let mods: Vec<String> = state
+		.mods()
+		.entries()
+		.iter()
+		.map(|entry| entry.name.clone())
+		.collect();
+	let archive = state.config().initial_path.map(PathBuf::from);
+	let fingerprint = search::source_fingerprint(&files.dirs, archive.as_deref(), &mods);
+
+	if let Some(cached) = state.names().get(revision)
+		&& cached.fingerprint() == fingerprint
+	{
+		return cached;
+	}
+
+	// Замок кэша имён не держится, пока берутся переводы: `names` — листовой.
+	let texts: BTreeMap<String, Arc<GameTexts>> = search::LOCALES
+		.iter()
+		.map(|locale| ((*locale).to_owned(), state.game_texts(locale)))
+		.collect();
+	let index = NameIndex::build(&files, &texts, &mods, archive.as_deref());
+
+	state.names().set(revision, index)
 }
 
 /// Цель вызова для журнала: имя документа, трака или записи архива.

@@ -194,11 +194,14 @@ pub async fn legacy_import(app: AppHandle, path: String) -> AppResult<LegacyRepo
 	let report = result?;
 	let state = app.state::<AppState>();
 
-	// Снимки действий относятся к прежним файлам игры. При отмене файлы
-	// не менялись, поэтому снимки остаются.
+	// Импорт меняет настройки, моды и бэкапы: файлы игры и модов считаются
+	// другими, ревизия растёт. Снимки действий относятся к прежним файлам игры;
+	// при отмене файлы не менялись, поэтому снимки остаются.
 	if !report.cancelled {
 		state.clear_baselines()?;
 	}
+
+	state.bump_game_revision();
 
 	Ok(report)
 }

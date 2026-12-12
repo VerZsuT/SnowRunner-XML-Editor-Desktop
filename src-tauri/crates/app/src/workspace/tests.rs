@@ -209,6 +209,32 @@ fn reset_перезагружает_хранилища() {
 }
 
 #[test]
+fn ревизия_растёт_при_сбросе() {
+	let root = temp_dir("workspace-revision");
+	let workspace = Workspace::new(paths(root), Config::new("2.0.0", false));
+	let start = workspace.game_revision();
+	let bumped = workspace.bump_game_revision();
+
+	assert!(
+		bumped > start,
+		"bump увеличивает ревизию: {start:?} → {bumped:?}"
+	);
+	assert_eq!(
+		workspace.game_revision(),
+		bumped,
+		"game_revision отдаёт последнее значение"
+	);
+
+	workspace.reset(false).expect("сброс");
+
+	assert!(
+		workspace.game_revision() > bumped,
+		"reset увеличивает ревизию: {bumped:?} → {:?}",
+		workspace.game_revision()
+	);
+}
+
+#[test]
 fn config_возвращается_клоном() {
 	let root = temp_dir("workspace-config");
 	let workspace = Workspace::new(paths(root), Config::new("2.0.0", false));

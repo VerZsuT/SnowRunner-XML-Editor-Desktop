@@ -7,7 +7,6 @@
 //! `sxmle_save`; сохранение идёт единым сценарием [`SaveSession`]
 //! (журнал полей, отпечаток архива, занятость, пересборка `.pak`).
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -21,8 +20,7 @@ use sxmle_app::editable;
 use sxmle_app::game::{GameDirs, GameFiles};
 use sxmle_app::integrity::{self, ArchiveState};
 use sxmle_app::save::{SaveReason, SaveRequest, SaveSession};
-use sxmle_app::search::{NameIndex, ResolveError, ResolveTrust, Resolved, SearchKind};
-use sxmle_app::texts::GameTexts;
+use sxmle_app::search::{ResolveError, ResolveTrust, Resolved, SearchKind};
 use sxmle_domain::game::editable as field_rules;
 use sxmle_domain::game::position::Position;
 use sxmle_domain::game::value::{self as field_value, FieldValue};
@@ -33,7 +31,9 @@ use crate::mcp::error::{ToolError, codes};
 use crate::save_progress::run_save;
 use crate::state::AppState;
 
-use super::{ToolDef, ToolFuture, bool_arg, object_schema, optional_string, string_arg};
+use super::{
+	ToolDef, ToolFuture, bool_arg, name_index, object_schema, optional_string, string_arg,
+};
 
 /// Сколько изменённых известных полей перечислять в `warnings`.
 const WARNING_LIMIT: usize = 50;
@@ -159,37 +159,11 @@ fn search_kind(kind: DocumentKind) -> SearchKind {
 	}
 }
 
-/// Индекс имён из кэша `AppState` (строится один раз на распаковку).
+/// Индекс имён из общего помощника MCP (ревизия + отпечаток источников).
 ///
-/// Входные данные считаются до `get_or_build`: замок кэша имён не должен
-/// держаться, пока берутся замки модов, переводов и конфигурации. `names` —
-/// листовой замок, как в `read.rs::name_index`.
-fn name_index(state: &AppState) -> Arc<NameIndex> {
-	if let Some(cached) = state.names().get() {
-		return cached;
-	}
-
-	let files = GameFiles::new(GameDirs::from_paths(state.paths()), None);
-	let mut texts: BTreeMap<String, Arc<GameTexts>> = BTreeMap::new();
-
-	for lang in ["EN", "RU", "DE", "CH"] {
-		texts.insert(lang.to_owned(), state.game_texts(lang));
-	}
-
-	let mods: Vec<String> = state
-		.mods()
-		.entries()
-		.iter()
-		.map(|entry| entry.name.clone())
-		.collect();
-	let archive = state.config().initial_path.map(PathBuf::from);
-
-	state
-		.names()
-		.get_or_build(|| NameIndex::build(&files, &texts, &mods, archive.as_deref()))
-}
-
-/// Разрешает имя документа резолвером §4.18 в надёжных уровнях (запись).
+/// Резолвер записи обязан замечать смену файлов игры и модов так же, как
+/// чтение: раньше индекс строился здесь один раз и внешние изменения не видел.
+/// Входные данные и индекс считает `super::name_index`.
 fn resolve_name(
 	state: &AppState,
 	name: &str,
@@ -2711,5 +2685,44 @@ mod tests {
 
 		// `edit_xml` и других «атомарных» правок структуры нет (§4.13).
 		assert!(!names.contains(&"sxmle_edit_xml"));
+	}
+
+	#[test]
+	fn name_index_видит_новое_имя_после_смены_файлов_и_ревизии() {
+		let (state, dir) = app_state("name-index");
+		open_truck(&state, &dir, "truck", TRUCK);
+
+		let before = name_index(&state);
+
+		assert!(
+			before.find_stem(SearchKind::Truck, "truck", None).is_some(),
+			"существующий файл попадает в индекс"
+		);
+		assert!(
+			before
+				.find_stem(SearchKind::Truck, "truck2", None)
+				.is_none(),
+			"нового файла в индексе ещё нет"
+		);
+
+		fs::write(
+			dir.join("mainTemp/[media]/classes/trucks/truck2.xml"),
+			TRUCK,
+		)
+		.unwrap();
+		state.bump_game_revision();
+
+		let after = name_index(&state);
+
+		assert!(
+			!Arc::ptr_eq(&before, &after),
+			"новая ревизия перестроила индекс"
+		);
+		assert!(
+			after.find_stem(SearchKind::Truck, "truck2", None).is_some(),
+			"новое имя видно без перезапуска"
+		);
+
+		let _ = fs::remove_dir_all(&dir);
 	}
 }

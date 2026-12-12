@@ -912,10 +912,9 @@ impl NameIndex {
 
 /// Отпечаток источников индекса: каталоги данных, архив и список модов.
 ///
-/// Кэш [`crate::search::NameIndex`] в `AppState` живёт, пока отпечаток не
-/// изменился; сброс кэшей после распаковки, перечитывания, восстановления и
-/// `sync_mods` вызывает `NameIndexCache::clear` напрямую, отпечаток — вторая
-/// линия защиты, если файлы изменились в обход `AppState`.
+/// Кэш [`crate::search::NameIndex`] в `AppState` живёт, пока не изменилась
+/// `GameRevision` (её увеличивают места смены файлов игры и модов); отпечаток —
+/// вторая линия защиты, если файлы изменились в обход `AppState`.
 pub fn source_fingerprint(dirs: &GameDirs, archive: Option<&Path>, mod_names: &[String]) -> String {
 	let mut parts = Vec::with_capacity(6);
 

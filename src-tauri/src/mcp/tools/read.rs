@@ -16,13 +16,15 @@
 #![allow(clippy::result_large_err)]
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
 use tauri::{AppHandle, Manager};
 
-use super::{ToolDef, blocking, number_arg, object_schema, optional_string, string_arg};
+use super::{
+	ToolDef, blocking, name_index, number_arg, object_schema, optional_string, string_arg,
+};
 use crate::defaults;
 use crate::mcp::error::{ToolError, codes};
 use crate::state::AppState;
@@ -404,46 +406,6 @@ fn load_texts(state: &AppState) -> BTreeMap<String, Arc<GameTexts>> {
 		.iter()
 		.map(|locale| ((*locale).to_owned(), state.game_texts(locale)))
 		.collect()
-}
-
-/// Имена установленных модов.
-fn mod_names(state: &AppState) -> Vec<String> {
-	state
-		.mods()
-		.entries()
-		.iter()
-		.map(|entry| entry.name.clone())
-		.collect()
-}
-
-/// Путь к `initial.pak` из конфигурации, если он задан.
-fn archive_path(state: &AppState) -> Option<PathBuf> {
-	state.config().initial_path.map(PathBuf::from)
-}
-
-/// Индекс имён с проверкой отпечатка источников (§4.18).
-///
-/// Кэш `AppState` живёт, пока не изменились каталоги данных, архив и список
-/// модов; после распаковки и перечитывания кэш сбрасывается отдельно.
-fn name_index(state: &AppState) -> Arc<NameIndex> {
-	let files = game_files(state, None);
-	let mods = mod_names(state);
-	let archive = archive_path(state);
-	let fingerprint = search::source_fingerprint(&files.dirs, archive.as_deref(), &mods);
-
-	if let Some(cached) = state.names().get()
-		&& cached.fingerprint() == fingerprint
-	{
-		return cached;
-	}
-
-	state.names().clear();
-
-	let texts = load_texts(state);
-
-	state
-		.names()
-		.get_or_build(|| NameIndex::build(&files, &texts, &mods, archive.as_deref()))
 }
 
 /// Ошибка резолвера: `ambiguous` с вариантами, иначе `notFound` с ближайшими.

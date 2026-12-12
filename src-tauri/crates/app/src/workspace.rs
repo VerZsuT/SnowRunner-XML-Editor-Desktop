@@ -15,6 +15,7 @@
 //! [`crate::locks::ArchiveService`], он не входит в `Workspace`: это служебный
 //! эксклюзив, а не данные.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use crate::action_baselines::{Baselines, BaselinesError};
@@ -25,6 +26,16 @@ use crate::locks::{LockKind, TrackedGuard};
 use crate::mods::Mods;
 use crate::paths::Paths;
 use crate::reset::{self, ResetError};
+
+/// Ревизия файлов игры и модов.
+///
+/// Растёт при каждой смене распакованных файлов игры, модов или архива:
+/// распаковка, перечитывание, восстановление бэкапа, синхронизация модов,
+/// импорт 1.4.0, правка `_templates`/`strings` и сброс программы. Кэши
+/// (`GameTextsCache`, `NameIndexCache`) хранят ревизию своего снимка и
+/// перестраиваются, когда она изменилась: забыть очистку нельзя.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct GameRevision(u64);
 
 /// Данные программы: пути, конфигурация, документы и пользовательские списки.
 pub struct Workspace {
@@ -45,6 +56,9 @@ pub struct Workspace {
 
 	/// Снимки действий траков.
 	baselines: Mutex<Baselines>,
+
+	/// Ревизия файлов игры и модов: кэши перестраиваются по ней.
+	revision: AtomicU64,
 }
 
 impl Workspace {
@@ -68,7 +82,21 @@ impl Workspace {
 			library: Mutex::new(library),
 			mods: Mutex::new(mods),
 			baselines: Mutex::new(baselines),
+			revision: AtomicU64::new(0),
 		}
+	}
+
+	/// Текущая ревизия файлов игры и модов.
+	pub fn game_revision(&self) -> GameRevision {
+		GameRevision(self.revision.load(Ordering::SeqCst))
+	}
+
+	/// Объявляет файлы игры или модов изменившимися и возвращает новую ревизию.
+	///
+	/// Вызывается в местах смены файлов: кэши производных данных сами заметят
+	/// новую ревизию и перестроятся при следующем обращении.
+	pub fn bump_game_revision(&self) -> GameRevision {
+		GameRevision(self.revision.fetch_add(1, Ordering::SeqCst).wrapping_add(1))
 	}
 
 	/// Пути программы.
@@ -162,8 +190,9 @@ impl Workspace {
 	///
 	/// Удаляет распакованные данные игры, бэкапы, избранное, правки и моды,
 	/// затем записывает стандартную конфигурацию — как при первом запуске.
-	/// Реестр документов не очищается: команда Tauri перезапускает программу,
-	/// а прежнее поведение сохраняется.
+	/// Файлы игры удалены, поэтому ревизия растёт: кэши переводов и индекса
+	/// имён перестроятся заново. Реестр документов не очищается: команда Tauri
+	/// перезапускает программу, а прежнее поведение сохраняется.
 	pub fn reset(&self, is_dev: bool) -> Result<(), ResetError> {
 		let mut config = self.config.lock().unwrap_or_else(PoisonError::into_inner);
 		let fresh = reset::reset(&self.path, &config.version, is_dev)?;
@@ -178,6 +207,7 @@ impl Workspace {
 		);
 		*self.mods() = Mods::load(self.path.json("mods"));
 		*self.baselines_mut() = Baselines::load(self.path.action_baselines());
+		self.bump_game_revision();
 
 		Ok(())
 	}

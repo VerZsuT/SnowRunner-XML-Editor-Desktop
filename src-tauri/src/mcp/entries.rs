@@ -236,20 +236,21 @@ pub(crate) fn ensure_write_preconditions(
 
 /// Инвалидация после успешной записи записи архива.
 ///
-/// `.str` сбрасывает кэш переводов и индекса имён; `.xml` в `_templates`
-/// очищает реестр документов и кэши, иначе эффективные виды останутся старыми.
+/// `.str` увеличивает ревизию файлов игры: переводы и индекс имён перестроятся.
+/// `.xml` в `_templates` очищает реестр документов и увеличивает ревизию, иначе
+/// эффективные виды и переводы останутся старыми.
 pub(crate) fn invalidate_after_write(state: &AppState, archive_name: &str) {
 	let lower = archive_name.replace('/', "\\").to_lowercase();
 
 	if lower.ends_with(".str") {
-		state.invalidate_game_caches();
+		state.bump_game_revision();
 
 		return;
 	}
 
 	if is_template(archive_name) {
 		state.documents().clear();
-		state.invalidate_game_caches();
+		state.bump_game_revision();
 	}
 }
 
@@ -810,17 +811,30 @@ mod tests {
 	fn строки_и_шаблоны_сбрасывают_кэши_а_документ_нет() {
 		let (state, dir) = app_state("strings-cache");
 		let before = state.game_texts("EN");
+		let revision = state.game_revision();
 
 		invalidate_after_write(&state, &template().name);
+
+		assert!(
+			state.game_revision() > revision,
+			"правка шаблона увеличивает ревизию файлов игры"
+		);
 
 		let template_after = state.game_texts("EN");
 
 		assert!(
 			!Arc::ptr_eq(&before, &template_after),
-			"шаблон сбрасывает кэш переводов и индекс имён"
+			"шаблон сбрасывает кэш переводов"
 		);
 
+		let revision = state.game_revision();
+
 		invalidate_after_write(&state, "[strings]\\strings_english.str");
+
+		assert!(
+			state.game_revision() > revision,
+			"правка строк увеличивает ревизию файлов игры"
+		);
 
 		let strings_after = state.game_texts("EN");
 
@@ -829,8 +843,15 @@ mod tests {
 			".str сбрасывает кэш переводов"
 		);
 
+		let revision = state.game_revision();
+
 		invalidate_after_write(&state, &document().name);
 
+		assert_eq!(
+			state.game_revision(),
+			revision,
+			"запись документа редактора ревизию не меняет"
+		);
 		assert!(
 			Arc::ptr_eq(&strings_after, &state.game_texts("EN")),
 			"запись документа редактора кэши не трогает"
