@@ -89,6 +89,9 @@ src/backups/
 # Plans
 PLAN-*.md
 
+# Промежуточные html для растеризации обложек Boosty
+boosty/
+
 .dsh/
 
 .vscode/
