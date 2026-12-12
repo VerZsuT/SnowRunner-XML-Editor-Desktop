@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::documents::test_support::{TRUCK, files, read_truck, work_dir, write_truck};
+use crate::documents::types::SharedTracker;
 use crate::epf::EpfScope;
-use crate::graph::SharedTracker;
 
 #[test]
 fn открывает_документ_и_возвращает_сведения() {

@@ -7,11 +7,11 @@ use std::sync::Arc;
 
 use sxmle_domain::xml::{Element, FormatPolicy, XmlDocument, parse_bytes};
 
+use super::graph::{self, SharedTracker};
 use super::types::{DocumentError, DocumentInfo, DocumentKind, SaveResult, SavedDocument};
 use super::{Document, Documents};
 use crate::epf::{self, EpfError, EpfExportReport, EpfImportReport, EpfScope};
 use crate::game::{GameError, GameFiles};
-use crate::graph::{self, SharedTracker};
 use crate::perf::Phase;
 
 /// Кэш разобранных файлов шаблонов _templates.

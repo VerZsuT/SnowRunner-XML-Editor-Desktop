@@ -1,9 +1,12 @@
-//! Общие типы реестра документов: вид документа, DTO и ошибки.
+//! Общие типы реестра документов: вид документа, DTO, ошибки и учёт общих
+//! связанных документов.
 //!
 //! Модуль лежит в основании `documents`: его импортируют сценарии `defaults`,
-//! `epf`, `graph`, `editable`, `lists` и `changes`. Единственная зависимость
-//! наружу — [`EpfError`] в варианте [`DocumentError::Epf`].
+//! `epf`, `graph`, `editable`, `lists` и `changes`. Зависимость наружу —
+//! [`EpfError`]: он стоит в варианте [`DocumentError::Epf`], в учёте
+//! [`SharedTracker`] и в переводе ошибки [`DocumentError`] → [`EpfError`].
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 
@@ -13,7 +16,7 @@ use sxmle_domain::xml::{SelectorError, XmlError};
 use thiserror::Error;
 
 use crate::actions::ActionError;
-use crate::epf::EpfError;
+use crate::epf::{EpfError, is_newer};
 use crate::game::GameError;
 
 /// Вид документа игры: определяет каталог внутри classes.
@@ -94,6 +97,67 @@ pub struct DocumentInfo {
 
 	/// Есть несохранённые правки.
 	pub dirty: bool,
+}
+
+/// Сохранённая запись общего связанного документа.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedRecord {
+	/// Ключ профиля авто, запись которого применена последней.
+	pub vehicle: String,
+
+	/// Дата записи, RFC 3339 UTC; None — самая старая.
+	pub exported_at: Option<String>,
+}
+
+/// Учёт общих связанных документов на один пакет импорта.
+///
+/// Ключ — `docId`: сравнение идёт по фактическому документу, а не по имени,
+/// поэтому один файл, открытый из двух авто, получает одну запись.
+#[derive(Debug, Default)]
+pub struct SharedTracker {
+	/// Применённые записи по документам.
+	entries: BTreeMap<String, SharedRecord>,
+}
+
+impl SharedTracker {
+	/// Пустой учёт: первый пакет без конфликтов.
+	pub fn new() -> Self {
+		Self::default()
+	}
+
+	/// Можно ли применить запись: документ не встречался или дата новее.
+	///
+	/// None/невалидная дата считается самой старой, равные даты не новее:
+	/// при равных/пустых датах побеждает первое выбранное авто.
+	pub fn check(&self, doc_id: &str, exported_at: Option<&str>) -> bool {
+		match self.entries.get(doc_id) {
+			None => true,
+			Some(current) => is_newer(exported_at, current.exported_at.as_deref()),
+		}
+	}
+
+	/// Запоминает победившую запись.
+	///
+	/// Возвращает true, если прежняя запись была и её перезаписала более свежая;
+	/// вызывается при любом совпадении, даже если значения не изменились.
+	pub fn record(&mut self, doc_id: &str, vehicle: &str, exported_at: Option<&str>) -> bool {
+		let record = SharedRecord {
+			vehicle: vehicle.to_owned(),
+			exported_at: exported_at.map(str::to_owned),
+		};
+
+		self.entries.insert(doc_id.to_owned(), record).is_some()
+	}
+
+	/// Сколько документов уже встречалось.
+	pub fn len(&self) -> usize {
+		self.entries.len()
+	}
+
+	/// Учёт пуст.
+	pub fn is_empty(&self) -> bool {
+		self.entries.is_empty()
+	}
 }
 
 /// Результат мутации.
@@ -255,4 +319,10 @@ pub enum DocumentError {
 	/// Ошибка обмена параметрами `.epf`.
 	#[error(transparent)]
 	Epf(#[from] EpfError),
+}
+
+impl From<DocumentError> for EpfError {
+	fn from(error: DocumentError) -> Self {
+		Self::Document(error.to_string())
+	}
 }

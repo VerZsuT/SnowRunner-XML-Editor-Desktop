@@ -20,7 +20,7 @@ use specta::Type;
 use thiserror::Error;
 
 use crate::action_baselines::ActionBaseline;
-use crate::documents::DocumentInfo;
+use crate::documents::types::DocumentInfo;
 
 /// Версия формата выгрузки, которую читает загрузчик.
 pub const SCHEMA_VERSION: u32 = 3;

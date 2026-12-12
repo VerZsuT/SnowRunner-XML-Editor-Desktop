@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use sxmle_domain::game::editable;
 use sxmle_domain::xml::XmlDocument;
 
-use crate::documents::{DocumentInfo, DocumentKind};
+use crate::documents::types::{DocumentInfo, DocumentKind};
 use crate::editable::rules;
 use crate::lists::{EditedDocument, EditedField};
 use crate::recovery::{

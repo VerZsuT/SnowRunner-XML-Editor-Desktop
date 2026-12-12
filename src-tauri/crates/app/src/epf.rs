@@ -7,8 +7,9 @@
 //!
 //! Правки живут в памяти Rust, поэтому обмен идёт с деревом документа, а не с
 //! файлом игры: пользователю не нужно сохранять документ перед экспортом.
-//! Сценарии с графом живут в [`crate::graph`], а этот модуль остаётся чистым
-//! форматом: чтение, запись, миграция, слияние и сканирование.
+//! Сценарии с графом живут в `documents::graph` (публичный путь —
+//! [`crate::graph`]), а этот модуль остаётся чистым форматом: чтение, запись,
+//! миграция, слияние и сканирование.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -23,7 +24,7 @@ use sxmle_domain::xml::{XmlDocument, resolve_mut};
 use thiserror::Error;
 
 use crate::actions::{self, ActionError, Crane, Trailer};
-use crate::documents::{DocumentError, DocumentInfo, DocumentKind};
+use crate::documents::types::{DocumentInfo, DocumentKind};
 
 /// Версия формата `.epf`, которую пишет программа.
 pub const VERSION: &str = "4.0";
@@ -495,12 +496,6 @@ pub enum EpfError {
 	/// Ошибка реестра открытых документов.
 	#[error("{0}")]
 	Document(String),
-}
-
-impl From<DocumentError> for EpfError {
-	fn from(error: DocumentError) -> Self {
-		Self::Document(error.to_string())
-	}
 }
 
 /// Ключ профиля автомобиля в 4.0: имя, вид, DLC и мод через `|`.

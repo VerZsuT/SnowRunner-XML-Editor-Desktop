@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use thiserror::Error;
 
-use crate::documents::DocumentKind;
+use crate::documents::types::DocumentKind;
 
 /// Изменённый пользователем файл игры.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

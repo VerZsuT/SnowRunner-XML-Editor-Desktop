@@ -346,7 +346,7 @@ mod tests {
 		});
 
 		assert_eq!(
-			receiver.recv_timeout(WAIT).ok().as_deref(),
+			receiver.recv_timeout(WAIT).ok(),
 			Some("приступил"),
 			"второй поток не запустился"
 		);
@@ -360,7 +360,7 @@ mod tests {
 		drop(guard);
 
 		assert_eq!(
-			receiver.recv_timeout(WAIT).ok().as_deref(),
+			receiver.recv_timeout(WAIT).ok(),
 			Some("захвачен"),
 			"второй поток не прошёл после освобождения"
 		);

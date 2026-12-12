@@ -9,7 +9,7 @@
 |---|---|---|
 | `sxmle-domain` | XML-дерево, форматирование, кодировки, селекторы; модель игры, поля, дескрипторы | `quick-xml`, `encoding_rs`, `serde`, `specta` |
 | `sxmle-storage` | zip-архив игры, атомарная запись файлов | `flate2`, `crc32fast` |
-| `sxmle-app` | Сценарии: пути, игра, документы, архив, моды, тексты, EPF, обновления | `domain`, `storage`, `ureq` |
+| `sxmle-app` | Сценарии: пути, игра, документы и граф, архив, моды, тексты, EPF, обновления | `domain`, `storage`, `ureq` |
 | `sxmle` | Tauri-команды, `AppState`, ошибки, `specta`, `typegen` | все три + `tauri` |
 
 Правило: `domain` и `storage` не зависят друг от друга и от Tauri. Если логика нужна обоим —
@@ -193,13 +193,13 @@ UI не парсит `selector`: он передаёт его обратно в 
 | `paths` | режим данных, каталоги, json-файлы (включая `action-baselines.json`), URL сайта и релизов, смена режима |
 | `action_baselines` | снимки пяти переключателей действий в `jsons/action-baselines.json` |
 | `game` | `GameDirs`, `GameFiles`, приоритет DLC → мод → `classes`, списки траков/прицепов/аддонов, кэш каталога аддонов (`OnceLock`), `UiDesc/region:default` и `ui_icon` для списков |
-| `documents` | реестр `Documents` по модулям `documents/{types,registry,edit,text,pending,view}`: `docId`, `revision`, `dirty`, индекс путей, raw-открытие без вида, сохранение/сброс, снимок действий и `reset_actions`, EPF-обёртки |
+| `documents` | реестр `Documents` по модулям `documents/{types,registry,edit,text,pending,view,graph}`: `docId`, `revision`, `dirty`, индекс путей, raw-открытие без вида, сохранение/сброс, снимок действий и `reset_actions`, EPF-обёртки |
 | `edit` | замена реального дерева XML: предел размера, `expectHash`, разбор и неизменность корня (`replace_tree`); общий сценарий адаптеров |
 | `defaults` | выгрузка значений по умолчанию: формат v3 (значения полей и базовые действия траков), проверка метаданных и контрольных сумм, поиск по `archive_name` |
 | `archive` | распаковка по спискам, обновление из каталога и по изменениям (`ArchiveChange`), атомарные бэкап и восстановление |
 | `actions` | краны, прицепы, «Банан бандита»: правки сокетов и блокировок, снимок состояния |
 | `epf` | формат `.epf` 4.0, чтение 3.0 и миграция, `collect_fields`/`apply_fields`, `merge`, `scan`/`scan_with`, `EpfScope` |
-| `graph` | граф автомобиля: открытие связанных документов и установленных аддонов, `collect_vehicle`/`apply_vehicle` и batch-варианты, `SharedTracker` |
+| `graph` | публичный путь `sxmle_app::graph` — тонкий шим; реализация в `documents::graph`: граф автомобиля, открытие связанных документов и установленных аддонов, `collect_vehicle`/`apply_vehicle` и batch-варианты, `SharedTracker` |
 | `mods` | `mods.json`, распаковка `.pak`, санитайзинг имён, синхронизация, PNG-превью из `ui/textures` |
 | `texts` | `strings_<язык>.str` игры и модов, UTF-16LE |
 | `lists` | избранное и изменённые файлы, атомарная запись, пакетные `replace_documents`/`mark_edited_many` |
@@ -267,22 +267,27 @@ UI не парсит `selector`: он передаёт его обратно в 
 
 | Модуль | Содержимое |
 |---|---|
-| `types` | `DocumentKind` (с `folder()`), DTO (`DocumentInfo`, `MutationResult`, `DefaultsReport`, `SaveResult`, `SavedDocument`, `ActionResetReport`) и `DocumentError` |
+| `types` | `DocumentKind` (с `folder()`), DTO (`DocumentInfo`, `MutationResult`, `DefaultsReport`, `SaveResult`, `SavedDocument`, `ActionResetReport`), `DocumentError`, учёт общих документов `SharedRecord`/`SharedTracker` и перевод `DocumentError` → `EpfError` |
 | `pending` | `PendingEntry`, `PendingEntries` и доступ к ним из `Documents` |
 | `registry` | `TemplateCache`, открытие/закрытие/список/`docId`, сохранение и сброс с диска, обмен профилями `export_epf`/`import_epf` |
 | `edit` | мутации: атрибуты, текст, элементы, умолчания, действия, `current_value`/`current_text` |
 | `text` | текст и хеши реального дерева, `WRITE_TEXT_LIMIT`, `read_text`/`hash`/`write_text`/`write_tree` |
 | `view` | эффективный вид: `reload_view`/`rebuild_view` и `truck` |
+| `graph` | граф автомобиля: `mod.rs` — `VehicleGraph`, `open_graph*` и связанные части, `collect.rs` — `collect_vehicle*`, `apply.rs` — `apply_vehicle*` |
 
 Структуры `Document` и `Documents` с приватными полями остаются в `documents/mod.rs`:
 соседние модули видят поля как потомки `documents`, снаружи — только методы. Публичные
 пути `sxmle_app::documents::*` сохранены через `pub use`.
 
-Направление зависимостей: `documents → {defaults, epf, graph} → documents::types`.
-DTO и `DocumentError` живут в `types`; его импортируют `defaults`, `epf`, `graph`,
-`editable`, `lists` и `changes`, а модули `documents` берут эти имена только из `types`.
-Единственное исключение — вариант `DocumentError::Epf(EpfError)`: `types` импортирует
-`epf::EpfError` ради `#[from]`. Разбиение `graph`/`SharedTracker` — этап 8b.
+Направление зависимостей: `documents → {defaults, epf} → documents::types`;
+`documents::graph` использует `epf` и `documents::types`, но не сам `documents`
+как соседний модуль. DTO, `DocumentError`, `SharedRecord`/`SharedTracker` и перевод
+`DocumentError` → `EpfError` живут в `types`; `types` импортируют `defaults`, `epf`,
+`graph`, `editable`, `lists` и `changes`, а модули `documents` берут эти имена только
+из `types`. Единственное исключение — вариант `DocumentError::Epf(EpfError)` и учёт
+`SharedTracker`: `types` импортирует `epf::EpfError`/`epf::is_newer`.
+Публичный путь `sxmle_app::graph` — тонкий шим (`pub use`) над `documents::graph`,
+поэтому внешние импорты графа не меняются.
 
 ### Сохранение
 
@@ -302,7 +307,10 @@ DTO и `DocumentError` живут в `types`; его импортируют `def
 
 ### Граф автомобиля
 
-`sxmle-app::graph` открывает автомобиль целиком — основной файл, связанные документы по
+Граф автомобиля живёт в `sxmle-app::documents::graph`: `mod.rs` — `VehicleGraph` и
+открытие графа, `collect.rs` — сбор профиля, `apply.rs` — применение профиля.
+Публичный путь `sxmle-app::graph` — тонкий шим, внешние импорты не меняются.
+Граф открывает автомобиль целиком — основной файл, связанные документы по
 сокетам и установленные аддоны; `epf` остаётся чистым форматом:
 
 ```rust
@@ -404,9 +412,9 @@ pub fn apply_vehicle_batch(/* ... */) -> Result<AppliedVehicle, EpfError>;
 `Documents::export_epf(files, doc_id, path, scope)` собирает граф и сразу
 дополняет/заменяет профиль в файле (`read_optional` → `merge` → `write_file`);
 `Documents::import_epf(files, doc_id, path, scope, shared)` читает файл, находит точный
-профиль и применяет его в памяти. Сбор/применение графа делает `graph`, реестр только
-держит документы и растит `revision` через `edit`. Импорт не пишет файл: список
-сохраняет граф через [`SaveSession::run`](#сохранение-и-архивы-графа), редактор —
+профиль и применяет его в памяти. Сбор/применение графа делает `documents::graph`,
+реестр только держит документы и растит `revision` через `edit`. Импорт не пишет файл:
+список сохраняет граф через [`SaveSession::run`](#сохранение-и-архивы-графа), редактор —
 обычным сохранением. Старые `epf::export`/`epf::import` с обходом `walk_element` удалены.
 
 ### Базовые действия и снимки

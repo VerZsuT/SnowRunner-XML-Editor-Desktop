@@ -10,14 +10,16 @@
 //!
 //! Модули: `types` (DTO и ошибки), `registry` (открытие, сохранение, `.epf`),
 //! `edit` (мутации), `text` (текст и хеши), `pending` (очередь записей
-//! архива) и `view` (эффективный вид). Направление зависимостей — в
+//! архива), `view` (эффективный вид) и `graph` (граф автомобиля: связанные
+//! документы, сбор и применение профиля `.epf`). Направление зависимостей — в
 //! `docs/backend.md`.
 
 pub(crate) mod edit;
+pub mod graph;
 pub(crate) mod pending;
 pub(crate) mod registry;
 pub(crate) mod text;
-pub(crate) mod types;
+pub mod types;
 pub(crate) mod view;
 
 #[cfg(test)]

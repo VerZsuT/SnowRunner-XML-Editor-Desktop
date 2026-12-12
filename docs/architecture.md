@@ -54,7 +54,7 @@ src/                       интерфейс (webview)
 src-tauri/
   crates/domain/           XML и модель игры
   crates/storage/          zip и ФС
-  crates/app/              сценарии; documents/ — реестр документов по модулям
+  crates/app/              сценарии; documents/ — реестр документов и граф автомобиля
   src/commands/            Tauri-команды
   src/mcp/                 MCP-сервер, исполнитель, режим AI, мост, канал
   src/state.rs             AppState

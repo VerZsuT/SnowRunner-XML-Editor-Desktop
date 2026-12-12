@@ -2,9 +2,13 @@
 
 use super::*;
 
-use crate::epf::{AttributeData, EpfDocument, EpfVehicle, SelectorData};
+use std::collections::BTreeMap;
+
+use crate::epf::{self, AttributeData, EpfDocument, EpfScope, EpfVehicle, SelectorData};
 use crate::test_support::TestGame;
 use serde_json::Value;
+
+use super::apply::find_target;
 
 /// Трак с повторами в сокетах и установленным аддоном.
 const TRUCK: &str = r#"<Truck>

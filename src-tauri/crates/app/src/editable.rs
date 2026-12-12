@@ -6,7 +6,7 @@
 
 use sxmle_domain::game::editable::{self, FieldRule};
 
-use crate::documents::DocumentKind;
+use crate::documents::types::DocumentKind;
 
 /// Правила переноса полей для вида документа; None — полей нет.
 pub fn rules(kind: DocumentKind) -> Option<&'static [FieldRule]> {
