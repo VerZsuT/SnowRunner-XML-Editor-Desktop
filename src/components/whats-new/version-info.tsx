@@ -1,21 +1,28 @@
-import { Typography } from 'antd'
 import './version-info.scss'
 
-const { Text } = Typography
+/** Один пункт списка изменений версии. */
+export interface VersionChange {
+	/** Короткое название изменения. */
+	title: string
+
+	/** Описание изменения. */
+	text: string
+}
 
 /** Параметры информации о версии. */
 export interface VersionInfoProps {
 	/** Изменения в данной версии. */
-	changes: string[]
+	changes: VersionChange[]
 }
 
 /** Список изменений версии. */
 export function VersionInfo({ changes }: VersionInfoProps) {
 	return (
 		<ul className="version-info">
-			{changes.map((item, index) => (
-				<li key={`${index}-${item}`}>
-					<Text>{item}.</Text>
+			{changes.map(item => (
+				<li key={item.title}>
+					<strong>{item.title}</strong>
+					<span>{item.text}</span>
 				</li>
 			))}
 		</ul>

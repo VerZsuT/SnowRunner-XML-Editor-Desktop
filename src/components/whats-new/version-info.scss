@@ -1,9 +1,20 @@
 .version-info {
-	margin-left: 20px;
+	display: grid;
+	gap: 14px;
+	margin: 0;
 	padding: 0;
 	list-style: none;
 
-	li + li {
-		margin-top: 4px;
+	li {
+		display: grid;
+		gap: 2px;
+	}
+
+	strong {
+		font-weight: 600;
+	}
+
+	span {
+		color: rgba(0, 0, 0, 0.65);
 	}
 }

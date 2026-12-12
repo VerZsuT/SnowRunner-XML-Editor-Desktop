@@ -19,6 +19,7 @@ describe('WhatsNew', () => {
 		})
 
 		expect(screen.getByText('Was ist neu in der Version 2.0.0')).toBeInTheDocument()
-		expect(screen.getByText(/^Das Programm läuft jetzt auf Tauri/)).toBeInTheDocument()
+		expect(screen.getByText('Tauri statt Electron')).toBeInTheDocument()
+		expect(screen.getByText(/über 30 % schneller/)).toBeInTheDocument()
 	})
 })

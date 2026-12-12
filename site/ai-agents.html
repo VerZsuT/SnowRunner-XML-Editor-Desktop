@@ -10,20 +10,10 @@
 	<meta
 		content='SnowRunner XML Editor, MCP, ИИ-агент, AI-агенты, Claude Desktop, Cursor, VS Code, Codex, SnowRunner, редактирование XML, режим AI'
 		name='keywords'>
-	<link href='https://cdn.jsdelivr.net/npm/bootstrap@5.0.0-beta3/dist/css/bootstrap.min.css' rel='stylesheet'>
-	<link href='https://cdn.muicss.com/mui-0.10.3/css/mui.min.css' rel='stylesheet'>
+	<link href='./icon.svg' rel='icon' type='image/svg+xml'>
 	<link href='./style.css' rel='stylesheet'>
+	<meta content='#0b1d2c' name='theme-color'>
 	<style>
-		.nav {
-			text-align: center;
-			padding: 10px 20px;
-		}
-
-		.nav a {
-			margin: 0 8px;
-			color: #0d6efd;
-		}
-
 		.description h3 {
 			margin-top: 22px;
 			font-size: 20px;
@@ -68,28 +58,35 @@
 		.faq dd {
 			margin: 4px 0 0 0;
 		}
-
-		.footer-link {
-			text-align: center;
-			padding: 16px;
-		}
 	</style>
 	<title>AI-агенты — SnowRunner XML Editor</title>
 </head>
 
 <body>
-	<header class='mui-appbar mui--text-display1'>
-		SnowRunner XML Editor Desktop
+	<a class='skip-link' href='#main'>Перейти к содержимому</a>
+
+	<header class='site-header'>
+		<div class='site-header__inner'>
+			<a class='brand' href='./download.html'>
+				<img alt='' class='brand__logo' height='36' src='./icon.svg' width='36'>
+				<span class='brand__text'><strong>SnowRunner</strong> XML Editor</span>
+			</a>
+			<nav aria-label='Основная навигация' class='site-nav'>
+				<a class='site-nav__link' href='./download.html'>Скачать</a>
+				<a aria-current='page' class='site-nav__link' href='./ai-agents.html'>AI-агенты</a>
+				<a class='site-nav__link' href='https://snowrunner.mod.io/guides/snowrunner-xml-editor'>Гайд</a>
+				<a class='site-nav__link site-nav__link--github'
+					href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop'>GitHub</a>
+				<a class='site-nav__link site-nav__link--support'
+					href='https://boosty.to/verzsut/donate'>Поддержать</a>
+			</nav>
+		</div>
 	</header>
 
-	<div class='nav'>
-		<a href='./download.html'>Скачать программу</a>
-		<a href='./ai-agents.html'>AI-агенты</a>
-		<a href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop'>GitHub</a>
-	</div>
+	<main class='page-content' id='main'>
 
 	<div class='release'>
-		<h2 class='title'>AI-агенты</h2>
+		<h1 class='title'>AI-агенты</h1>
 		<div class='description'>
 			<p>
 				SnowRunner XML Editor умеет работать как MCP-сервер: ИИ-агент (Claude Desktop, Cursor,
@@ -375,10 +372,30 @@ args = ["--mcp"]</pre>
 		</div>
 	</div>
 
-	<div class='footer-link'>
-		<a href='./download.html'>← Скачать SnowRunner XML Editor</a>
-		<a href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop'>GitHub</a>
-	</div>
+</main>
+
+	<footer class='site-footer'>
+		<div class='site-footer__inner'>
+			<div>
+				<div class='site-footer__brand'>
+					<img alt='' height='28' src='./icon.svg' width='28'>
+					SnowRunner XML Editor
+				</div>
+				<p class='site-footer__note'>
+					Неофициальный редактор XML-файлов SnowRunner на Tauri, React и Rust. Исходный код
+					открыт по лицензии MIT.
+				</p>
+			</div>
+			<nav aria-label='Ссылки в подвале' class='site-footer__links'>
+				<a href='./download.html'>Скачать</a>
+				<a href='./ai-agents.html'>AI-агенты</a>
+				<a href='https://snowrunner.mod.io/guides/snowrunner-xml-editor'>Гайд</a>
+				<a href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop'>GitHub</a>
+				<a href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/issues'>Ошибки</a>
+				<a href='https://boosty.to/verzsut/donate'>Поддержать</a>
+			</nav>
+		</div>
+	</footer>
 </body>
 
 </html>

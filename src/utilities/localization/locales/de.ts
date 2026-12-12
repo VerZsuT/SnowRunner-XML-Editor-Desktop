@@ -460,9 +460,34 @@ export const de: Locale = {
 	whatsNew: {
 		title: 'Was ist neu in der Version',
 		changes: [
-			'Das Programm läuft jetzt auf Tauri (Rust): kleiner und sparsamer',
-			'Die portable Version wird als .zip-Archiv geliefert',
-			'Erfordert Windows 10 oder 11 (x64) und WebView2'
+			{
+				title: 'Tauri statt Electron',
+				text: 'Der Editor läuft auf Tauri (Rust) und ist über 30 % schneller. Der Installer ist etwa 7,5 MB groß (10-mal kleiner), die installierte App etwa 20 MB (15-mal kleiner). WinRAR wird nicht mehr benötigt.'
+			},
+			{
+				title: 'React statt Vue',
+				text: 'Die Oberfläche reagiert schneller, die Animationen sind flüssiger.'
+			},
+			{
+				title: 'Export und Import in großen Mengen',
+				text: 'Alle Fahrzeuge werden in eine einzelne .epf-Datei exportiert und wieder importiert; Einstellungen lassen sich leichter zwischen Geräten übertragen und mit anderen teilen.'
+			},
+			{
+				title: 'Inhalt von Addons',
+				text: 'Änderungen am Inhalt von Addons lassen sich exportieren und importieren: Sie überstehen Spielupdates und können weitergegeben werden.'
+			},
+			{
+				title: 'Änderungen an initial.pak',
+				text: 'Nach einem Spielupdate lässt sich wählen, was bleibt: eigene Änderungen oder die des Spiels.'
+			},
+			{
+				title: 'MCP-Server',
+				text: 'Ein KI-Agent findet das Fahrzeug und ändert Parameter über den Editor-Kern; das Archiv wird wie gewohnt neu gebaut.'
+			},
+			{
+				title: 'Voraussetzungen',
+				text: 'Windows 10 oder 11 (x64) und WebView2.'
+			}
 		]
 	},
 

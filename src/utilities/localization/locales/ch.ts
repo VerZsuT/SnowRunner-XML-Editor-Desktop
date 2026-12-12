@@ -460,9 +460,34 @@ export const ch: Locale = {
 	whatsNew: {
 		title: '本版本的更新内容',
 		changes: [
-			'程序已迁移到 Tauri（Rust）：体积更小、内存占用更低',
-			'便携版以 .zip 压缩包提供',
-			'需要 Windows 10 或 11（x64）和 WebView2'
+			{
+				title: '用 Tauri 替代 Electron',
+				text: '编辑器基于 Tauri（Rust），运行速度提升 30% 以上。安装包约 7.5 MB（缩小到原来的 1/10），安装后约 20 MB（缩小到原来的 1/15）。不再需要 WinRAR。'
+			},
+			{
+				title: '用 React 替代 Vue',
+				text: '界面响应更快，动画更流畅。'
+			},
+			{
+				title: '批量导出与导入',
+				text: '将所有车辆导出到单个 .epf 文件并重新导入；更方便在设备之间迁移设置或分享给他人。'
+			},
+			{
+				title: '改装件内容',
+				text: '改装件内容的修改可以导出和导入：游戏更新后不会丢失，也可以分享给他人。'
+			},
+			{
+				title: 'initial.pak 的修改',
+				text: '游戏更新后可以选择保留哪些修改：自己的还是游戏的。'
+			},
+			{
+				title: 'MCP 服务器',
+				text: 'AI 代理通过编辑器内核查找车辆并修改参数；压缩包按正常流程重新打包。'
+			},
+			{
+				title: '系统要求',
+				text: 'Windows 10 或 11（x64）和 WebView2。'
+			}
 		]
 	},
 

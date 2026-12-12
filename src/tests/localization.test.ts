@@ -64,7 +64,7 @@ describe('локализация', () => {
 		setTexts(Lang.en)
 
 		expect(T.updateAlert.ignore).toBe('Ignore')
-		expect(T.whatsNew.changes).toHaveLength(3)
+		expect(T.whatsNew.changes).toHaveLength(7)
 
 		setTexts(Lang.ru)
 

@@ -460,9 +460,34 @@ export const en: Locale = {
 	whatsNew: {
 		title: "What's new in the version",
 		changes: [
-			'The program is moved to Tauri (Rust): smaller size and memory usage',
-			'The portable version is shipped as a .zip archive',
-			'Windows 10 or 11 (x64) and WebView2 are required'
+			{
+				title: 'Tauri instead of Electron',
+				text: 'The editor runs on Tauri (Rust) and is more than 30% faster. The installer is about 7.5 MB (10× smaller), the installed app about 20 MB (15× smaller). WinRAR is no longer needed.'
+			},
+			{
+				title: 'React instead of Vue',
+				text: 'The interface is more responsive, animations are smoother.'
+			},
+			{
+				title: 'Bulk export and import',
+				text: 'Export all trucks to a single .epf file and import them back; settings are easier to move between devices and share with others.'
+			},
+			{
+				title: 'Addon contents',
+				text: 'Addon content changes can be exported and imported: they survive game updates and can be shared.'
+			},
+			{
+				title: 'initial.pak changes',
+				text: 'After a game update, choose what to keep: your changes or the game changes.'
+			},
+			{
+				title: 'MCP server',
+				text: 'An AI agent finds a truck and edits parameters through the editor core; the archive is rebuilt the usual way.'
+			},
+			{
+				title: 'Requirements',
+				text: 'Windows 10 or 11 (x64) and WebView2.'
+			}
 		]
 	},
 
