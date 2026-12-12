@@ -10,7 +10,7 @@ import { LOCALES } from '@/utilities/localization'
 import { waitMinimum } from '@/utilities/timing'
 import { DeleteOutlined, PlusOutlined, SyncOutlined } from '@ant-design/icons'
 import { open as openDialog } from '@tauri-apps/plugin-dialog'
-import { App as AntApp, Button, Checkbox, Empty, Modal, Progress, Spin, Typography } from 'antd'
+import { App as AntApp, Button, Checkbox, Empty, Input, Modal, Progress, Spin, Typography } from 'antd'
 import { useEffect, useState } from 'react'
 import './mods-modal.scss'
 
@@ -86,6 +86,7 @@ export function ModsModal({
 	const [items, setItems] = useState<ModEntry[] | null>(null)
 	const [found, setFound] = useState<ModCandidate[] | null>(null)
 	const [selected, setSelected] = useState<string[]>([])
+	const [filter, setFilter] = useState('')
 	const [busy, setBusy] = useState(false)
 	const [syncing, setSyncing] = useState(false)
 
@@ -132,6 +133,7 @@ export function ModsModal({
 		setItems(null)
 		setFound(null)
 		setSelected([])
+		setFilter('')
 		onClose()
 	}
 
@@ -249,6 +251,11 @@ export function ModsModal({
 
 	const installedPaths = new Set((items ?? []).map(mod => mod.path.toLowerCase()))
 	const available = (found ?? []).filter(candidate => !installedPaths.has(candidate.path.toLowerCase()))
+	// Фильтр по имени не трогает выбор: скрытый мод остаётся отмеченным.
+	const query = filter.trim().toLowerCase()
+	const visible = query
+		? available.filter(candidate => candidate.name.toLowerCase().includes(query))
+		: available
 
 	return (
 		<Modal
@@ -295,20 +302,33 @@ export function ModsModal({
 								: available.length === 0
 									? <Typography.Text type="secondary">{texts.noFoundMods}</Typography.Text>
 									: (
-										<div className="mods-modal-list mods-modal-found-list">
-											{available.map(candidate => (
-												<Checkbox
-													key={candidate.path}
-													checked={selected.includes(candidate.path)}
-													disabled={busy}
-													onChange={event => setSelected(current => event.target.checked
-														? [...current, candidate.path]
-														: current.filter(path => path !== candidate.path))}
-												>
-													<span title={candidate.path}>{candidate.name}</span>
-												</Checkbox>
-											))}
-										</div>
+										<>
+											<Input
+												allowClear
+												size="small"
+												placeholder={texts.filterMods}
+												value={filter}
+												onChange={event => setFilter(event.target.value)}
+											/>
+											{visible.length === 0
+												? <Typography.Text type="secondary">{texts.noModsMatch}</Typography.Text>
+												: (
+													<div className="mods-modal-list mods-modal-found-list">
+														{visible.map(candidate => (
+															<Checkbox
+																key={candidate.path}
+																checked={selected.includes(candidate.path)}
+																disabled={busy}
+																onChange={event => setSelected(current => event.target.checked
+																	? [...current, candidate.path]
+																	: current.filter(path => path !== candidate.path))}
+															>
+																<span title={candidate.path}>{candidate.name}</span>
+															</Checkbox>
+														))}
+													</div>
+												)}
+										</>
 									)}
 							{available.length > 0 && (
 								<Button

@@ -127,4 +127,30 @@ describe('ModsModal', () => {
 		})
 		expect(screen.getByRole('button', { name: /Обновить моды/ })).not.toBeDisabled()
 	})
+
+	it('фильтрует найденные моды по имени', async () => {
+		const texts = LOCALES[Lang.ru].setup
+		const find = vi.fn(async () => [
+			{ name: 'Keny C-500', path: 'C:/Mods/Keny C-500.pak' },
+			{ name: 'Extreme pow', path: 'C:/Mods/Extreme pow.pak' }
+		])
+
+		renderModal(client({ find }))
+
+		expect(await screen.findByText('Keny C-500')).toBeInTheDocument()
+		expect(screen.getByText('Extreme pow')).toBeInTheDocument()
+
+		const filter = screen.getByPlaceholderText(texts.filterMods)
+
+		await userEvent.type(filter, 'extreme')
+
+		expect(screen.queryByText('Keny C-500')).not.toBeInTheDocument()
+		expect(screen.getByText('Extreme pow')).toBeInTheDocument()
+
+		await userEvent.clear(filter)
+		await userEvent.type(filter, 'нет такого')
+
+		expect(screen.getByText(texts.noModsMatch)).toBeInTheDocument()
+		expect(screen.queryByText('Extreme pow')).not.toBeInTheDocument()
+	})
 })

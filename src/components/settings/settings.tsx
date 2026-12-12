@@ -3,7 +3,7 @@ import { LegacyImportModal } from '@/components/legacy-import'
 import { applyConfig, fromConfigDto, useConfig } from '@/config'
 import { LOCALES } from '@/utilities/localization'
 import { formatString } from '@/utilities/strings'
-import { App as AntApp, Button, InputNumber, Modal, Select, Switch, Typography } from 'antd'
+import { App as AntApp, Button, InputNumber, Modal, Select, Switch, Tooltip, Typography } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import type { SettingsClient } from './client'
 import { settingsClient } from './client'
@@ -193,22 +193,21 @@ export function SettingsModal({ open, onClose, client = settingsClient }: Settin
 								/>
 							</div>
 
-							<div className="settings-language">
-								<Typography.Text>{texts.backupLimit}</Typography.Text>
-								<InputNumber
-									min={1}
-									max={20}
-									value={config.backupLimit ?? 3}
-									onChange={value => {
-										if (typeof value === 'number') {
-											void update({ backupLimit: Math.min(20, Math.max(1, value)) })
-										}
-									}}
-								/>
-							</div>
-							<Typography.Text className="settings-hint" type="secondary">
-								{texts.backupLimitHint}
-							</Typography.Text>
+							<Tooltip title={texts.backupLimitHint} placement="top">
+								<div className="settings-language">
+									<Typography.Text>{texts.backupLimit}</Typography.Text>
+									<InputNumber
+										min={1}
+										max={20}
+										value={config.backupLimit ?? 3}
+										onChange={value => {
+											if (typeof value === 'number') {
+												void update({ backupLimit: Math.min(20, Math.max(1, value)) })
+											}
+										}}
+									/>
+								</div>
+							</Tooltip>
 
 							<div className="settings-checkboxes">
 								<SwitchOption
@@ -228,6 +227,7 @@ export function SettingsModal({ open, onClose, client = settingsClient }: Settin
 								/>
 								<SwitchOption
 									label={aiTexts.mcpSetting}
+									hint={aiTexts.mcpHint}
 									checked={config.aiMcp ?? false}
 									onChange={value => void changeMcp(value)}
 								/>
@@ -238,9 +238,6 @@ export function SettingsModal({ open, onClose, client = settingsClient }: Settin
 									onChange={value => confirmMode(value)}
 								/>
 							</div>
-							<Typography.Text className="settings-hint" type="secondary">
-								{aiTexts.mcpHint}
-							</Typography.Text>
 
 							<Button className="settings-legacy" type="default" block onClick={() => void openLegacy()}>
 								{legacyTexts.settingsButton}
@@ -258,24 +255,28 @@ export function SettingsModal({ open, onClose, client = settingsClient }: Settin
 	)
 }
 
-/** Переключатель с подписью. */
+/** Переключатель с подписью; `hint` показывается подсказкой при наведении на строку. */
 function SwitchOption({
 	label,
+	hint,
 	checked,
 	disabled,
 	onChange
 }: {
 	label: string
+	hint?: string
 	checked: boolean
 	disabled?: boolean
 	onChange(value: boolean): void
 }) {
-	return (
+	const option = (
 		<div className="settings-option">
 			<Switch size="small" checked={checked} disabled={disabled} onChange={onChange} />
 			<Typography.Text className="settings-label">{label}</Typography.Text>
 		</div>
 	)
+
+	return hint ? <Tooltip title={hint} placement="top">{option}</Tooltip> : option
 }
 
 /** Текст ошибки. */

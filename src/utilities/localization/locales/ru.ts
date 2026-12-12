@@ -216,6 +216,8 @@ export const ru = {
 		foundMods: 'Найденные моды',
 		addSelected: 'Добавить выбранные',
 		noFoundMods: 'Моды не найдены',
+		filterMods: 'Фильтр по имени',
+		noModsMatch: 'Модов с таким именем нет',
 		addMod: 'Добавить мод (.pak)',
 		syncMods: 'Обновить моды',
 		removeMod: 'Убрать мод из списка',
@@ -392,6 +394,8 @@ export const ru = {
 		usa: 'США',
 		cas: 'Центральная Азия',
 		ne: 'Северная Европа',
+		westernAmerica: 'Северная Америка',
+		centralEurope: 'Центральная Европа',
 		findOnMap: 'Найти на карте',
 		byRank: 'По достижению уровня',
 		torqueDefault: 'Всегда ведущее',
@@ -724,7 +728,7 @@ export const ru = {
 
 		/** Данные тягача в игре. */
 		truckGameData: {
-			country: 'Страна',
+			country: 'Регион',
 			countryDesc: 'Регион, в котором автомобиль доступен для покупки'
 		},
 

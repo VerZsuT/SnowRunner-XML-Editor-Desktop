@@ -125,7 +125,7 @@ describe('SettingsModal', () => {
 		expect(screen.getAllByRole('switch')).toHaveLength(5)
 	})
 
-	it('показывает чекбокс MCP-сервера с пояснением', async () => {
+	it('показывает пояснение MCP-сервера при наведении', async () => {
 		render(
 			<AntApp>
 				<SettingsModal open onClose={() => {}} client={client()} />
@@ -133,8 +133,30 @@ describe('SettingsModal', () => {
 		)
 
 		expect(await screen.findByText(ai.mcpSetting)).toBeInTheDocument()
-		expect(screen.getByText(ai.mcpHint)).toBeInTheDocument()
+		// Подсказка не занимает место в окне: она появляется только при наведении.
+		expect(screen.queryByText(ai.mcpHint)).not.toBeInTheDocument()
+
+		await userEvent.hover(screen.getByText(ai.mcpSetting))
+
+		expect(await screen.findByText(ai.mcpHint)).toBeInTheDocument()
 		expect(screen.getAllByRole('switch')[3]).not.toBeChecked()
+	})
+
+	it('показывает подсказку о копиях архива при наведении', async () => {
+		const { backupLimit, backupLimitHint } = LOCALES[Lang.ru].settings
+
+		render(
+			<AntApp>
+				<SettingsModal open onClose={() => {}} client={client()} />
+			</AntApp>
+		)
+
+		expect(await screen.findByText(backupLimit)).toBeInTheDocument()
+		expect(screen.queryByText(backupLimitHint)).not.toBeInTheDocument()
+
+		await userEvent.hover(screen.getByText(backupLimit))
+
+		expect(await screen.findByText(backupLimitHint)).toBeInTheDocument()
 	})
 
 	it('сохраняет aiMcp и перезапускает программу по подтверждению', async () => {

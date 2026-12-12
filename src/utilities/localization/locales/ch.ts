@@ -210,6 +210,8 @@ export const ch: Locale = {
 		foundMods: '找到的模组',
 		addSelected: '添加所选',
 		noFoundMods: '未找到模组',
+		filterMods: '按名称筛选',
+		noModsMatch: '没有该名称的模组',
 		addMod: '添加模组 (.pak)',
 		syncMods: '更新模组',
 		removeMod: '从列表中移除模组',
@@ -386,6 +388,8 @@ export const ch: Locale = {
 		usa: '美国',
 		cas: '中亚',
 		ne: '北欧',
+		westernAmerica: '北美西部',
+		centralEurope: '中欧',
 		findOnMap: '在地图上查找',
 		byRank: '按等级解锁',
 		torqueDefault: '始终驱动',
@@ -701,7 +705,7 @@ export const ch: Locale = {
 		},
 
 		truckGameData: {
-			country: '国家',
+			country: '地区',
 			countryDesc: '车辆可购买的所在地区'
 		},
 

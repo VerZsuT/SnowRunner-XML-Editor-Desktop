@@ -210,6 +210,8 @@ export const en: Locale = {
 		foundMods: 'Found mods',
 		addSelected: 'Add selected',
 		noFoundMods: 'No mods found',
+		filterMods: 'Filter by name',
+		noModsMatch: 'No mods with this name',
 		addMod: 'Add mod (.pak)',
 		syncMods: 'Refresh mods',
 		removeMod: 'Remove mod from the list',
@@ -386,6 +388,8 @@ export const en: Locale = {
 		usa: 'USA',
 		cas: 'Central Asia',
 		ne: 'Northern Europe',
+		westernAmerica: 'Western America',
+		centralEurope: 'Central Europe',
 		findOnMap: 'Find on map',
 		byRank: 'By rank',
 		torqueDefault: 'Drive',
@@ -701,7 +705,7 @@ export const en: Locale = {
 		},
 
 		truckGameData: {
-			country: 'Country',
+			country: 'Region',
 			countryDesc: 'The region where the car is available for purchase'
 		},
 

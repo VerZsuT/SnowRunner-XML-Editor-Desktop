@@ -26,7 +26,7 @@ const {
 	suspensionSet: SUSPENSION_SET_LOCALIZATION,
 	tire: TIRE_LOCALIZATION,
 	truckData: TRUCK_DATA_LOCALIZATION,
-	truckGameData: ADDON_SOCKETS_LOCALIZATION,
+	truckGameData: TRUCK_GAME_DATA_LOCALIZATION,
 	truckWheel: TRUCK_WHEEL_LOCALIZATION,
 	truckWinch: TRUCK_WINCH_LOCALIZATION,
 	uiDesc: UI_DESC_LOCALIZATION,
@@ -122,9 +122,9 @@ const FIELD_TEXTS: Record<string, () => string> = {
 	'uiDesc.uiDescDesc': () => UI_DESC_LOCALIZATION.uiDescDesc,
 	'uiDesc.uiIcon328x458': () => UI_DESC_LOCALIZATION.uiIcon328x458,
 
-	// Страна.
-	'truckGameData.country': () => ADDON_SOCKETS_LOCALIZATION.country,
-	'truckGameData.countryDesc': () => ADDON_SOCKETS_LOCALIZATION.countryDesc,
+	// Регион.
+	'truckGameData.country': () => TRUCK_GAME_DATA_LOCALIZATION.country,
+	'truckGameData.countryDesc': () => TRUCK_GAME_DATA_LOCALIZATION.countryDesc,
 
 	// Аддоны.
 	'addonSlots.quantity': () => ADDON_SLOTS_LOCALIZATION.quantity,
@@ -258,7 +258,9 @@ const OPTION_TEXTS: Record<string, Record<string, () => string>> = {
 		RU: () => page.russia,
 		US: () => page.usa,
 		CAS: () => page.cas,
-		NE: () => page.ne
+		NE: () => page.ne,
+		WA: () => page.westernAmerica,
+		CE: () => page.centralEurope
 	},
 	'truckWheel.torque': {
 		default: () => page.torqueDefault,

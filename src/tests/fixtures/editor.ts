@@ -27,7 +27,8 @@ export function field(
 	selector: string,
 	value: string | number | boolean | string[] | { x: number, y: number, z: number } | null,
 	attrType = 'string',
-	label: string | null = null
+	label: string | null = null,
+	options: string[] | null = null
 ): Field<never> {
 	return {
 		value,
@@ -41,7 +42,7 @@ export function field(
 			limit: null,
 			step: null,
 			areas: null,
-			options: null
+			options
 		}
 	} as Field<never>
 }
@@ -139,7 +140,14 @@ export function truck(price = 1000): Truck {
 			price: field('Price', '/Truck/GameData', price, 'integer', 'gameData.price'),
 			unlockByExploration: field('UnlockByExploration', '/Truck/GameData', true, 'boolean'),
 			unlockByRank: field('UnlockByRank', '/Truck/GameData', 5, 'integer'),
-			country: field('Country', '/Truck/GameData', ['RU']),
+			country: field(
+				'Country',
+				'/Truck/GameData',
+				['RU'],
+				'stringArray',
+				'truckGameData.country',
+				['RU', 'US', 'CAS', 'NE', 'CE', 'WA']
+			),
 			winchSockets: [],
 			craneSockets: [],
 			addonSlots: null,

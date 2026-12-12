@@ -210,6 +210,8 @@ export const de: Locale = {
 		foundMods: 'Gefundene Mods',
 		addSelected: 'Ausgewählte hinzufügen',
 		noFoundMods: 'Keine Mods gefunden',
+		filterMods: 'Nach Name filtern',
+		noModsMatch: 'Keine Mods mit diesem Namen',
 		addMod: 'Mod hinzufügen (.pak)',
 		syncMods: 'Mods aktualisieren',
 		removeMod: 'Mod aus der Liste entfernen',
@@ -386,6 +388,8 @@ export const de: Locale = {
 		usa: 'USA',
 		cas: 'Zentralasien',
 		ne: 'Nordeuropa',
+		westernAmerica: 'Westamerika',
+		centralEurope: 'Mitteleuropa',
 		findOnMap: 'Auf der Karte finden',
 		byRank: 'Nach Rang',
 		torqueDefault: 'Immer angetrieben',
@@ -701,7 +705,7 @@ export const de: Locale = {
 		},
 
 		truckGameData: {
-			country: 'Land',
+			country: 'Region',
 			countryDesc: 'Die Region, in der das Auto zum Kauf verfügbar ist'
 		},
 

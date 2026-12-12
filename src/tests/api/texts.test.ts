@@ -45,8 +45,14 @@ describe('локализация редактора', () => {
 	it('переводит значения перечислений', () => {
 		expect(optionText('truckData.diffLockType', 'Always')).toBe('Всегда включена')
 		expect(optionText('truckGameData.country', 'RU')).toBe('Россия')
+		expect(optionText('truckGameData.country', 'WA')).toBe('Северная Америка')
+		expect(optionText('truckGameData.country', 'CE')).toBe('Центральная Европа')
 		expect(optionText('truckGameData.country', 'XX')).toBe('XX')
 		expect(optionText(null, 'raw')).toBe('raw')
+	})
+
+	it('называет поле региона, а не страны', () => {
+		expect(fieldText('truckGameData.country')).toBe('Регион')
 	})
 
 	it('отдаёт тексты экрана', () => {

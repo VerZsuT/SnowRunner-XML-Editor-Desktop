@@ -63,6 +63,25 @@ describe('EditorPage', () => {
 		expect(await screen.findByText('Цена')).toBeInTheDocument()
 	})
 
+	it('показывает регионы WA и CE в списке поля «Регион»', async () => {
+		render(
+			<AntApp>
+				<EditorPage name="ank_mk38" client={client()} onBack={() => {}} />
+			</AntApp>
+		)
+
+		await screen.findByText('Разблокировка')
+		await userEvent.click(screen.getByRole('button', { name: 'Разблокировка' }))
+
+		const label = await screen.findByText('Регион')
+		const row = label.closest('.editor-field') as HTMLElement
+
+		await userEvent.click(within(row).getByRole('combobox'))
+
+		expect(await screen.findByText('Северная Америка')).toBeInTheDocument()
+		expect(screen.getByText('Центральная Европа')).toBeInTheDocument()
+	})
+
 	it('открывает только одну верхнеуровневую группу', async () => {
 		render(
 			<AntApp>
