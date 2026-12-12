@@ -193,7 +193,7 @@ UI не парсит `selector`: он передаёт его обратно в 
 | `paths` | режим данных, каталоги, json-файлы (включая `action-baselines.json`), URL сайта и релизов, смена режима |
 | `action_baselines` | снимки пяти переключателей действий в `jsons/action-baselines.json` |
 | `game` | `GameDirs`, `GameFiles`, приоритет DLC → мод → `classes`, списки траков/прицепов/аддонов, кэш каталога аддонов (`OnceLock`), `UiDesc/region:default` и `ui_icon` для списков |
-| `documents` | реестр `Documents`, `docId`, `revision`, `dirty`, индекс путей, raw-открытие без вида, сохранение/сброс, снимок действий и `reset_actions`, EPF-обёртки |
+| `documents` | реестр `Documents` по модулям `documents/{types,registry,edit,text,pending,view}`: `docId`, `revision`, `dirty`, индекс путей, raw-открытие без вида, сохранение/сброс, снимок действий и `reset_actions`, EPF-обёртки |
 | `edit` | замена реального дерева XML: предел размера, `expectHash`, разбор и неизменность корня (`replace_tree`); общий сценарий адаптеров |
 | `defaults` | выгрузка значений по умолчанию: формат v3 (значения полей и базовые действия траков), проверка метаданных и контрольных сумм, поиск по `archive_name` |
 | `archive` | распаковка по спискам, обновление из каталога и по изменениям (`ArchiveChange`), атомарные бэкап и восстановление |
@@ -262,6 +262,27 @@ UI не парсит `selector`: он передаёт его обратно в 
 
 Шаблоны кэшируются в `TemplateCache`: файл читается один раз, отсутствие тоже кэшируется,
 смена каталога шаблонов сбрасывает кэш.
+
+#### Модули `documents`
+
+| Модуль | Содержимое |
+|---|---|
+| `types` | `DocumentKind` (с `folder()`), DTO (`DocumentInfo`, `MutationResult`, `DefaultsReport`, `SaveResult`, `SavedDocument`, `ActionResetReport`) и `DocumentError` |
+| `pending` | `PendingEntry`, `PendingEntries` и доступ к ним из `Documents` |
+| `registry` | `TemplateCache`, открытие/закрытие/список/`docId`, сохранение и сброс с диска, обмен профилями `export_epf`/`import_epf` |
+| `edit` | мутации: атрибуты, текст, элементы, умолчания, действия, `current_value`/`current_text` |
+| `text` | текст и хеши реального дерева, `WRITE_TEXT_LIMIT`, `read_text`/`hash`/`write_text`/`write_tree` |
+| `view` | эффективный вид: `reload_view`/`rebuild_view` и `truck` |
+
+Структуры `Document` и `Documents` с приватными полями остаются в `documents/mod.rs`:
+соседние модули видят поля как потомки `documents`, снаружи — только методы. Публичные
+пути `sxmle_app::documents::*` сохранены через `pub use`.
+
+Направление зависимостей: `documents → {defaults, epf, graph} → documents::types`.
+DTO и `DocumentError` живут в `types`; его импортируют `defaults`, `epf`, `graph`,
+`editable`, `lists` и `changes`, а модули `documents` берут эти имена только из `types`.
+Единственное исключение — вариант `DocumentError::Epf(EpfError)`: `types` импортирует
+`epf::EpfError` ради `#[from]`. Разбиение `graph`/`SharedTracker` — этап 8b.
 
 ### Сохранение
 
@@ -711,7 +732,7 @@ DTO и событий не менялись, поэтому `bindings.ts` ост
 | Изменение | Файлы |
 |---|---|
 | Новая сущность/поле | `domain/src/game/entities`, `attributes.rs`, `descriptor.rs` |
-| Новая мутация XML | `domain/src/xml/selector.rs`, `app/src/documents.rs`, команда в `commands/documents.rs` |
+| Новая мутация XML | `domain/src/xml/selector.rs`, `app/src/documents/edit.rs`, команда в `commands/documents.rs` |
 | Новый сценарий | `app/src/<модуль>.rs`, команда в `src-tauri/src/commands` |
 | Обновить значения по умолчанию | Генератор `sxmle-app --bin defaults`, затем `src-tauri/assets/defaults.json.gz` (команда — в [commands.md](commands.md)) |
 | Новый формат/правило zip | `storage/src/zip`, тесты в `zip/tests.rs` |
