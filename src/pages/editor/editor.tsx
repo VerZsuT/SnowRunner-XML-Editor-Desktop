@@ -7,82 +7,38 @@ import {
 	SaveOutlined,
 	UndoOutlined
 } from '@ant-design/icons'
-import type {
-	ActionResetReport,
-	DefaultsReport,
-	DefaultValue,
-	EpfScope,
-	GameTexts
-} from '@/api/bindings'
-import { loadAddons } from '@/api/addons'
-import { isArchiveChanged, isConflict } from '@/api/archive'
 import type { DocumentClient, DocumentSession } from '@/api/documents'
-import { DocumentSession as Session, documentClient } from '@/api/documents'
-import { unmarkEdited } from '@/api/lists'
+import { documentClient } from '@/api/documents'
 import { openPath } from '@/api/system'
 import { loadGameTexts } from '@/api/texts'
-import { describeProgress } from '@/api/operations'
 import { useArchiveGuard } from '@/components/archive-guard'
 import { EpfScopeDialog } from '@/components/epf-scope'
 import { Header } from '@/components/header'
-import { OperationProgressModal, useOperationProgress } from '@/components/operation-progress'
+import { OperationProgressModal } from '@/components/operation-progress'
 import { useConfig } from '@/config'
 import { useEditorStore } from '@/stores/editor'
-import { open, save as saveFileDialog } from '@tauri-apps/plugin-dialog'
 import { LOCALES } from '@/utilities/localization'
-import { pathKey } from '@/utilities/paths'
-import { formatString } from '@/utilities/strings'
-import { waitMinimum } from '@/utilities/timing'
 import { App, Button, Dropdown, Menu, Result, Spin, Tooltip } from 'antd'
 import type { MenuProps } from 'antd'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { hasModelActions } from './components/actions'
+import { useState } from 'react'
 import { DefaultsProvider } from './components/defaults'
-import type { DefaultsStore, DocumentDefaults } from './components/defaults'
-import type { ExternalChangeFile } from './components/external-change'
 import { ExternalChangeDialog } from './components/external-change'
 import { DocumentRefreshProvider } from './components/refresh'
 import { ResetDialog } from './components/reset-dialog'
-import type { ResetScope } from './components/reset-dialog'
 import { TrailerTable } from './components/trailer-table'
 import { TruckTable } from './components/truck-table'
-import type { EditorData } from './hooks/use-editor-session'
+import { useDefaults } from './hooks/use-defaults'
 import { useEditorSession } from './hooks/use-editor-session'
 import { useEditorTexts } from './hooks/use-editor-texts'
+import { useEpfTransfer } from './hooks/use-epf-transfer'
+import { useExternalChanges } from './hooks/use-external-changes'
+import { useSaveFlow } from './hooks/use-save-flow'
 import { texts } from './texts'
-import {
-	DEFAULT_EPF_SCOPE,
-	DEFAULT_RESET_SCOPE,
-	SAVE_MODAL_MIN_MS,
-	fileName,
-	menuLabel,
-	toMessage
-} from './utilities'
+import type { EditorPageProps } from './types'
+import { fileName, menuLabel, toMessage } from './utilities'
 import './editor.scss'
 
-/** Параметры страницы редактора. */
-export interface EditorPageProps {
-	/** Имя файла трака без расширения. */
-	name: string
-
-	/** Вид документа: трак или прицеп. */
-	kind?: 'truck' | 'trailer'
-
-	/** Мод, из которого открыт файл. */
-	modName?: string | null
-
-	/** Вернуться к списку. */
-	onBack(): void
-
-	/** Клиент команд: подменяется в тестах. */
-	client?: DocumentClient
-
-	/** Загрузчик игровых переводов: подменяется в тестах. */
-	texts?(): Promise<GameTexts>
-
-	/** Файлы сохранены: списки должны перечитать имена и метки. */
-	onSaved?(): void
-}
+export type { EditorPageProps } from './types'
 
 /** Страница редактора трака. */
 export function EditorPage({
@@ -103,39 +59,7 @@ export function EditorPage({
 	const operations = LOCALES[config.lang].operations
 	const epfTexts = LOCALES[config.lang].epf
 	const externalTexts = LOCALES[config.lang].editor.externalChange
-	const saveProgress = useOperationProgress(['saveDocuments'])
 	const [menuOpen, setMenuOpen] = useState(false)
-	const [busy, setBusy] = useState(false)
-	const [saving, setSaving] = useState(false)
-	const [external, setExternal] = useState<{ files: ExternalChangeFile[], paths: string[] } | null>(null)
-	// Файл перечитан после правки извне: память совпала с диском, но архив ещё не
-	// пересобран. Это не `dirty` документа, поэтому флаг ведётся отдельно: сохранение
-	// должно быть доступно, иначе внешняя правка не попадёт в `.pak`.
-	const [externalDirty, setExternalDirty] = useState(false)
-	// Файлы, изменения которых пользователь решил не перечитывать: события watcher
-	// по ним игнорируются до сохранения, перечитывания или закрытия редактора.
-	const [ignoredPaths, setIgnoredPaths] = useState<Set<string>>(() => new Set())
-	const [defaults, setDefaults] = useState<DefaultsStore>({})
-	const [resetOpen, setResetOpen] = useState(false)
-	const [resetScope, setResetScope] = useState<ResetScope>({ ...DEFAULT_RESET_SCOPE })
-	const [resetBusy, setResetBusy] = useState(false)
-	const [epfAction, setEpfAction] = useState<'import' | 'export' | null>(null)
-	const [epfScope, setEpfScope] = useState<EpfScope>({ ...DEFAULT_EPF_SCOPE })
-	// Метка «изменён» снята после полного сброса: после сохранения снимаем повторно.
-	const pendingUnmark = useRef<{ name: string, revision: number } | null>(null)
-
-	/** Смена документа: состояние диалогов прежнего документа не действует. */
-	const onDocumentChange = useCallback(() => {
-		pendingUnmark.current = null
-		setResetOpen(false)
-	}, [])
-
-	/** Документ открыт: решения по внешним изменениям прежнего файла не действуют. */
-	const onDocumentOpened = useCallback(() => {
-		setIgnoredPaths(new Set())
-		setExternal(null)
-		setExternalDirty(false)
-	}, [])
 
 	const {
 		data,
@@ -154,613 +78,64 @@ export function EditorPage({
 		refreshDocument,
 		refreshAll,
 		refreshTruck
-	} = useEditorSession({
-		name,
-		kind,
-		modName,
-		client,
-		message,
-		onDocumentChange,
-		onDocumentOpened
-	})
+	} = useEditorSession({ name, kind, modName, client, message })
 
+	const external = useExternalChanges({
+		client,
+		watchKey,
+		getData,
+		reloadPaths,
+		message,
+		docId: data?.session.docId ?? null
+	})
 	const { gameTexts, title } = useEditorTexts(loadTexts, data, name)
 
-	// Файлы могли изменить во внешнем редакторе: перечитываем модели без потери окна.
-	// Свои записи сюда не доходят: Rust отбрасывает их по содержимому (CRC32+размер),
-	// поэтому временных окон ожидания в интерфейсе нет.
-	useEffect(() => {
-		if (!watchKey || !client.watch) {
-			return
-		}
-
-		const paths = watchKey.split('\u0000')
-		let stop: (() => void) | undefined
-		let disposed = false
-
-		async function refresh(changed: string[]) {
-			const current = getData()
-
-			if (!current) {
-				return
-			}
-
-			const relevant = changed.filter(path => !ignoredPaths.has(pathKey(path)))
-
-			if (relevant.length === 0) {
-				return
-			}
-
-			const keys = new Set(relevant.map(pathKey))
-			const opened = [
-				current.session,
-				...current.related.map(item => item.session),
-				...current.addons.map(item => item.session)
-			]
-			const dirty = opened.filter(session => session.dirty && keys.has(pathKey(session.path)))
-			const clean = relevant.filter(path => !dirty.some(session => pathKey(session.path) === pathKey(path)))
-
-			// Решение по изменённым файлам принимает пользователь: правки не теряются.
-			if (dirty.length > 0) {
-				setExternal(previous => {
-					const files = [...(previous?.files ?? [])]
-
-					for (const session of dirty) {
-						if (!files.some(file => file.path === session.path)) {
-							files.push({ name: session.name, path: session.path })
-						}
-					}
-
-					return { files, paths: files.map(file => file.path) }
-				})
-			}
-
-			if (clean.length === 0) {
-				return
-			}
-
-			try {
-				await reloadPaths(current, clean)
-				// Перечитывание сбрасывает dirty, но на диске файл уже другой:
-				// без флага кнопка сохранения осталась бы заблокированной.
-				setExternalDirty(true)
-			} catch (reason) {
-				message.error(toMessage(reason))
-			}
-		}
-
-		void client.watch(paths, changed => void refresh(changed))
-			.then(unsubscribe => {
-				if (disposed) {
-					unsubscribe()
-				} else {
-					stop = unsubscribe
-				}
-			})
-			.catch(() => {
-				// Watcher не обязателен: без него остаётся ручное перечитывание.
-			})
-
-		return () => {
-			disposed = true
-			stop?.()
-		}
-	}, [client, getData, ignoredPaths, message, reloadPaths, watchKey])
-
-	// Значения по умолчанию нужны для подсказок и сброса отдельных полей.
-	useEffect(() => {
-		if (!data) {
-			return
-		}
-
-		let cancelled = false
-		const opened = [
-			data.session,
-			...data.related.map(item => item.session),
-			...data.addons.map(item => item.session)
-		]
-
-		void Promise.allSettled(opened.map(async session => (
-			[session.docId, toDefaultsStore(await session.readDefaults())] as const
-		)))
-			.then(results => {
-				if (cancelled) {
-					return
-				}
-
-				// Один недоступный файл не должен лишать остальные поля подсказок.
-				const entries = results.flatMap(result => (
-					result.status === 'fulfilled' ? [result.value] : []
-				))
-
-				setDefaults(Object.fromEntries(entries) as DefaultsStore)
-			})
-
-		return () => {
-			cancelled = true
-		}
-	}, [data])
-
-	const dirty = externalDirty || sessions.some(session => session.dirty)
-
-	async function save() {
-		// Клик по сохранению в режиме чтения снова показывает окно, а не пишет файлы.
-		if (readOnly) {
-			reportChanged()
-
-			return
-		}
-
-		setIgnoredPaths(new Set())
-		setExternal(null)
-		const started = Date.now()
-
-		setBusy(true)
-		setSaving(true)
-		saveProgress.reset()
-
-		try {
-			// force=true важен и для повтора после ошибки пересборки архива:
-			// документы уже записаны, dirty в Rust снят, и обычный saveAll
-			// не стал бы пересобирать архив.
-			const saved = await client.saveAll(true)
-
-			// saveAll сохраняет документы в Rust, минуя сессии: без этого
-			// звёздочка несохранённых правок осталась бы после записи.
-			for (const session of sessions) {
-				const item = saved.find(entry => entry.docId === session.docId)
-
-				if (item) {
-					session.markSaved(item.revision)
-				}
-			}
-
-			// Архив пересобран: внешняя правка, перечитанная с диска, в нём.
-			setExternalDirty(false)
-
-			// Скрытые аддоны уже в архиве: держать их открытыми незачем.
-			await closeHiddenAddons()
-			// Изменённые импортом скрытые документы тоже записаны в архив.
-			await closeHiddenImports()
-
-			// Сохранение снова помечает трак изменённым: метку снимаем повторно,
-			// если документ не правили с момента полного сброса.
-			const pending = pendingUnmark.current
-			const main = data?.session
-
-			pendingUnmark.current = null
-
-			if (
-				pending
-				&& main
-				&& pending.revision === main.revision
-				&& saved.some(entry => entry.docId === main.docId)
-			) {
-				await unmarkEdited(pending.name).catch(reason => {
-					message.warning(formatString(texts.resetUnmarkFailed, toMessage(reason)))
-				})
-			}
-
-			message.success(texts.saved)
-			onSaved?.()
-		} catch (reason) {
-			if (isArchiveChanged(reason)) {
-				void closeHiddenAddons()
-				reportChanged()
-			} else if (isConflict(reason)) {
-				message.warning(operations.busy)
-			} else {
-				message.error(toMessage(reason))
-			}
-		}
-
-		// Короткая запись не должна мигать окном: сообщение уже показано.
-		await waitMinimum(started, SAVE_MODAL_MIN_MS)
-
-		setBusy(false)
-		setSaving(false)
-	}
-
-	/** Экспортирует параметры трака в файл `.epf`. */
-	async function exportEpf(scope: EpfScope) {
-		if (!data) {
-			return
-		}
-
-		const path = await saveFileDialog({
-			defaultPath: `${name}.epf`,
-			filters: [{ name: 'EPF', extensions: ['epf'] }]
-		})
-
-		if (!path) {
-			return
-		}
-
-		setBusy(true)
-
-		try {
-			const report = await data.session.exportEpf(path, scope)
-
-			message.success(formatString(
-				epfTexts.exported,
-				'1',
-				String(report.attributes),
-				String(report.related),
-				String(report.addons)
-			))
-		} catch (reason) {
-			message.error(toMessage(reason))
-		}
-
-		setBusy(false)
-	}
-
-	/**
-	 * Импортирует параметры в трак и перечитывает модель; файл пишется сохранением.
-	 *
-	 * Документы, уже показанные в редакторе, получают новую версию через
-	 * `sync`; изменённые, но не открытые аддоны и связанные файлы попадают
-	 * в `hiddenImports` и сохраняются общей кнопкой сохранения.
-	 */
-	async function importEpf(scope: EpfScope) {
-		if (!data) {
-			return
-		}
-
-		if (readOnly) {
-			reportChanged()
-
-			return
-		}
-
-		const path = await open({
-			multiple: false,
-			directory: false,
-			filters: [{ name: 'EPF', extensions: ['epf'] }]
-		})
-
-		if (typeof path !== 'string') {
-			return
-		}
-
-		setBusy(true)
-
-		try {
-			// Импорт меняет только память: на диск файл попадает обычным сохранением.
-			const report = await data.session.importEpf(path, scope, false)
-			const known = new Map(sessions.map(session => [session.docId, session]))
-			const added: DocumentSession[] = []
-
-			for (const document of report.documents) {
-				const info = document.info
-				const session = known.get(info.docId)
-
-				if (session) {
-					// Сервер импортировал документ: версия в очереди правок устарела.
-					session.sync({ revision: info.revision, dirty: info.dirty })
-
-					continue
-				}
-
-				const created = new Session(info, client)
-
-				known.set(info.docId, created)
-				added.push(created)
-			}
-
-			if (added.length > 0) {
-				addHiddenImports(added)
-			}
-
-			await refreshAll()
-			message.success(formatString(
-				epfTexts.imported,
-				'1',
-				String(report.attributes),
-				String(report.related),
-				String(report.addons),
-				String(report.actions)
-			))
-
-			if (report.missingRelated > 0) {
-				message.warning(formatString(epfTexts.missingRelated, String(report.missingRelated)))
-			}
-
-			if (report.missingAddons > 0) {
-				message.warning(formatString(epfTexts.missingAddons, String(report.missingAddons)))
-			}
-		} catch (reason) {
-			if (isArchiveChanged(reason)) {
-				reportChanged()
-			} else {
-				message.error(toMessage(reason))
-			}
-		}
-
-		setBusy(false)
-	}
-
-	/** Открывает диалог состава `.epf` перед системным диалогом файла. */
-	function openEpf(action: 'import' | 'export') {
-		// Импорт в режиме чтения сразу показывает, что запись в архив запрещена.
-		if (action === 'import' && readOnly) {
-			reportChanged()
-
-			return
-		}
-
-		setEpfScope({ ...DEFAULT_EPF_SCOPE })
-		setEpfAction(action)
-	}
-
-	/** Подтверждение состава: системный диалог файла и операция. */
-	function confirmEpf() {
-		const action = epfAction
-		const scope = epfScope
-
-		setEpfAction(null)
-
-		if (action === 'export') {
-			void exportEpf(scope)
-		} else if (action === 'import') {
-			void importEpf(scope)
-		}
-	}
-
-	/** Оставляет правки: события этих путей игнорируются до сохранения. */
-	function keepExternal() {
-		setIgnoredPaths(previous => {
-			const next = new Set(previous)
-
-			for (const path of external?.paths ?? []) {
-				next.add(pathKey(path))
-			}
-
-			return next
-		})
-		setExternal(null)
-	}
-
-	/** Перечитывает изменённые файлы с диска: несохранённые правки теряются. */
-	function reloadExternal() {
-		const paths = external?.paths ?? []
-		const current = getData()
-
-		setExternal(null)
-
-		if (!current || paths.length === 0) {
-			return
-		}
-
-		void reloadPaths(current, paths).then(
-			() => setExternalDirty(true),
-			(reason: unknown) => message.error(toMessage(reason))
-		)
-	}
-
-	async function close() {
-		setIgnoredPaths(new Set())
-		setExternal(null)
-		await closeAll()
-		pendingUnmark.current = null
-		onBack()
-	}
-
-	/** Открывает диалог сброса: по умолчанию включены все доступные области. */
-	function openReset() {
-		// Недоступные области не отмечаются заранее: для прицепа нет действий,
-		// а сбрасывать связанные документы без них нечего.
-		setResetScope({
-			...DEFAULT_RESET_SCOPE,
-			related: Boolean(data && data.related.length > 0),
-			actions: kind !== 'trailer'
-		})
-		setResetOpen(true)
-	}
-
-	/** Сбрасывает все устанавливаемые аддоны трака, включая неоткрытые. */
-	async function resetAllAddons(current: EditorData): Promise<DefaultsReport[]> {
-		const addons = (await loadAddons(current.session.name, current.session.modName))
-			.filter(addon => addon.installed)
-		const hidden = [...hiddenAddons]
-		const opened = new Set([
-			...current.addons.map(item => item.addon.path),
-			...hidden.map(session => session.path)
-		])
-		const added: DocumentSession[] = []
-
-		for (const addon of addons) {
-			if (opened.has(addon.path)) {
-				continue
-			}
-
-			try {
-				const session = await Session.openAt(addon.path, client)
-
-				hidden.push(session)
-				added.push(session)
-				opened.add(addon.path)
-			} catch (reason) {
-				// Ошибка открытия одного аддона не отменяет остальные.
-				message.error(toMessage(reason))
-			}
-		}
-
-		if (added.length > 0) {
-			setHiddenAddons(hidden)
-		}
-
-		const reports: DefaultsReport[] = []
-
-		for (const session of [...current.addons.map(item => item.session), ...hidden]) {
-			reports.push(await session.resetDefaults())
-		}
-
-		// Документы без умолчаний не стали изменёнными: держать их открытыми незачем.
-		const idle = hidden.filter(session => !session.dirty)
-
-		if (idle.length > 0) {
-			await Promise.all(idle.map(session => session.close(true).catch(() => false)))
-			setHiddenAddons(hidden.filter(session => !idle.includes(session)))
-		}
-
-		return reports
-	}
-
-	/** Полный сброс: значения и действия восстановлены, метку «изменён» можно снять. */
-	function isFullReset(
-		current: EditorData,
-		scope: ResetScope,
-		main: DefaultsReport | null,
-		actions: ActionResetReport | null
-	): boolean {
-		if (!scope.main || !main?.authoritative) {
-			return false
-		}
-
-		if (kind === 'trailer') {
-			return true
-		}
-
-		if (!scope.actions || !actions) {
-			return false
-		}
-
-		// Снимок есть и сброс прошёл без пропусков либо действий в модели нет.
-		return (actions.hasBaseline && actions.skipped.length === 0) || !hasModelActions(current.truck)
-	}
-
-	/** Сбрасывает выбранные области, перечитывает модели и снимает метку при полном сбросе. */
-	async function confirmReset() {
-		if (!data || resetBusy) {
-			return
-		}
-
-		const current = data
-		const scope = resetScope
-		const documents: DefaultsReport[] = []
-		let main: DefaultsReport | null = null
-		let actions: ActionResetReport | null = null
-		let addons: DefaultsReport[] = []
-
-		setResetBusy(true)
-		setIgnoredPaths(new Set())
-		setExternal(null)
-
-		try {
-			if (scope.actions && kind !== 'trailer') {
-				try {
-					actions = await current.session.resetActions()
-				} catch (reason) {
-					message.error(toMessage(reason))
-				}
-			}
-
-			try {
-				if (scope.main) {
-					main = await current.session.resetDefaults()
-
-					documents.push(main)
-				}
-
-				if (scope.related) {
-					for (const item of current.related) {
-						documents.push(await item.session.resetDefaults())
-					}
-				}
-
-				if (scope.addons) {
-					addons = await resetAllAddons(current)
-				}
-			} catch (reason) {
-				message.error(toMessage(reason))
-			}
-
-			// Сброс меняет связанные документы и аддоны: их модели перечитываются,
-			// иначе открытые группы показывали бы прежние значения.
-			await refreshAll()
-		} catch (reason) {
-			message.error(toMessage(reason))
-		}
-
-		if (isFullReset(current, scope, main, actions)) {
-			const pending = { name: current.session.name, revision: current.session.revision }
-
-			pendingUnmark.current = pending
-
-			try {
-				await unmarkEdited(pending.name)
-			} catch (reason) {
-				message.warning(formatString(texts.resetUnmarkFailed, toMessage(reason)))
-			}
-		}
-
-		showResetMessages(documents, addons, actions)
-
-		setResetBusy(false)
-		setResetOpen(false)
-	}
-
-	/** Сообщает сумму сброшенных полей, число действий и документы без умолчаний. */
-	function showResetMessages(
-		documents: DefaultsReport[],
-		addons: DefaultsReport[],
-		actions: ActionResetReport | null
-	): void {
-		const reports = [...documents, ...addons]
-		const changed = reports.reduce((sum, report) => sum + report.changed, 0)
-		const missing = documents.filter(report => report.total === 0).length
-		const addonsMissing = addons.filter(report => report.total === 0).length
-
-		if (reports.length > 0) {
-			if (changed > 0) {
-				message.success(formatString(texts.resetCount, String(changed)))
-			} else if (reports.every(report => report.total === 0)) {
-				message.warning(texts.resetEmpty)
-			} else {
-				message.info(texts.resetAlready)
-			}
-		}
-
-		if (changed > 0 && missing > 0) {
-			message.warning(formatString(texts.resetMissing, String(missing)))
-		}
-
-		if (changed > 0 && addonsMissing > 0) {
-			message.warning(formatString(texts.resetAddonsMissing, String(addonsMissing)))
-		}
-
-		if (!actions) {
-			return
-		}
-
-		if (!actions.hasBaseline) {
-			message.warning(texts.resetBaselineMissing)
-		}
-
-		if (actions.changed > 0) {
-			message.success(formatString(texts.resetActionsCount, String(actions.changed)))
-		}
-
-		if (actions.skipped.length > 0) {
-			message.warning(formatString(texts.resetActionsSkipped, String(actions.skipped.length)))
-		}
-	}
-
-	function back() {
-		if (!dirty) {
-			void close()
-
-			return
-		}
-
-		modal.confirm({
-			title: texts.discardConfirm,
-			okText: texts.close,
-			cancelText: texts.cancel,
-			onOk: close
-		})
-	}
+	const saveFlow = useSaveFlow({
+		client,
+		data,
+		sessions,
+		readOnly,
+		reportChanged,
+		message,
+		modal,
+		operations,
+		texts,
+		externalDirty: external.externalDirty,
+		resetExternal: external.resetExternal,
+		markExternalSaved: external.markExternalSaved,
+		closeHiddenAddons,
+		closeHiddenImports,
+		closeAll,
+		onBack,
+		onSaved
+	})
+
+	const epf = useEpfTransfer({
+		name,
+		data,
+		sessions,
+		client,
+		readOnly,
+		reportChanged,
+		message,
+		epfTexts,
+		setBusy: saveFlow.setBusy,
+		refreshAll,
+		addHiddenImports
+	})
+
+	const defaults = useDefaults({
+		kind,
+		data,
+		hiddenAddons,
+		setHiddenAddons,
+		client,
+		message,
+		texts,
+		refreshAll,
+		resetExternal: external.resetExternal,
+		rememberUnmark: saveFlow.rememberUnmark
+	})
 
 	function openFile(session: DocumentSession) {
 		void openPath(session.path).catch((reason: unknown) => message.error(toMessage(reason)))
@@ -802,19 +177,19 @@ export function EditorPage({
 			key: 'reset',
 			label: menuLabel(texts.reset, <UndoOutlined />),
 			disabled: !data,
-			onClick: openReset
+			onClick: defaults.openReset
 		},
 		{
 			key: 'export',
 			label: menuLabel(texts.exportEpf, <ExportOutlined />),
 			disabled: !data,
-			onClick: () => openEpf('export')
+			onClick: () => epf.openEpf('export')
 		},
 		{
 			key: 'import',
 			label: menuLabel(texts.importEpf, <ImportOutlined />),
 			disabled: !data,
-			onClick: () => openEpf('import')
+			onClick: () => epf.openEpf('import')
 		}
 	]
 
@@ -840,7 +215,7 @@ export function EditorPage({
 			<Header
 				text={title}
 				withBack
-				onBack={back}
+				onBack={saveFlow.back}
 				extra={(
 					<>
 						<Dropdown
@@ -865,13 +240,13 @@ export function EditorPage({
 									className="editor-page-button"
 									type="text"
 									shape="circle"
-									loading={busy}
-									disabled={!data || !dirty}
+									loading={saveFlow.busy}
+									disabled={!data || !saveFlow.dirty}
 									icon={<SaveOutlined />}
-									onClick={() => void save()}
+									onClick={() => void saveFlow.save()}
 								/>
 							</Tooltip>
-							{dirty && (
+							{saveFlow.dirty && (
 								<span
 									className="editor-page-dirty"
 									aria-label="unsaved"
@@ -887,14 +262,14 @@ export function EditorPage({
 
 			<div className="editor-page-content">
 				<DocumentRefreshProvider value={refreshDocument}>
-					<DefaultsProvider values={defaults}>
+					<DefaultsProvider values={defaults.defaults}>
 						{error
 						? (
 							<Result
 								status="error"
 								title={texts.loadError}
 								subTitle={error}
-								extra={<Button onClick={back}>{texts.close}</Button>}
+								extra={<Button onClick={saveFlow.back}>{texts.close}</Button>}
 							/>
 						)
 						: data
@@ -925,64 +300,48 @@ export function EditorPage({
 				</DocumentRefreshProvider>
 			</div>
 
-			{saving && (
+			{saveFlow.saving && (
 				<OperationProgressModal
 					open
 					title={operations.save}
-					progress={saveProgress.progress}
+					progress={saveFlow.saveProgress.progress}
 					cancellable={false}
 					cancelText={operations.cancel}
 					onCancel={() => {}}
-					text={saveProgress.progress
-						? describeProgress(saveProgress.progress, operations)
-						: operations.archive}
+					text={saveFlow.progressText}
 				/>
 			)}
 			<ResetDialog
-				open={resetOpen}
-				scope={resetScope}
+				open={defaults.resetOpen}
+				scope={defaults.resetScope}
 				hasRelated={Boolean(data && data.related.length > 0)}
 				hasActions={kind !== 'trailer'}
-				busy={resetBusy}
+				busy={defaults.resetBusy}
 				texts={texts}
-				onChange={setResetScope}
-				onConfirm={() => void confirmReset()}
-				onCancel={() => setResetOpen(false)}
+				onChange={defaults.setResetScope}
+				onConfirm={() => void defaults.confirmReset()}
+				onCancel={() => defaults.setResetOpen(false)}
 			/>
 			<EpfScopeDialog
-				open={epfAction !== null}
-				title={epfAction === 'import' ? epfTexts.importTitle : epfTexts.exportTitle}
+				open={epf.epfAction !== null}
+				title={epf.epfAction === 'import' ? epfTexts.importTitle : epfTexts.exportTitle}
 				texts={epfTexts}
-				scope={epfScope}
-				onScopeChange={setEpfScope}
-				okText={epfAction === 'import' ? epfTexts.importAction : epfTexts.exportAction}
+				scope={epf.epfScope}
+				onScopeChange={epf.setEpfScope}
+				okText={epf.epfAction === 'import' ? epfTexts.importAction : epfTexts.exportAction}
 				cancelText={epfTexts.cancel}
-				onOk={confirmEpf}
-				onCancel={() => setEpfAction(null)}
+				onOk={epf.confirmEpf}
+				onCancel={() => epf.setEpfAction(null)}
 			/>
-			{external && (
+			{external.external && (
 				<ExternalChangeDialog
 					open
-					files={external.files}
+					files={external.external.files}
 					texts={externalTexts}
-					onReload={reloadExternal}
-					onKeep={keepExternal}
+					onReload={external.reloadExternal}
+					onKeep={external.keepExternal}
 				/>
 			)}
 		</div>
 	)
-}
-
-/** Раскладывает плоский список значений в карту selector → имя → значение. */
-function toDefaultsStore(values: DefaultValue[]): DocumentDefaults {
-	const store: DocumentDefaults = {}
-
-	for (const value of values) {
-		const selector = store[value.selector] ?? {}
-
-		selector[value.name] = value.value
-		store[value.selector] = selector
-	}
-
-	return store
 }

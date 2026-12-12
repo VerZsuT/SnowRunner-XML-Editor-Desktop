@@ -49,12 +49,6 @@ export interface EditorSessionOptions {
 
 	/** Сообщения antd: ошибки открытия аддонов. */
 	message: MessageInstance
-
-	/** Смена документа: состояние прежнего документа сбрасывается. */
-	onDocumentChange(): void
-
-	/** Документ открыт: решения по внешним изменениям прежнего файла не действуют. */
-	onDocumentOpened(): void
 }
 
 /** Состояние и действия сессии редактора. */
@@ -117,9 +111,7 @@ export function useEditorSession({
 	kind,
 	modName,
 	client,
-	message,
-	onDocumentChange,
-	onDocumentOpened
+	message
 }: EditorSessionOptions): EditorSessionResult {
 	const [data, setData] = useState<EditorData | null>(null)
 	const [error, setError] = useState<string | null>(null)
@@ -223,7 +215,6 @@ export function useEditorSession({
 		setHiddenAddonsState([])
 		// oxlint-disable-next-line react/set-state-in-effect
 		setHiddenImportsState([])
-		onDocumentChange()
 
 		void (async () => {
 			let session: DocumentSession | null = null
@@ -245,8 +236,7 @@ export function useEditorSession({
 					return
 				}
 
-				// Другой документ: решения по прежнему изменению больше не действуют.
-				onDocumentOpened()
+				// Другой документ: модели прежнего файла больше не показываются.
 				setData(previous => ({
 					session: current,
 					truck,
@@ -268,7 +258,7 @@ export function useEditorSession({
 		return () => {
 			cancelled = true
 		}
-	}, [client, identity, kind, modName, name, onDocumentChange, onDocumentOpened])
+	}, [client, identity, kind, modName, name])
 
 	useEffect(() => {
 		const opened = data

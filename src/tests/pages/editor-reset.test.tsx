@@ -1,19 +1,18 @@
 import type * as AddonsApi from '@/api/addons'
-import type {
-	ActionResetReport,
-	AddonFile,
-	DefaultsReport,
-	DocumentInfo,
-	DocumentKind,
-	Field,
-	GameTexts,
-	SaveResult,
-	Truck,
-	TruckAddon
-} from '@/api/bindings'
+import type { DocumentInfo, SaveResult, Truck } from '@/api/bindings'
 import type { DocumentClient } from '@/api/documents'
 import { registerConfig } from '@/config'
 import { EditorPage } from '@/pages/editor'
+import {
+	actionReport,
+	addonFile,
+	addonModel,
+	createDocumentClient as createClient,
+	defaultsReport,
+	documentInfo as info,
+	field,
+	gameTexts
+} from '@/tests/fixtures/editor'
 import { App as AntApp } from 'antd'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -31,30 +30,6 @@ vi.mock('@/api/addons', async importOriginal => {
 })
 
 vi.mock('@/api/lists', () => ({ unmarkEdited: mocks.unmarkEdited }))
-
-/** Поле документа. */
-function field(
-	name: string,
-	selector: string,
-	value: string | number | boolean | string[] | { x: number, y: number, z: number } | null,
-	attrType = 'string'
-): Field<never> {
-	return {
-		value,
-		defaultValue: null,
-		descriptor: {
-			name,
-			selector,
-			attrType,
-			label: null,
-			desc: null,
-			limit: null,
-			step: null,
-			areas: null,
-			options: null
-		}
-	} as Field<never>
-}
 
 /** Модель трака; имена задают действия в сокетах аддонов. */
 function truck(actions: string[] = []): Truck {
@@ -139,129 +114,12 @@ function trailer(): Truck {
 	} as unknown as Truck
 }
 
-/** Сведения об открытом документе. */
-function info(overrides: Partial<DocumentInfo> = {}): DocumentInfo {
-	return {
-		docId: 'doc-1',
-		kind: 'truck',
-		name: 'ank_mk38',
-		path: 'ank_mk38.xml',
-		archiveName: 'ank_mk38.xml',
-		dlc: null,
-		modName: null,
-		revision: 0,
-		dirty: false,
-		...overrides
-	}
-}
-
 /** Сведения об открытом аддоне по пути. */
 function addonInfo(path: string): DocumentInfo {
 	const name = (path.split(/[\\/]/).pop() ?? 'addon').replace(/\.xml$/, '')
 
 	return info({ docId: `doc-${name}`, kind: 'addon', name, path, archiveName: `${name}.xml` })
 }
-
-/** Отчёт о сбросе параметров к значениям игры. */
-function defaultsReport(overrides: Partial<DefaultsReport> = {}): DefaultsReport {
-	return {
-		docId: 'doc-1',
-		revision: 1,
-		dirty: true,
-		changed: 2,
-		total: 5,
-		authoritative: true,
-		...overrides
-	}
-}
-
-/** Отчёт о сбросе действий к снимку. */
-function actionReport(overrides: Partial<ActionResetReport> = {}): ActionResetReport {
-	return {
-		docId: 'doc-1',
-		revision: 1,
-		dirty: true,
-		changed: 0,
-		skipped: [],
-		hasBaseline: true,
-		...overrides
-	}
-}
-
-/** Файл аддона. */
-function addonFile(name: string): AddonFile {
-	return {
-		name,
-		path: `D:\\data\\${name}.xml`,
-		archiveName: `[media]\\classes\\trucks\\addons\\${name}.xml`,
-		uiName: null,
-		installType: 'FrameAddon',
-		tuning: false,
-		installed: true,
-		dlc: null,
-		modName: null
-	}
-}
-
-/** Модель аддона с запасами. */
-function addonModel(fuelCapacity: number): TruckAddon {
-	const selector = '/TruckAddon/TruckData'
-
-	return {
-		truckData: {
-			fuelCapacity: field('FuelCapacity', selector, fuelCapacity, 'integer'),
-			waterCapacity: field('WaterCapacity', selector, 0, 'integer'),
-			repairsCapacity: field('RepairsCapacity', selector, 0, 'integer'),
-			wheelRepairsCapacity: field('WheelRepairsCapacity', selector, 0, 'integer')
-		} as TruckAddon['truckData'],
-		gameData: null
-	}
-}
-
-/** Клиент команд с подставными ответами. */
-function createClient(overrides: Partial<DocumentClient> = {}): DocumentClient {
-	return {
-		open: vi.fn(async (kind: DocumentKind) => (kind === 'engines'
-			? info({
-				docId: 'doc-engine',
-				kind: 'engines',
-				name: 'engines_file',
-				path: 'engines_file.xml',
-				archiveName: 'engines_file.xml'
-			})
-			: info())),
-		openAt: vi.fn(async (path: string) => addonInfo(path)),
-		info: vi.fn(async () => info()),
-		list: vi.fn(async () => []),
-		dirty: vi.fn(async () => []),
-		close: vi.fn(async () => true),
-		readTruck: vi.fn(async () => truck()),
-		readEngines: vi.fn(async () => []),
-		readGearboxes: vi.fn(async () => []),
-		readSuspensions: vi.fn(async () => []),
-		readWinches: vi.fn(async () => []),
-		readWheels: vi.fn(async () => { throw new Error('не используется') }),
-		readWheel: vi.fn(async () => { throw new Error('не используется') }),
-		readAddon: vi.fn(async () => addonModel(0)),
-		setField: vi.fn(),
-		addElement: vi.fn(),
-		removeElement: vi.fn(),
-		moveElement: vi.fn(),
-		setCrane: vi.fn(),
-		setTrailer: vi.fn(),
-		setBanditCrane: vi.fn(),
-		resetActions: vi.fn(async () => actionReport()),
-		save: vi.fn(),
-		saveAll: vi.fn(async () => []),
-		readDefaults: vi.fn(async () => []),
-		resetDefaults: vi.fn(async (docId: string) => defaultsReport({ docId })),
-		reset: vi.fn(async () => info()),
-		...overrides
-	} as unknown as DocumentClient
-}
-
-/** Пустые игровые переводы: не обращаемся к ядру. */
-const gameTexts = async (): Promise<GameTexts> => ({ main: {}, mods: {} })
 
 /** Открывает диалог сброса из меню редактора. */
 async function openResetDialog() {

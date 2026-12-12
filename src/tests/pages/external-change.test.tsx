@@ -4,25 +4,12 @@ import { registerConfig } from '@/config'
 import { EditorPage } from '@/pages/editor'
 import type { ExternalChangeFile } from '@/pages/editor/components/external-change'
 import { ExternalChangeDialog } from '@/pages/editor/components/external-change'
+import { field } from '@/tests/fixtures/editor'
 import { Lang, LOCALES } from '@/utilities/localization'
 import { App as AntApp } from 'antd'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-
-/** Поле модели документа. */
-function field(
-	name: string,
-	selector: string,
-	value: string | number | boolean | { x: number, y: number, z: number } | null,
-	attrType = 'string'
-) {
-	return {
-		value,
-		defaultValue: null,
-		descriptor: { name, selector, attrType, label: null, desc: null, limit: null, step: null, areas: null, options: null }
-	}
-}
 
 /** Минимальный прицеп: редактор рисует отдельную таблицу. */
 function trailer() {

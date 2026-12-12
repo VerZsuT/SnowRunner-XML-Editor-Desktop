@@ -1,8 +1,15 @@
 import type * as AddonsApi from '@/api/addons'
-import type { AddonFile, AttrDescriptor, Field, FieldValue, GameTexts, Truck, TruckAddon } from '@/api/bindings'
+import type { AttrDescriptor, FieldValue, Truck, TruckAddon } from '@/api/bindings'
 import type { DocumentClient } from '@/api/documents'
 import { registerConfig } from '@/config'
 import { EditorPage } from '@/pages/editor'
+import {
+	addonFile,
+	addonModel,
+	documentInfo as info,
+	field,
+	gameTexts as texts
+} from '@/tests/fixtures/editor'
 import { App as AntApp } from 'antd'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -15,30 +22,6 @@ vi.mock('@/api/addons', async importOriginal => {
 
 	return { ...actual, loadAddons: mocks.loadAddons }
 })
-
-/** Поле документа. */
-function field(
-	name: string,
-	selector: string,
-	value: string | number | boolean | string[] | { x: number, y: number, z: number } | null,
-	attrType = 'string'
-): Field<never> {
-	return {
-		value,
-		defaultValue: null,
-		descriptor: {
-			name,
-			selector,
-			attrType,
-			label: null,
-			desc: null,
-			limit: null,
-			step: null,
-			areas: null,
-			options: null
-		}
-	} as Field<never>
-}
 
 /** Трак с сокетами аддонов: по одному имени на секцию. */
 function truck(names: string[]): Truck {
@@ -69,21 +52,6 @@ function truck(names: string[]): Truck {
 			uiDesc: null
 		}
 	} as unknown as Truck
-}
-
-/** Сведения об открытом документе. */
-function info() {
-	return {
-		docId: 'doc-1',
-		kind: 'truck' as const,
-		name: 'ank_mk38',
-		path: 'ank_mk38.xml',
-		archiveName: 'ank_mk38.xml',
-		dlc: null,
-		modName: null,
-		revision: 0,
-		dirty: false
-	}
 }
 
 /** Результат мутации. */
@@ -127,21 +95,6 @@ function createClient(truckValue: Truck) {
 	return { client, setCrane, setTrailer, addElement }
 }
 
-/** Файл аддона. */
-function addonFile(name: string): AddonFile {
-	return {
-		name,
-		path: `D:\\data\\${name}.xml`,
-		archiveName: `[media]\\classes\\trucks\\addons\\${name}.xml`,
-		uiName: null,
-		installType: 'FrameAddon',
-		tuning: false,
-		installed: true,
-		dlc: null,
-		modName: null
-	}
-}
-
 /** Сведения об открытом аддоне. */
 function addonInfo(name: string) {
 	return {
@@ -160,21 +113,6 @@ function addonInfo(name: string) {
 /** Модель аддона без TruckData. */
 function addonWithoutTruckData(): TruckAddon {
 	return { truckData: null, gameData: null }
-}
-
-/** Модель аддона с запасами. */
-function addonModel(fuelCapacity: number): TruckAddon {
-	const selector = '/TruckAddon/TruckData'
-
-	return {
-		truckData: {
-			fuelCapacity: field('FuelCapacity', selector, fuelCapacity, 'integer'),
-			waterCapacity: field('WaterCapacity', selector, 0, 'integer'),
-			repairsCapacity: field('RepairsCapacity', selector, 0, 'integer'),
-			wheelRepairsCapacity: field('WheelRepairsCapacity', selector, 0, 'integer')
-		} as TruckAddon['truckData'],
-		gameData: null
-	}
 }
 
 /** Клиент двух аддонов с изменяемыми запасами. */
@@ -230,9 +168,6 @@ function addonDraftClient() {
 
 	return { client, addElement, setField }
 }
-
-/** Пустые переводы. */
-const texts = async (): Promise<GameTexts> => ({ main: {}, mods: {} })
 
 describe('действия с аддонами трака', () => {
 	beforeEach(() => {

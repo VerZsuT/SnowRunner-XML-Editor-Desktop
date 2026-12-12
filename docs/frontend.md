@@ -320,16 +320,22 @@ IPC, а не мёртвый код. Сжимать его имеет смысл 
 
 Страница — композиция хуков. `useEditorSession` (`hooks/use-editor-session.ts`) открывает
 основной документ и связанные, ведёт аддоны, скрытые сессии, подписки и ключ путей для
-watcher; `useEditorTexts` (`hooks/use-editor-texts.ts`) загружает игровые переводы и строит
-заголовок. Сессии (`DocumentSession`) остаются мутабельными объектами в ref-ах хука:
-`revision` и `dirty` меняются внутри класса, и zustand этих изменений не видит. Поэтому
+watcher; `useExternalChanges` (`hooks/use-external-changes.ts`) следит за файлами, ведёт окно
+решения по внешним правкам, флаги `externalDirty`/`ignoredPaths` и сбрасывает их при смене
+документа; `useEditorTexts` (`hooks/use-editor-texts.ts`) загружает игровые переводы и строит
+заголовок; `useSaveFlow` (`hooks/use-save-flow.ts`) владеет `busy`/`saving`, окном прогресса,
+повторным снятием метки «изменён» и выходом из редактора; `useEpfTransfer`
+(`hooks/use-epf-transfer.ts`) — диалог состава, экспорт и импорт `.epf`; `useDefaults`
+(`hooks/use-defaults.ts`) — выгрузка умолчаний, диалог сброса и его отчёты. Порядок вызова
+зафиксирован: `useEditorSession` → `useExternalChanges` → `useEditorTexts` → `useSaveFlow` →
+`useEpfTransfer` → `useDefaults`; `message`/`modal` из `App.useApp()` остаются в странице и
+передаются параметрами. Сессии (`DocumentSession`) остаются мутабельными объектами в ref-ах
+хуков: `revision` и `dirty` меняются внутри класса, и zustand этих изменений не видит. Поэтому
 стор `stores/editor.ts` хранит только счётчик версии: `subscribe` сессии вызывает
 `bumpEditor()`, страница подписана на версию и перерисовывает UI-снимок; сами сессии в сторе
-не хранятся. Общие константы диалогов, `menuLabel`, `fileName` и `toMessage` лежат
+не хранятся. `editor.tsx` — композиция хуков, меню, группы открытых файлов и JSX (меньше
+400 строк); общие константы диалогов, `menuLabel`, `fileName` и `toMessage` лежат
 в `utilities.ts`, `reloadRelated` — рядом с `loadRelated` в `components/related.tsx`.
-Обработчики сохранения, `.epf`, сброса и внешних изменений пока остаются в `editor.tsx`
-и переезжают в хуки `useSaveFlow`, `useEpfTransfer`, `useDefaults`, `useExternalChanges`
-следующим шагом разбиения.
 
 `TruckTable` собирает группы параметров:
 
