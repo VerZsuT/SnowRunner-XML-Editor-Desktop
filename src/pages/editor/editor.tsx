@@ -9,14 +9,10 @@ import {
 } from '@ant-design/icons'
 import type {
 	ActionResetReport,
-	AddonFile,
 	DefaultsReport,
 	DefaultValue,
 	EpfScope,
-	GameTexts,
-	SaveResult,
-	Truck,
-	TruckAddon
+	GameTexts
 } from '@/api/bindings'
 import { loadAddons } from '@/api/addons'
 import { isArchiveChanged, isConflict } from '@/api/archive'
@@ -24,71 +20,45 @@ import type { DocumentClient, DocumentSession } from '@/api/documents'
 import { DocumentSession as Session, documentClient } from '@/api/documents'
 import { unmarkEdited } from '@/api/lists'
 import { openPath } from '@/api/system'
-import { loadGameTexts, translate } from '@/api/texts'
+import { loadGameTexts } from '@/api/texts'
 import { describeProgress } from '@/api/operations'
 import { useArchiveGuard } from '@/components/archive-guard'
 import { EpfScopeDialog } from '@/components/epf-scope'
 import { Header } from '@/components/header'
 import { OperationProgressModal, useOperationProgress } from '@/components/operation-progress'
 import { useConfig } from '@/config'
+import { useEditorStore } from '@/stores/editor'
 import { open, save as saveFileDialog } from '@tauri-apps/plugin-dialog'
 import { LOCALES } from '@/utilities/localization'
 import { pathKey } from '@/utilities/paths'
-import { formatString, prettyString } from '@/utilities/strings'
+import { formatString } from '@/utilities/strings'
 import { waitMinimum } from '@/utilities/timing'
 import { App, Button, Dropdown, Menu, Result, Spin, Tooltip } from 'antd'
 import type { MenuProps } from 'antd'
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
-import type { AddonDocument } from './components/addons'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { hasModelActions } from './components/actions'
 import { DefaultsProvider } from './components/defaults'
 import type { DefaultsStore, DocumentDefaults } from './components/defaults'
 import type { ExternalChangeFile } from './components/external-change'
 import { ExternalChangeDialog } from './components/external-change'
 import { DocumentRefreshProvider } from './components/refresh'
-import type { RelatedDocument } from './components/related'
-import { loadRelated } from './components/related'
 import { ResetDialog } from './components/reset-dialog'
 import type { ResetScope } from './components/reset-dialog'
 import { TrailerTable } from './components/trailer-table'
 import { TruckTable } from './components/truck-table'
+import type { EditorData } from './hooks/use-editor-session'
+import { useEditorSession } from './hooks/use-editor-session'
+import { useEditorTexts } from './hooks/use-editor-texts'
 import { texts } from './texts'
+import {
+	DEFAULT_EPF_SCOPE,
+	DEFAULT_RESET_SCOPE,
+	SAVE_MODAL_MIN_MS,
+	fileName,
+	menuLabel,
+	toMessage
+} from './utilities'
 import './editor.scss'
-
-/** Загруженный редактор. */
-interface EditorData {
-	/** Документ трака. */
-	session: DocumentSession
-
-	/** Модель трака. */
-	truck: Truck
-
-	/** Открытые связанные документы. */
-	related: RelatedDocument[]
-
-	/** Открытые аддоны. */
-	addons: AddonDocument[]
-}
-
-/** Минимальное время показа окна сохранения: короткая запись не должна мигать. */
-const SAVE_MODAL_MIN_MS = 500
-
-/** По умолчанию в диалоге сброса включены все области. */
-const DEFAULT_RESET_SCOPE: ResetScope = {
-	main: true,
-	related: true,
-	addons: true,
-	actions: true
-}
-
-/** По умолчанию в диалоге состава `.epf` включены все разделы. */
-const DEFAULT_EPF_SCOPE: EpfScope = {
-	main: true,
-	related: true,
-	addons: true,
-	actions: true
-}
 
 /** Параметры страницы редактора. */
 export interface EditorPageProps {
@@ -125,15 +95,16 @@ export function EditorPage({
 	onSaved
 }: EditorPageProps) {
 	const { message, modal } = App.useApp()
+	// Сессии — мутабельные объекты: zustand хранит только счётчик версии,
+	// подписка сессии увеличивает его, и страница перерисовывается.
+	useEditorStore(state => state.version)
 	const config = useConfig()
 	const { readOnly, reportChanged } = useArchiveGuard()
 	const operations = LOCALES[config.lang].operations
 	const epfTexts = LOCALES[config.lang].epf
 	const externalTexts = LOCALES[config.lang].editor.externalChange
 	const saveProgress = useOperationProgress(['saveDocuments'])
-	const [data, setData] = useState<EditorData | null>(null)
 	const [menuOpen, setMenuOpen] = useState(false)
-	const [error, setError] = useState<string | null>(null)
 	const [busy, setBusy] = useState(false)
 	const [saving, setSaving] = useState(false)
 	const [external, setExternal] = useState<{ files: ExternalChangeFile[], paths: string[] } | null>(null)
@@ -144,259 +115,56 @@ export function EditorPage({
 	// Файлы, изменения которых пользователь решил не перечитывать: события watcher
 	// по ним игнорируются до сохранения, перечитывания или закрытия редактора.
 	const [ignoredPaths, setIgnoredPaths] = useState<Set<string>>(() => new Set())
-	const [gameTexts, setGameTexts] = useState<GameTexts | null>(null)
 	const [defaults, setDefaults] = useState<DefaultsStore>({})
-	// Скрытые аддоны: открыты только для сброса, в группе «Содержимое аддонов» их нет.
-	const [hiddenAddons, setHiddenAddonsState] = useState<DocumentSession[]>([])
-	// Документы, изменённые импортом `.epf`, но не показанные в таблице: аддоны
-	// и связанные файлы, которые пользователь не открывал. Входят в `sessions`,
-	// поэтому участвуют в `dirty`, сохранении и закрытии редактора.
-	const [hiddenImports, setHiddenImportsState] = useState<DocumentSession[]>([])
 	const [resetOpen, setResetOpen] = useState(false)
 	const [resetScope, setResetScope] = useState<ResetScope>({ ...DEFAULT_RESET_SCOPE })
 	const [resetBusy, setResetBusy] = useState(false)
 	const [epfAction, setEpfAction] = useState<'import' | 'export' | null>(null)
 	const [epfScope, setEpfScope] = useState<EpfScope>({ ...DEFAULT_EPF_SCOPE })
-	const [, forceRender] = useReducer((value: number) => value + 1, 0)
-	const opening = useRef(new Set<string>())
-	// Актуальная модель для обработчиков: подписки не пересоздаются на каждую правку.
-	const dataRef = useRef<EditorData | null>(null)
-	// Скрытые сессии нужны эффектам закрытия: смена документа и выход из редактора.
-	const hiddenRef = useRef<DocumentSession[]>([])
-	const hiddenImportsRef = useRef<DocumentSession[]>([])
 	// Метка «изменён» снята после полного сброса: после сохранения снимаем повторно.
 	const pendingUnmark = useRef<{ name: string, revision: number } | null>(null)
-	const identity = `${kind}:${name}:${modName ?? ''}`
-	const identityRef = useRef(identity)
-	const sessions = data
-		? [
-			data.session,
-			...data.related.map(item => item.session),
-			...data.addons.map(item => item.session),
-			...hiddenAddons,
-			...hiddenImports
-		]
-		: [...hiddenAddons, ...hiddenImports]
 
-	/** Закрывает открытые документы, которых нет в показанной модели. */
-	function closeUnused(opened: DocumentSession[]): void {
-		const current = dataRef.current
-		const shown = new Set(current
-			? [
-				current.session,
-				...current.related.map(item => item.session),
-				...current.addons.map(item => item.session)
-			].map(session => session.docId)
-			: [])
-
-		for (const session of opened) {
-			if (shown.has(session.docId)) {
-				continue
-			}
-
-			void session.close(true).catch(() => false)
-		}
-	}
-
-	/** Запоминает скрытые аддоны. */
-	function setHiddenAddons(opened: DocumentSession[]): void {
-		setHiddenAddonsState(opened)
-	}
-
-	/** Закрывает скрытые аддоны, не записывая файлы, и очищает список. */
-	async function closeHiddenAddons(): Promise<void> {
-		const opened = hiddenAddons
-
-		setHiddenAddons([])
-		await Promise.all(opened.map(session => session.close(true).catch(() => false)))
-	}
-
-	/** Закрывает скрытые после импорта документы, не записывая файлы. */
-	async function closeHiddenImports(): Promise<void> {
-		const opened = hiddenImports
-
-		setHiddenImportsState([])
-		await Promise.all(opened.map(session => session.close(true).catch(() => false)))
-	}
-
-	// Закрытие и смена документа выполняются в эффектах: им нужен актуальный список.
-	useEffect(() => {
-		hiddenRef.current = hiddenAddons
-	}, [hiddenAddons])
-
-	useEffect(() => {
-		hiddenImportsRef.current = hiddenImports
-	}, [hiddenImports])
-
-	useEffect(() => {
-		let cancelled = false
-		const sameTruck = identityRef.current === identity
-
-		identityRef.current = identity
-
-		// Прежний документ: скрытые аддоны иначе остались бы в реестре Rust без окна.
-		for (const session of hiddenRef.current) {
-			void session.close(true).catch(() => false)
-		}
-
-		for (const session of hiddenImportsRef.current) {
-			void session.close(true).catch(() => false)
-		}
-
-		hiddenRef.current = []
-		hiddenImportsRef.current = []
-		// Смена документа: скрытые сессии закрываются, их состояние сбрасывается.
-		// oxlint-disable-next-line react/set-state-in-effect
-		setHiddenAddonsState([])
-		// oxlint-disable-next-line react/set-state-in-effect
-		setHiddenImportsState([])
+	/** Смена документа: состояние диалогов прежнего документа не действует. */
+	const onDocumentChange = useCallback(() => {
 		pendingUnmark.current = null
 		setResetOpen(false)
-
-		void (async () => {
-			let session: DocumentSession | null = null
-			let opened: DocumentSession[] = []
-
-			try {
-				const current = await Session.open(kind, name, client, modName)
-
-				session = current
-
-				const truck = await current.readTruck()
-				const related = await loadRelated(client, truck, current.modName)
-
-				opened = [current, ...related.map(item => item.session)]
-
-				if (cancelled) {
-					closeUnused(opened)
-
-					return
-				}
-
-				// Другой документ: решения по прежнему изменению больше не действуют.
-				setIgnoredPaths(new Set())
-				setExternal(null)
-				setExternalDirty(false)
-				setData(previous => ({
-					session: current,
-					truck,
-					related,
-					addons: sameTruck ? previous?.addons ?? [] : []
-				}))
-				setError(null)
-			} catch (reason) {
-				// Открытый, но не показанный документ иначе остался бы в Rust.
-				closeUnused(opened.length > 0 ? opened : session ? [session] : [])
-
-				if (!cancelled) {
-					setData(null)
-					setError(toMessage(reason))
-				}
-			}
-		})()
-
-		return () => {
-			cancelled = true
-		}
-	}, [client, identity, kind, modName, name])
-
-	useEffect(() => {
-		const opened = data
-			? [
-				data.session,
-				...data.related.map(item => item.session),
-				...data.addons.map(item => item.session),
-				...hiddenAddons,
-				...hiddenImports
-			]
-			: [...hiddenAddons, ...hiddenImports]
-		const unsubscribers = opened.map(session => session.subscribe(forceRender))
-
-		return () => {
-			for (const unsubscribe of unsubscribers) {
-				unsubscribe()
-			}
-		}
-	}, [data, hiddenAddons, hiddenImports])
-
-	// Закрытие редактора: скрытые аддоны закрываются без записи файлов.
-	useEffect(() => () => {
-		for (const session of hiddenRef.current) {
-			void session.close(true).catch(() => false)
-		}
-
-		for (const session of hiddenImportsRef.current) {
-			void session.close(true).catch(() => false)
-		}
-
-		hiddenRef.current = []
-		hiddenImportsRef.current = []
 	}, [])
 
-	const watchKey = data
-		? [
-			data.session.path,
-			...data.related.map(item => item.session.path),
-			...data.addons.map(item => item.session.path)
-		].join('\u0000')
-		: ''
-
-	/** Перечитывает указанные файлы и обновляет показанные модели. */
-	const reloadPaths = useCallback(async (current: EditorData, changed: string[]) => {
-		// Пути сравниваются по ключу: у события watcher слэши обратные, а у документа
-		// из Rust — как в записи zip, поэтому строки не совпадают буквально.
-		const keys = new Set(changed.map(pathKey))
-
-		if (keys.has(pathKey(current.session.path))) {
-			await current.session.reset()
-
-			const truck = await current.session.readTruck()
-
-			setData(previous => previous ? { ...previous, truck } : previous)
-		}
-
-		for (const item of current.related) {
-			if (!keys.has(pathKey(item.session.path))) {
-				continue
-			}
-
-			await item.session.reset()
-
-			const updated = await reloadRelated(item)
-
-			setData(previous => previous
-				? {
-					...previous,
-					related: previous.related.map(doc => doc.session.docId === updated.session.docId
-						? updated
-						: doc)
-				}
-				: previous)
-		}
-
-		for (const item of current.addons) {
-			if (!keys.has(pathKey(item.session.path))) {
-				continue
-			}
-
-			await item.session.reset()
-
-			const model = await item.session.readAddon()
-
-			setData(previous => previous
-				? {
-					...previous,
-					addons: previous.addons.map(doc => doc.session.docId === item.session.docId
-						? { ...doc, model }
-						: doc)
-				}
-				: previous)
-		}
+	/** Документ открыт: решения по внешним изменениям прежнего файла не действуют. */
+	const onDocumentOpened = useCallback(() => {
+		setIgnoredPaths(new Set())
+		setExternal(null)
+		setExternalDirty(false)
 	}, [])
 
-	useEffect(() => {
-		dataRef.current = data
-	}, [data])
+	const {
+		data,
+		error,
+		sessions,
+		hiddenAddons,
+		watchKey,
+		getData,
+		setHiddenAddons,
+		addHiddenImports,
+		closeHiddenAddons,
+		closeHiddenImports,
+		closeAll,
+		reloadPaths,
+		openAddon,
+		refreshDocument,
+		refreshAll,
+		refreshTruck
+	} = useEditorSession({
+		name,
+		kind,
+		modName,
+		client,
+		message,
+		onDocumentChange,
+		onDocumentOpened
+	})
+
+	const { gameTexts, title } = useEditorTexts(loadTexts, data, name)
 
 	// Файлы могли изменить во внешнем редакторе: перечитываем модели без потери окна.
 	// Свои записи сюда не доходят: Rust отбрасывает их по содержимому (CRC32+размер),
@@ -411,7 +179,7 @@ export function EditorPage({
 		let disposed = false
 
 		async function refresh(changed: string[]) {
-			const current = dataRef.current
+			const current = getData()
 
 			if (!current) {
 				return
@@ -477,7 +245,7 @@ export function EditorPage({
 			disposed = true
 			stop?.()
 		}
-	}, [client, ignoredPaths, message, reloadPaths, watchKey])
+	}, [client, getData, ignoredPaths, message, reloadPaths, watchKey])
 
 	// Значения по умолчанию нужны для подсказок и сброса отдельных полей.
 	useEffect(() => {
@@ -513,216 +281,7 @@ export function EditorPage({
 		}
 	}, [data])
 
-	useEffect(() => {
-		let cancelled = false
-
-		void (async () => {
-			try {
-				const value = await loadTexts()
-
-				if (!cancelled) {
-					setGameTexts(value)
-				}
-			} catch {
-				// Переводы не обязательны: без них остаются ключи и имена файлов.
-			}
-		})()
-
-		return () => {
-			cancelled = true
-		}
-	}, [loadTexts])
-
 	const dirty = externalDirty || sessions.some(session => session.dirty)
-	const title = getTitle(data, name, gameTexts)
-
-	/** Открывает аддон трака; повторный выбор возвращает уже открытый. */
-	async function openAddon(addon: AddonFile) {
-		if (!data || data.addons.some(item => item.addon.path === addon.path)) {
-			return
-		}
-
-		if (opening.current.has(addon.path)) {
-			return
-		}
-
-		// Аддон уже изменён импортом `.epf`: сессия скрытая, переносим её в таблицу.
-		const imported = hiddenImports.find(session => session.path === addon.path)
-
-		if (imported) {
-			opening.current.add(addon.path)
-
-			try {
-				const model = await imported.readAddon()
-
-				setHiddenImportsState(hiddenImports.filter(session => session !== imported))
-				setData(previous => {
-					if (!previous || previous.addons.some(item => item.addon.path === addon.path)) {
-						return previous
-					}
-
-					return {
-						...previous,
-						addons: [...previous.addons, { addon, session: imported, model }]
-					}
-				})
-			} catch (reason) {
-				message.error(toMessage(reason))
-			} finally {
-				opening.current.delete(addon.path)
-			}
-
-			return
-		}
-
-		// Скрыто сброшенный аддон уже открыт: переносим сессию без второго openAt.
-		const hidden = hiddenAddons.find(session => session.path === addon.path)
-
-		if (hidden) {
-			opening.current.add(addon.path)
-
-			try {
-				const model = await hidden.readAddon()
-
-				setHiddenAddons(hiddenAddons.filter(session => session !== hidden))
-				setData(previous => {
-					if (!previous || previous.addons.some(item => item.addon.path === addon.path)) {
-						return previous
-					}
-
-					return {
-						...previous,
-						addons: [...previous.addons, { addon, session: hidden, model }]
-					}
-				})
-			} catch (reason) {
-				message.error(toMessage(reason))
-			} finally {
-				opening.current.delete(addon.path)
-			}
-
-			return
-		}
-
-		opening.current.add(addon.path)
-
-		try {
-			const session = await Session.openAt(addon.path, client)
-			const model = await session.readAddon()
-
-			setData(previous => {
-				if (!previous || previous.addons.some(item => item.addon.path === addon.path)) {
-					return previous
-				}
-
-				return {
-					...previous,
-					addons: [...previous.addons, { addon, session, model }]
-				}
-			})
-		} finally {
-			opening.current.delete(addon.path)
-		}
-	}
-
-	/** Перечитывает модель открытого аддона после правки его дерева. */
-	const refreshAddon = useCallback(async (doc: AddonDocument): Promise<TruckAddon | null> => {
-		const model = await doc.session.readAddon()
-
-		setData(previous => previous
-			? {
-				...previous,
-				addons: previous.addons.map(item => item.session.docId === doc.session.docId
-					? { ...item, model }
-					: item)
-			}
-			: previous)
-
-		return model
-	}, [])
-
-	/** Перечитывает модель затронутого документа: только его, без диска. */
-	const refreshDocument = useCallback(async (docId: string) => {
-		if (!data) {
-			return
-		}
-
-		const current = data
-
-		if (current.session.docId === docId) {
-			const truck = await current.session.readTruck()
-
-			setData(previous => previous ? { ...previous, truck } : previous)
-
-			return
-		}
-
-		const related = current.related.find(item => item.session.docId === docId)
-
-		if (related) {
-			const updated = await reloadRelated(related)
-
-			setData(previous => previous
-				? {
-					...previous,
-					related: previous.related.map(item => item.session.docId === docId
-						? updated
-						: item)
-				}
-				: previous)
-
-			return
-		}
-
-		const addon = current.addons.find(item => item.session.docId === docId)
-
-		if (addon) {
-			await refreshAddon(addon)
-		}
-	}, [data, refreshAddon])
-
-	/** Перечитывает модели всех открытых документов после сброса и импорта `.epf`. */
-	const refreshAll = useCallback(async () => {
-		if (!data) {
-			return
-		}
-
-		const current = data
-
-		const truck = await current.session.readTruck()
-		const related = await Promise.all(current.related.map(reloadRelated))
-		const addons = await Promise.all(current.addons.map(async item => ({
-			...item,
-			model: await item.session.readAddon()
-		})))
-
-		setData(previous => {
-			if (!previous) {
-				return previous
-			}
-
-			const relatedByDoc = new Map(related.map(item => [item.session.docId, item]))
-			const addonsByDoc = new Map(addons.map(item => [item.session.docId, item]))
-
-			return {
-				...previous,
-				truck,
-				related: previous.related.map(item => relatedByDoc.get(item.session.docId) ?? item),
-				addons: previous.addons.map(item => addonsByDoc.get(item.session.docId) ?? item)
-			}
-		})
-	}, [data])
-
-	/** Перечитывает модель трака после действия с аддонами. */
-	async function refreshTruck() {
-		if (!data) {
-			return
-		}
-
-		const truck = await data.session.readTruck()
-
-		setData(previous => previous ? { ...previous, truck } : previous)
-	}
 
 	async function save() {
 		// Клик по сохранению в режиме чтения снова показывает окно, а не пишет файлы.
@@ -800,7 +359,6 @@ export function EditorPage({
 
 		setBusy(false)
 		setSaving(false)
-		forceRender()
 	}
 
 	/** Экспортирует параметры трака в файл `.epf`. */
@@ -891,10 +449,7 @@ export function EditorPage({
 			}
 
 			if (added.length > 0) {
-				setHiddenImportsState(current => [
-					...current,
-					...added.filter(session => !current.some(item => item.docId === session.docId))
-				])
+				addHiddenImports(added)
 			}
 
 			await refreshAll()
@@ -923,7 +478,6 @@ export function EditorPage({
 		}
 
 		setBusy(false)
-		forceRender()
 	}
 
 	/** Открывает диалог состава `.epf` перед системным диалогом файла. */
@@ -970,7 +524,7 @@ export function EditorPage({
 	/** Перечитывает изменённые файлы с диска: несохранённые правки теряются. */
 	function reloadExternal() {
 		const paths = external?.paths ?? []
-		const current = dataRef.current
+		const current = getData()
 
 		setExternal(null)
 
@@ -987,9 +541,7 @@ export function EditorPage({
 	async function close() {
 		setIgnoredPaths(new Set())
 		setExternal(null)
-		await Promise.all(sessions.map(async session => session.close(true).catch(() => false)))
-		setHiddenAddons([])
-		setHiddenImportsState([])
+		await closeAll()
 		pendingUnmark.current = null
 		onBack()
 	}
@@ -1421,47 +973,6 @@ export function EditorPage({
 	)
 }
 
-/** Пункт меню с иконкой справа, как в 1.4.0. */
-function menuLabel(text: string, icon: ReactNode) {
-	return (
-		<span className="editor-menu-item">
-			<span>{text}</span>
-			{icon}
-		</span>
-	)
-}
-
-/** Имя файла с расширением. */
-function fileName(path: string): string {
-	return path.split(/[\\/]/).pop() ?? path
-}
-
-/** Перечитывает модель связанного документа после изменения файла. */
-async function reloadRelated(doc: RelatedDocument): Promise<RelatedDocument> {
-	switch (doc.kind) {
-		case 'engines':
-			return { ...doc, models: await doc.session.readEngines() }
-		case 'gearboxes':
-			return { ...doc, models: await doc.session.readGearboxes() }
-		case 'suspensions':
-			return { ...doc, models: await doc.session.readSuspensions() }
-		case 'winches':
-			return { ...doc, models: await doc.session.readWinches() }
-		case 'wheels':
-			return { ...doc, model: await doc.session.readWheels() }
-	}
-}
-
-/** Заголовок редактора: перевод имени из UI-блока, ключ или имя файла. */
-function getTitle(data: EditorData | null, name: string, texts: GameTexts | null): string {
-	const uiDesc = data?.truck.gameData?.uiDesc
-	const uiName = uiDesc?.defaultRegion?.uiName ?? uiDesc?.uiName
-	const key = uiName ? uiName.value ?? uiName.defaultValue : null
-
-	return translate(texts, key, data?.session.modName)
-		?? (key ? String(key) : prettyString(name).toUpperCase())
-}
-
 /** Раскладывает плоский список значений в карту selector → имя → значение. */
 function toDefaultsStore(values: DefaultValue[]): DocumentDefaults {
 	const store: DocumentDefaults = {}
@@ -1474,9 +985,4 @@ function toDefaultsStore(values: DefaultValue[]): DocumentDefaults {
 	}
 
 	return store
-}
-
-/** Текст ошибки. */
-function toMessage(reason: unknown): string {
-	return reason instanceof Error ? reason.message : String(reason)
 }

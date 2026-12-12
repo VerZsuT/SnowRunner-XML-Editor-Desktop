@@ -129,6 +129,22 @@ async function openRelated(
 	}
 }
 
+/** Перечитывает модель связанного документа после изменения файла. */
+export async function reloadRelated(doc: RelatedDocument): Promise<RelatedDocument> {
+	switch (doc.kind) {
+		case 'engines':
+			return { ...doc, models: await doc.session.readEngines() }
+		case 'gearboxes':
+			return { ...doc, models: await doc.session.readGearboxes() }
+		case 'suspensions':
+			return { ...doc, models: await doc.session.readSuspensions() }
+		case 'winches':
+			return { ...doc, models: await doc.session.readWinches() }
+		case 'wheels':
+			return { ...doc, model: await doc.session.readWheels() }
+	}
+}
+
 /** Документы определённого вида. */
 function ofKind<K extends RelatedKind>(
 	documents: RelatedDocument[],
