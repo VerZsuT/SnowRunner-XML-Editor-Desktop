@@ -1,51 +1,76 @@
-# SnowRunner XML Editor Desktop (EN)
+<p align="center">
+  <img src="docs/images/logo.png" width="112" height="112" alt="SnowRunner XML Editor">
+</p>
 
-This program allows you to edit the XML files of the SnowRunner game by editing the visual parameter table.  
-The editor unpacks the necessary files from _initial.pak_ to a temporary folder and works with them through the UI. When saving, changes are made to the archive.  
-Everything works using **Rust**, **Tauri**, **Vite**, **React**, **Typescript**.
+<h1 align="center">SnowRunner XML Editor</h1>
 
-The editor has the following functionality:
+<p align="center">
+  A visual editor for SnowRunner XML files: truck, trailer and addon parameters as a table,<br>
+  no hand-editing XML. Reset to game values, import and export, mods and MCP for AI agents.
+</p>
 
-- _update_
-- _reset the program and parameters_
-- _import / export settings and parameters_
-- _editing XML_
+<p align="center">
+  <a href="https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/releases/latest">
+    <img src="https://img.shields.io/github/v/release/VerZsuT/SnowRunner-XML-Editor-Desktop?style=flat-square&label=release" alt="Latest release">
+  </a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011%20x64-0078d4?style=flat-square&logo=windows&logoColor=white" alt="Windows 10 and 11 x64">
+  <img src="https://img.shields.io/badge/license-MIT-2ea44f?style=flat-square" alt="MIT license">
+  <a href="https://tauri.app"><img src="https://img.shields.io/badge/Tauri-v2-24c8db?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2"></a>
+</p>
+
+![Truck list](docs/images/list.jpg)
+
+## What it is
+
+The editor unpacks the needed files from `initial.pak` into a temporary folder, shows their
+parameters as a table and rebuilds the archive on save. Since 2.0.0 it runs on Tauri (Rust) and
+React: the installer is about 7.5 MB and WinRAR is no longer needed.
+
+- **Parameters as a table.** Engines, gearboxes, suspensions, wheels, winches, fuel, unlock,
+  addon contents and actions (cranes, trailers), with labels and values in Russian, English,
+  German and Chinese.
+- **Import, export and reset.** One truck or all of them into `.epf`; reset a field, a group or
+  a whole file to game values.
+- **Game updates.** After `initial.pak` is replaced the editor finds its edits and restores the
+  parameters: keep “mine” or the game's values, with a preview and cancellation.
+- **Mods.** Custom `.pak` files, images and translations; sync, favourites and an edited marker.
+- **Data safety.** Backups, archive integrity checks and atomic writes; the game must be closed,
+  otherwise saving refuses instead of corrupting the archive.
+- **MCP for AI agents.** An agent finds a file by human words, reads and edits parameters through
+  the core, and saving rebuilds the archive the usual way.
+
+![Parameter table](docs/images/editor.jpg)
 
 ## Installation
 
-There are two versions in the releases:
+| Build | File | Data |
+|---|---|---|
+| Installer (recommended) | `SnowRunnerXMLEditor.exe` | `%APPDATA%\SnowRunner XML Editor` |
+| Portable | `SnowRunnerXMLEditor.zip` | the `data` folder next to the `.exe` when `portable.txt` is present |
 
-- _installer_. Installs the program into the system (.exe).
-- _archive_. The portable version of the program (.zip).
+Download from the [latest release](https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/releases/latest)
+or the [download page](https://verzsut.github.io/SnowRunner-XML-Editor-Desktop/). Windows 10 or 11
+(x64) and WebView2 are required: it ships with Windows 11, while the Windows 10 installer fetches
+it when there is internet access. No administrator rights are needed.
 
-The program runs on Tauri (Rust) since version 2.0.0. Windows 10 or 11 (x64) and WebView2 are required: it is already installed on Windows 11, while on Windows 10 the installer fetches it when there is internet access.
+### Upgrading from 1.4.0
 
-The versions differ in the installation method and the data location: the installed build keeps data in `%APPDATA%`, the portable one — in `data` next to the `.exe`.
+- On first launch 2.0.0 finds an installed or portable 1.4.0 and offers to transfer the data with
+  a preview: the game path, favourites, edited files, mods and backups.
+- The installer does not transfer 1.4.0 data. For portable 1.4.0 the release includes a
+  transitional `SnowRunnerXMLEditor.rar`, which the old updater downloads by itself.
+- Do not run the 1.4.0 uninstaller before the transfer: it removes `resources` together with the
+  data. Transfer first, uninstall later.
 
-### Where the data is stored
+## AI agents (MCP)
 
-- The installed version keeps settings, backups and temporary folders in `%APPDATA%\SnowRunner XML Editor` and does not require administrator rights at startup.
-- The portable version keeps data in the `data` folder next to the `.exe` when the `portable.txt` marker is present (it is included in the portable archive). Without the marker, data is written to `%APPDATA%`.
-- When the data mode changes, json files are copied to the new folder without overwriting existing ones; temporary files and backups are not transferred.
+The editor can act as an MCP server: Claude Desktop, Cursor, VS Code, Codex and other clients find
+a file by human words (“ank”, “fuel tank”, “torque”) and read or edit parameters through the editor
+core. A single match is used; several matches give `ambiguous` and the agent must ask the user.
+Writing with an approximate name is never allowed.
 
-## How to use
-
-You can read about how to use the program in the [guide at the link](https://snowrunner.mod.io/guides/snowrunner-xml-editor).
-
-## AI agents
-
-The editor can act as an MCP server: an AI agent (Claude Desktop, Cursor, VS Code, Codex
-or any other MCP client) finds files by the words the user says, reads and edits parameters
-through the editor core, and saving rebuilds the archive the usual way. The agent does not
-need to unpack the archive or guess field names.
-
-**How to enable.** Settings → “MCP server for AI agents” → restart the program. Then
-**AI → AI mode**: it shows the status, the exe path and the “Copy configuration” button.
-While the checkbox is off, the program has no MCP surface at all. If the editor is closed,
-the first MCP tool call starts it and waits for the channel.
-
-One client configuration (Claude Desktop, Cursor and other `mcpServers` clients) — the
-ready JSON with the exe path is on the AI screen:
+Enable it in **Settings → “MCP server for AI agents”**, restart, then open **AI → AI mode**: it
+shows the status, the exe path and a ready client configuration.
 
 ```json
 {
@@ -58,90 +83,56 @@ ready JSON with the exe path is on the AI screen:
 }
 ```
 
-**What the agent can do.** Read truck and trailer lists, linked files, sockets, fields and
-the full document XML; without permission it can only read. Writing is enabled by a human:
-the “Enter AI mode” button creates an archive backup and blocks the UI while the agent edits
-files. Writing arbitrary `initial.pak` entries (`_templates`, `strings_*.str`) needs a
-separate confirmation with a preview. One button exits the mode; unsaved edits can be saved
-or discarded.
+Writing is enabled by a human: “Enter AI mode” creates an archive backup and blocks the UI while
+the agent edits files. Every edit returns `docId`, `revision`, `changed`, `hash`, `before`/`after`
+and the next-step hint instead of an empty `{ok: true}`.
 
-**What the agent gets back.** Every edit returns the document address, `changed`,
-`revision` and `hash` of the new state, `before`/`after`, and `unsaved` with a
-`next: "sxmle_save"` hint. An error carries `code`, an English `message`, `hint` and, where
-relevant, `valid`/`current`/`expected`. There are no empty `{ok: true}` results: the agent
-never has to guess what happened.
-
-**How the agent finds a file from human words.** The user says “ank”, “fuel tank”,
-“torque” — the agent calls `sxmle_search` plus the name resolver: the search covers
-technical names, localized titles in every language and transliteration. A single match is
-used; several matches give `ambiguous` and the agent must ask the user instead of guessing.
-Writing with an approximate name is never allowed. For documentation the agent calls
-`sxmle_guide_topics` → `sxmle_guide {id}` (the official guide plus API chapters), and
-`sxmle_guide_search` searches the text.
-
-Security and residual risks — [docs/security.md](docs/security.md). User-facing details —
-the [“AI agents” page](https://verzsut.github.io/SnowRunner-XML-Editor-Desktop/ai-agents.html).
+Details — the [“AI agents” page](https://verzsut.github.io/SnowRunner-XML-Editor-Desktop/ai-agents.html);
+security and residual risks — [docs/security.md](docs/security.md).
 
 ## Development
 
-_NodeJS and Rust (stable) are required._
+Node.js 24+ and Rust (stable) are required.
 
-Install dependencies:
-
-```cmd
-npm i
+```powershell
+npm i                 # dependencies
+npm run tauri:dev     # development build
+npm run tauri:build   # NSIS installer
 ```
 
-To run the application in development mode:
+Checks: `npm run check`, `npm run lint`, `npm test`, then `cargo test`, `cargo clippy` and
+`cargo fmt` with `--manifest-path src-tauri/Cargo.toml`. zustand keeps only interface state; game
+data, documents and configuration live in the Rust core.
 
-```cmd
-npm run tauri:dev
-```
-
-To build the installer:
-
-```cmd
-npm run tauri:build
-```
-
-The NSIS installer appears in `src-tauri/target/release/bundle/nsis`.  
-zustand keeps only interface state; game data, documents and configuration live in the Rust core.
-
-Developer documentation — [docs/README.md](docs/README.md).
-
-Project directories:
+<details>
+<summary>Project structure</summary>
 
 ```text
-/src:               the main resources of the program.
-   /images:          graphic resources.
-      /icons             other images.
-      /trailers          pictures of trailers.
-      /trucks            pictures of trucks.
-      favicon.ico        program icon.
-   /api               core commands and generated types.
-   /components        common components.
-   /pages             screens: lists, editor, first run.
-   /tests             tests.
-   /styles            global application styles.
-   /utilities:
-      /localization      interface localization.
-         /locales           language texts: ru (reference), en, de, ch.
-      /strings           string formatting.
-   app.tsx            root screen.
-   entry.tsx          application mount.
-   config.ts          interface configuration.
-   index.html         Vite entry point.
-   global.d.ts
-   tsconfig.json        main TS configuration.
-/src-tauri:           the Rust core.
-   /crates/domain        XML, game models.
-   /crates/storage       files, ZIP, atomic writes.
-   /crates/app           documents, archive, mods, configuration, updates, reset.
-   /src                  Tauri commands.
-   tauri.conf.json       window, build, installer.
+/src                     interface (React + antd)
+   /api                   core commands and generated types
+   /components            shared components
+   /images                game images and icons
+   /pages                 screens: lists, editor, setup, AI
+   /styles                global styles
+   /tests                 tests (Vitest + Testing Library)
+   /utilities             localization and string formatting
+/src-tauri               core (Rust + Tauri)
+   /crates/domain         XML and game models
+   /crates/storage        files, ZIP, atomic writes
+   /crates/app            documents, archive, mods, configuration, updates
+   /src                   Tauri commands
+   tauri.conf.json        window, build, installer
 ```
 
-## Pictures
+</details>
 
-![list of cars](https://thumb.modcdn.io/mods/71c4/3056663/thumb_1020x2000/screenshot2024-03-04131955.png)
-![parameters table](https://thumb.modcdn.io/mods/71c4/3056663/thumb_1020x2000/screenshot2024-03-04132039.png)
+## Documentation
+
+- [docs/README.md](docs/README.md) — developer documentation map.
+- [docs/changelog.md](docs/changelog.md) — changes by version.
+- [docs/limits.md](docs/limits.md) — known limitations.
+- [site/](site/) — download page and the AI agents page.
+
+## License
+
+[MIT](LICENSE).
