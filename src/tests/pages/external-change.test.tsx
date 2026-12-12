@@ -5,6 +5,7 @@ import { EditorPage } from '@/pages/editor'
 import type { ExternalChangeFile } from '@/pages/editor/components/external-change'
 import { ExternalChangeDialog } from '@/pages/editor/components/external-change'
 import { field } from '@/tests/fixtures/editor'
+import { waitSaveFinished } from '@/tests/fixtures/save'
 import { Lang, LOCALES } from '@/utilities/localization'
 import { App as AntApp } from 'antd'
 import { act, render, screen, waitFor } from '@testing-library/react'
@@ -217,6 +218,8 @@ describe('EditorPage: внешнее изменение', () => {
 
 		// Правок в памяти нет, поэтому документы не пишутся: force пересобирает архив.
 		await waitFor(() => expect(handle.client.saveAll).toHaveBeenCalledWith(true))
+
+		await waitSaveFinished()
 	})
 
 	it('подхватывает внешнюю правку, пришедшую во время сохранения', async () => {
@@ -240,6 +243,8 @@ describe('EditorPage: внешнее изменение', () => {
 		await waitFor(() => expect(handle.client.reset).toHaveBeenCalledTimes(2))
 
 		await act(async () => finish?.([]))
+
+		await waitSaveFinished()
 	})
 
 	// Свою запись Rust отбрасывает по содержимому (CRC32 + размер, см.
@@ -271,6 +276,8 @@ describe('EditorPage: внешнее изменение', () => {
 
 		await waitFor(() => expect(handle.client.reset).toHaveBeenCalledTimes(2))
 		expect(screen.queryByText('Файл изменён вне редактора')).not.toBeInTheDocument()
+
+		await waitSaveFinished()
 	})
 })
 

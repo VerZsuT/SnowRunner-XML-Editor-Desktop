@@ -147,7 +147,19 @@ export function useSaveFlow({
 	const saveProgress = useOperationProgress(['saveDocuments'])
 	// Метка «изменён» снята после полного сброса: после сохранения снимаем повторно.
 	const pendingUnmark = useRef<PendingUnmark | null>(null)
+	// Сценарий сохранения живёт дольше ответа команды: к моменту закрытия окна
+	// компонент может быть уже размонтирован (переход к списку, выход), и тогда
+	// обновлять состояние нельзя.
+	const mounted = useRef(true)
 	const docId = data?.session.docId ?? null
+
+	useEffect(() => {
+		mounted.current = true
+
+		return () => {
+			mounted.current = false
+		}
+	}, [])
 
 	// Смена документа: метка прежнего файла больше не действует.
 	useEffect(() => {
@@ -236,6 +248,10 @@ export function useSaveFlow({
 
 		// Короткая запись не должна мигать окном: сообщение уже показано.
 		await waitMinimum(started, SAVE_MODAL_MIN_MS)
+
+		if (!mounted.current) {
+			return
+		}
 
 		setBusy(false)
 		setSaving(false)

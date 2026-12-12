@@ -13,6 +13,7 @@ import {
 	field,
 	gameTexts
 } from '@/tests/fixtures/editor'
+import { waitSaveFinished } from '@/tests/fixtures/save'
 import { App as AntApp } from 'antd'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -397,6 +398,8 @@ describe('все аддоны трака', () => {
 
 		await waitFor(() => expect(saveAll).toHaveBeenCalled())
 		expect(client.close).toHaveBeenCalledWith('doc-b', true)
+
+		await waitSaveFinished()
 	})
 
 	it('закрывает скрытую сессию при отказе от сохранения и не пишет файлы', async () => {

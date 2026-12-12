@@ -13,6 +13,7 @@ import {
 	truck,
 	truckWithEngines
 } from '@/tests/fixtures/editor'
+import { waitSaveFinished } from '@/tests/fixtures/save'
 import { open, save } from '@tauri-apps/plugin-dialog'
 import { App as AntApp } from 'antd'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -197,6 +198,8 @@ describe('EditorPage', () => {
 
 		await waitFor(() => expect(screen.queryByLabelText('unsaved')).not.toBeInTheDocument())
 		expect(saveAll).toHaveBeenCalledWith(true)
+
+		await waitSaveFinished()
 	})
 
 	it('показывает сборку архива во время сохранения', async () => {
@@ -399,6 +402,8 @@ describe('EditorPage', () => {
 
 		await waitFor(() => expect(document.saveAll).toHaveBeenCalledWith(true))
 		await waitFor(() => expect(document.close).toHaveBeenCalledWith('doc-addon', true))
+
+		await waitSaveFinished()
 
 		// Версия показанного документа обновлена: правка идёт с revision импорта.
 		await userEvent.click(await screen.findByRole('button', { name: 'Разблокировка' }))
@@ -705,6 +710,8 @@ describe('EditorPage', () => {
 
 		await waitFor(() => expect(mocks.unmarkEdited).toHaveBeenCalledTimes(2))
 		expect(mocks.unmarkEdited).toHaveBeenLastCalledWith('ank_mk38')
+
+		await waitSaveFinished()
 	})
 
 	it('не снимает метку повторно, если документ правили после сброса', async () => {
@@ -749,6 +756,8 @@ describe('EditorPage', () => {
 
 		await waitFor(() => expect(saveAll).toHaveBeenCalled())
 		expect(mocks.unmarkEdited).toHaveBeenCalledTimes(1)
+
+		await waitSaveFinished()
 	})
 
 	it('ошибка снятия метки не отменяет сброс', async () => {
