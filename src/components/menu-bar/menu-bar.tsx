@@ -37,7 +37,7 @@ const LINKS = {
 	youtube: 'https://youtube.com/playlist?list=PLDwd4yUwzS2VtWCpC9X6MXm47Kv_s_mq2',
 
 	/** Поддержка автора. */
-	donation: 'https://www.donationalerts.com/r/verzsut'
+	donation: 'https://boosty.to/verzsut/donate'
 }
 
 /** Ссылка на страницу документации для AI-агентов. */
