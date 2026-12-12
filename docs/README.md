@@ -59,8 +59,8 @@ SnowRunner XML Editor Desktop — десктопный редактор XML-фа
 ## Границы
 
 * [site/](../site/) — статический сайт для GitHub Pages (страница загрузки и `version-info.json`).
-  Источник GitHub Pages должен указывать на ветку и каталог `/site`,
-  иначе страница загрузки и проверка обновлений будут отдавать 404.
+  Публикуется workflow `.github/workflows/pages.yml` (Source: GitHub Actions), потому что
+  Pages из ветки отдаёт только корень или `/docs`.
 * [docs/](.) — только документация разработчика. После переключения GitHub Pages на `site/` не публикуется как сайт.
 
 ## Устаревшие следы

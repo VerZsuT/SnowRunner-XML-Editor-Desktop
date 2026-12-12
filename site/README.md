@@ -17,22 +17,27 @@
 
 ## Публикация
 
-Сайт обслуживается GitHub Pages из каталога `site/` (раньше — `docs/`).
-В настройках репозитория: **Settings → Pages → Source: Deploy from a branch**,
-ветка `main`, каталог `/site`.
+Сайт публикуется workflow [`.github/workflows/pages.yml`](../.github/workflows/pages.yml)
+из каталога `site/`. В настройках репозитория: **Settings → Pages → Source: GitHub Actions**.
 
-Источник нужно переключить с `docs/` на `site/`, иначе старые URL вернут 404.
-Через GitHub CLI:
+Workflow запускается на push в `main`, когда меняются `site/` или сам workflow, и вручную
+через **Run workflow**. Перед выгрузкой `download.html` копируется в `index.html`, чтобы
+корень сайта открывал страницу загрузки. `docs/` — только документация разработчика и
+на сайт не попадает.
+
+GitHub Pages из ветки отдаёт только корень или `/docs`, произвольный каталог выбрать
+нельзя. Поэтому источник — Actions с артефактом `site/`, а не `main:/site`.
+Режим включается один раз через CLI:
 
 ```powershell
-gh api --method PUT repos/VerZsuT/SnowRunner-XML-Editor-Desktop/pages `
-  -f 'source[branch]=main' -f 'source[path]=/site'
+gh api --method PUT repos/VerZsuT/SnowRunner-XML-Editor-Desktop/pages -f build_type=workflow
 ```
 
 Проверка:
 
 ```powershell
-gh api repos/VerZsuT/SnowRunner-XML-Editor-Desktop/pages
+gh run list --workflow Pages --limit 3
+gh api repos/VerZsuT/SnowRunner-XML-Editor-Desktop/pages --jq '.status'
 Invoke-WebRequest https://verzsut.github.io/SnowRunner-XML-Editor-Desktop/version-info.json
 ```
 
@@ -46,8 +51,8 @@ Invoke-WebRequest https://verzsut.github.io/SnowRunner-XML-Editor-Desktop/versio
 }
 ```
 
-Сейчас в файле `1.4.0`: после публикации файлов 2.0.0 значение поднимается вместе
-со страницей загрузки.
+В файле — версия, до которой обновляются клиенты; её поднимают последним действием,
+после публикации файлов и проверки прямых ссылок.
 
 Приложение читает его по адресу
 `https://verzsut.github.io/SnowRunner-XML-Editor-Desktop/version-info.json`
@@ -65,7 +70,7 @@ Invoke-WebRequest https://verzsut.github.io/SnowRunner-XML-Editor-Desktop/versio
 ## Правила
 
 * После публикации файлов версия в `download.html` и теге релиза совпадает с `version-info.json`.
-  До публикации `version-info.json` остаётся прежним (сейчас `1.4.0`, страница показывает 2.0.0).
+  До публикации `version-info.json` остаётся прежним, а страница может показывать новую версию.
 * Не добавлять сюда скрипты сборки, зависимости и внешние CDN: Pages отдаёт статику.
 * Ссылки на файлы релиза — абсолютные URL GitHub Releases
   (`.../releases/download/<тег>/SnowRunnerXMLEditor.exe`), а не вычисляемые скриптом.

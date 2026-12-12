@@ -388,13 +388,22 @@ gh release view v2.0.0
 gh release upload v2.0.0 release/SnowRunnerXMLEditor.exe release/SnowRunnerXMLEditor.zip --clobber
 ```
 
-Источник GitHub Pages должен указывать на `site/`, а не на `docs/`
-(ветку подставьте свою; по умолчанию — `main`):
+GitHub Pages публикуется workflow `.github/workflows/pages.yml` из `site/`
+(**Settings → Pages → Source: GitHub Actions**). Режим включается один раз:
 
 ```powershell
-gh api --method PUT repos/VerZsuT/SnowRunner-XML-Editor-Desktop/pages `
-  -f 'source[branch]=main' -f 'source[path]=/site'
+gh api --method PUT repos/VerZsuT/SnowRunner-XML-Editor-Desktop/pages -f build_type=workflow
 ```
+
+Проверка:
+
+```powershell
+gh run list --workflow Pages --limit 3
+gh api repos/VerZsuT/SnowRunner-XML-Editor-Desktop/pages --jq '.status'
+Invoke-WebRequest https://verzsut.github.io/SnowRunner-XML-Editor-Desktop/version-info.json
+```
+
+`docs/` на сайт не публикуется.
 
 Порядок релиза: сначала файлы в GitHub Releases, затем `site/version-info.json` на новую версию.
 Иначе автообновление получит 404.
