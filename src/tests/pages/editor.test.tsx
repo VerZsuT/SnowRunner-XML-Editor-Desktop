@@ -269,8 +269,7 @@ function client(): DocumentClient {
 		readAddon: vi.fn(),
 		readDefaults: vi.fn(async () => []),
 		resetDefaults: vi.fn(),
-		setAttr: vi.fn(),
-		setText: vi.fn(),
+		setField: vi.fn(),
 		addElement: vi.fn(),
 		removeElement: vi.fn(),
 		moveElement: vi.fn(),
@@ -325,14 +324,14 @@ describe('EditorPage', () => {
 	})
 
 	it('сбрасывает группу из контекстного меню', async () => {
-		const setAttr = vi.fn(async () => ({
+		const setField = vi.fn(async () => ({
 			docId: 'doc-1',
 			revision: 1,
 			selector: '/Truck/GameData',
 			value: null,
 			dirty: true
 		}))
-		const document = { ...client(), setAttr } as unknown as DocumentClient
+		const document = { ...client(), setField } as unknown as DocumentClient
 
 		render(
 			<AntApp>
@@ -345,11 +344,11 @@ describe('EditorPage', () => {
 		fireEvent.contextMenu(screen.getByRole('button', { name: 'Разблокировка' }))
 		fireEvent.click(await screen.findByText('Сбросить "Разблокировка"'))
 
-		await waitFor(() => expect(setAttr).toHaveBeenCalledWith(
+		await waitFor(() => expect(setField).toHaveBeenCalledWith(
 			'doc-1',
 			expect.any(Number),
 			expect.objectContaining({ name: 'Price' }),
-			null
+			{ kind: 'null' }
 		))
 	})
 
@@ -389,7 +388,7 @@ describe('EditorPage', () => {
 		expect(screen.getByText('файл не найден')).toBeInTheDocument()
 	})
 	it('снимает отметку несохранённых правок после сохранения', async () => {
-		const setAttr = vi.fn(async () => ({
+		const setField = vi.fn(async () => ({
 			docId: 'doc-1',
 			revision: 1,
 			selector: '/Truck/GameData',
@@ -402,7 +401,7 @@ describe('EditorPage', () => {
 			bytes: 10,
 			revision: 2
 		}]))
-		const document = { ...client(), setAttr, saveAll } as unknown as DocumentClient
+		const document = { ...client(), setField, saveAll } as unknown as DocumentClient
 
 		render(
 			<AntApp>
@@ -415,7 +414,7 @@ describe('EditorPage', () => {
 		fireEvent.contextMenu(screen.getByRole('button', { name: 'Разблокировка' }))
 		fireEvent.click(await screen.findByText('Сбросить "Разблокировка"'))
 
-		await waitFor(() => expect(setAttr).toHaveBeenCalled())
+		await waitFor(() => expect(setField).toHaveBeenCalled())
 		expect(screen.getByLabelText('unsaved')).toBeInTheDocument()
 
 		await userEvent.click(screen.getByRole('button', { name: 'save' }))
@@ -425,7 +424,7 @@ describe('EditorPage', () => {
 	})
 
 	it('показывает сборку архива во время сохранения', async () => {
-		const setAttr = vi.fn(async () => ({
+		const setField = vi.fn(async () => ({
 			docId: 'doc-1',
 			revision: 1,
 			selector: '/Truck/GameData',
@@ -436,7 +435,7 @@ describe('EditorPage', () => {
 		const saveAll = vi.fn(() => new Promise<unknown[]>(resolve => {
 			finish = resolve
 			}))
-		const document = { ...client(), setAttr, saveAll } as unknown as DocumentClient
+		const document = { ...client(), setField, saveAll } as unknown as DocumentClient
 
 		render(
 			<AntApp>
@@ -449,7 +448,7 @@ describe('EditorPage', () => {
 		fireEvent.contextMenu(screen.getByRole('button', { name: 'Разблокировка' }))
 		fireEvent.click(await screen.findByText('Сбросить "Разблокировка"'))
 
-		await waitFor(() => expect(setAttr).toHaveBeenCalled())
+		await waitFor(() => expect(setField).toHaveBeenCalled())
 		await userEvent.click(screen.getByRole('button', { name: 'save' }))
 
 		expect(await screen.findByText('Сборка архива…')).toBeInTheDocument()
@@ -592,14 +591,14 @@ describe('EditorPage', () => {
 				}
 			]
 		}))
-		const setAttr = vi.fn(async () => ({
+		const setField = vi.fn(async () => ({
 			docId: 'doc-1',
 			revision: 6,
 			selector: '/Truck/GameData',
 			value: null,
 			dirty: true
 		}))
-		const document = { ...client(), importEpf, setAttr } as unknown as DocumentClient
+		const document = { ...client(), importEpf, setField } as unknown as DocumentClient
 
 		vi.mocked(open).mockResolvedValue('ank_mk38.epf')
 
@@ -630,9 +629,9 @@ describe('EditorPage', () => {
 		fireEvent.contextMenu(screen.getByRole('button', { name: 'Разблокировка' }))
 		fireEvent.click(await screen.findByText('Сбросить "Разблокировка"'))
 
-		await waitFor(() => expect(setAttr).toHaveBeenCalled())
+		await waitFor(() => expect(setField).toHaveBeenCalled())
 		// Первая правка после импорта использует версию из отчёта, а не старую.
-		const first = setAttr.mock.calls[0] as unknown as [string, number]
+		const first = setField.mock.calls[0] as unknown as [string, number]
 
 		expect(first[0]).toBe('doc-1')
 		expect(first[1]).toBe(5)
@@ -707,7 +706,7 @@ describe('EditorPage', () => {
 	it('перечитывает модель после правки поля и показывает значение после раскрытия группы', async () => {
 		let model = truck(1000)
 		const readTruck = vi.fn(async () => model)
-		const setAttr = vi.fn(async () => {
+		const setField = vi.fn(async () => {
 			model = truck(2000)
 
 			return {
@@ -718,7 +717,7 @@ describe('EditorPage', () => {
 				dirty: true
 			}
 		})
-		const document = { ...client(), readTruck, setAttr } as unknown as DocumentClient
+		const document = { ...client(), readTruck, setField } as unknown as DocumentClient
 
 		render(
 			<AntApp>
@@ -734,7 +733,7 @@ describe('EditorPage', () => {
 		fireEvent.change(input, { target: { value: '2000' } })
 		fireEvent.blur(input)
 
-		await waitFor(() => expect(setAttr).toHaveBeenCalled())
+		await waitFor(() => expect(setField).toHaveBeenCalled())
 		await waitFor(() => expect(readTruck).toHaveBeenCalledTimes(2))
 		expect(await screen.findByDisplayValue('2000')).toBeInTheDocument()
 
@@ -747,10 +746,10 @@ describe('EditorPage', () => {
 
 	it('возвращает прежнее значение, если запись не удалась', async () => {
 		const readTruck = vi.fn(async () => truck())
-		const setAttr = vi.fn(async () => {
+		const setField = vi.fn(async () => {
 			throw new Error('запись запрещена')
 		})
-		const document = { ...client(), readTruck, setAttr } as unknown as DocumentClient
+		const document = { ...client(), readTruck, setField } as unknown as DocumentClient
 
 		render(
 			<AntApp>
@@ -766,7 +765,7 @@ describe('EditorPage', () => {
 		fireEvent.change(input, { target: { value: '2000' } })
 		fireEvent.blur(input)
 
-		await waitFor(() => expect(setAttr).toHaveBeenCalled())
+		await waitFor(() => expect(setField).toHaveBeenCalled())
 		expect(await screen.findByText('запись запрещена')).toBeInTheDocument()
 		await waitFor(() => expect(screen.getByDisplayValue('1000')).toBeInTheDocument())
 		expect(readTruck).toHaveBeenCalledTimes(1)
@@ -820,7 +819,7 @@ describe('EditorPage', () => {
 	})
 
 	it('оставляет окно сохранения не меньше 500 мс', async () => {
-		const setAttr = vi.fn(async () => ({
+		const setField = vi.fn(async () => ({
 			docId: 'doc-1',
 			revision: 1,
 			selector: '/Truck/GameData',
@@ -828,7 +827,7 @@ describe('EditorPage', () => {
 			dirty: true
 		}))
 		const saveAll = vi.fn(async () => [])
-		const document = { ...client(), setAttr, saveAll } as unknown as DocumentClient
+		const document = { ...client(), setField, saveAll } as unknown as DocumentClient
 
 		render(
 			<AntApp>
@@ -843,7 +842,7 @@ describe('EditorPage', () => {
 
 		fireEvent.change(input, { target: { value: '2000' } })
 		fireEvent.blur(input)
-		await waitFor(() => expect(setAttr).toHaveBeenCalled())
+		await waitFor(() => expect(setField).toHaveBeenCalled())
 
 		const started = Date.now()
 
@@ -934,7 +933,7 @@ describe('EditorPage', () => {
 
 	it('не снимает метку повторно, если документ правили после сброса', async () => {
 		const resetDefaults = vi.fn(async () => defaultsReport({ changed: 2, revision: 2 }))
-		const setAttr = vi.fn(async () => ({
+		const setField = vi.fn(async () => ({
 			docId: 'doc-1',
 			revision: 3,
 			selector: '/Truck/GameData',
@@ -947,7 +946,7 @@ describe('EditorPage', () => {
 			bytes: 10,
 			revision: 3
 		}]))
-		const document = { ...client(), resetDefaults, setAttr, saveAll } as unknown as DocumentClient
+		const document = { ...client(), resetDefaults, setField, saveAll } as unknown as DocumentClient
 
 		render(
 			<AntApp>
@@ -968,7 +967,7 @@ describe('EditorPage', () => {
 
 		fireEvent.change(input, { target: { value: '2000' } })
 		fireEvent.blur(input)
-		await waitFor(() => expect(setAttr).toHaveBeenCalled())
+		await waitFor(() => expect(setField).toHaveBeenCalled())
 
 		await userEvent.click(screen.getByRole('button', { name: 'save' }))
 

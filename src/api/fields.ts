@@ -1,53 +1,50 @@
 /**
- * Преобразование значений {@link Field} в строки XML-атрибутов.
+ * Значение поля документа для команды `set_field`.
  *
- * Формат повторяет Rust (`value.rs`): числа — `String(number)`, логические —
- * `true`/`false`, списки — через запятую без пробелов, позиция — `(x; y; z)`.
+ * Форматирование значения в текст XML живёт в Rust (`game::value::format`):
+ * интерфейс передаёт типизированное значение, а не готовую строку атрибута.
+ * Тот же DTO принимает MCP-инструмент `sxmle_set_fields`, поэтому формат один.
  */
 
-import type { Field, MutationResult, Position } from './bindings'
+import type { AttrDescriptor, Field, FieldValue, MutationResult, Position } from './bindings'
 import type { DocumentSession } from './documents'
 
-/** Значение поля документа. */
-export type FieldValue = string | number | boolean | Position | string[] | null
-
-/** Приводит значение к строке атрибута; `null` удаляет атрибут. */
-export function formatValue(value: unknown): string | null {
-	if (value === null || value === undefined) {
-		return null
-	}
-
-	if (typeof value === 'boolean') {
-		return value ? 'true' : 'false'
-	}
-
-	if (typeof value === 'number') {
-		return String(value)
-	}
-
-	if (Array.isArray(value)) {
-		return value.join(',')
-	}
-
-	if (typeof value === 'object') {
-		return formatPosition(value as Position)
-	}
-
-	return String(value)
-}
-
-/** Записывает позицию в формате игры: `(x; y; z)`. */
-export function formatPosition(position: Position): string {
-	return `(${position.x ?? 0}; ${position.y ?? 0}; ${position.z ?? 0})`
-}
+/** Значение, которое интерфейс передаёт на запись. */
+export type FieldInput = string | number | boolean | Position | string[] | null
 
 /** Отображаемое значение поля: значение документа или значение по умолчанию. */
 export function fieldValue<T>(field: Field<T>): T | null {
 	return field.value ?? field.defaultValue
 }
 
-/** Записывает значение поля в документ. */
-export function writeField(session: DocumentSession, field: Field<unknown>, value: unknown): Promise<MutationResult> {
-	return session.setAttr(field.descriptor, formatValue(value))
+/** Строит типизированное значение по типу атрибута из дескриптора поля. */
+export function fieldValueDto(descriptor: AttrDescriptor, value: unknown): FieldValue {
+	if (value === null || value === undefined) {
+		return { kind: 'null' }
+	}
+
+	switch (descriptor.attrType) {
+		case 'boolean':
+			return { kind: 'bool', value: value === true || value === 'true' }
+		case 'integer':
+		case 'float':
+			return { kind: 'number', value: Number(value) }
+		case 'position': {
+			const position = typeof value === 'object' ? value as Partial<Position> : {}
+
+			return {
+				kind: 'position',
+				value: { x: position.x ?? 0, y: position.y ?? 0, z: position.z ?? 0 }
+			}
+		}
+		case 'stringArray':
+			return { kind: 'list', value: Array.isArray(value) ? value.map(String) : [String(value)] }
+		default:
+			return { kind: 'string', value: String(value) }
+	}
 }
 
+/** Записывает значение поля в документ. */
+export function writeField(session: DocumentSession, field: Field<unknown>, value: unknown): Promise<MutationResult> {
+	return session.setField(field.descriptor, fieldValueDto(field.descriptor, value))
+}

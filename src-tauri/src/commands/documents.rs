@@ -200,29 +200,12 @@ pub fn document_addon(state: State<'_, AppState>, doc_id: String) -> AppResult<T
 		.ok_or_else(|| missing(document, "TruckAddon"))
 }
 
-/// Устанавливает атрибут элемента; value равное None удаляет атрибут.
-#[tauri::command]
-#[specta::specta]
-pub fn set_attr(
-	state: State<'_, AppState>,
-	doc_id: String,
-	revision: u32,
-	selector: String,
-	name: String,
-	value: Option<String>,
-) -> AppResult<MutationResult> {
-	state.reject_if_ai()?;
-
-	let mut documents = state.documents();
-
-	Ok(documents.set_attr(&doc_id, revision, &selector, &name, value.as_deref())?)
-}
-
 /// Устанавливает типизированное значение атрибута: единый формат записи.
 ///
-/// В отличие от `set_attr` интерфейс передаёт не строку, а значение: число,
-/// `bool`, список, позицию или `null` (удалить атрибут). Формат задан в
-/// `sxmle_domain::game::value::format` — тот же, что у MCP-инструментов.
+/// В отличие от внутреннего `Documents::set_attr` интерфейс передаёт не строку,
+/// а значение: число, `bool`, список, позицию или `null` (удалить атрибут).
+/// Формат задан в `sxmle_domain::game::value::format` — тот же, что у
+/// MCP-инструментов.
 #[tauri::command]
 #[specta::specta]
 pub fn set_field(
@@ -238,23 +221,6 @@ pub fn set_field(
 	let mut documents = state.documents();
 
 	Ok(documents.set_field(&doc_id, revision, &selector, &attribute, &value)?)
-}
-
-/// Заменяет текст элемента.
-#[tauri::command]
-#[specta::specta]
-pub fn set_text(
-	state: State<'_, AppState>,
-	doc_id: String,
-	revision: u32,
-	selector: String,
-	text: String,
-) -> AppResult<MutationResult> {
-	state.reject_if_ai()?;
-
-	let mut documents = state.documents();
-
-	Ok(documents.set_text(&doc_id, revision, &selector, &text)?)
 }
 
 /// Добавляет дочерний элемент; index — позиция среди одноимённых соседей.

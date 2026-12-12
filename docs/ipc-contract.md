@@ -247,9 +247,7 @@ CSP уже разрешает `data:` в `img-src`, поэтому webview не 
 | `document_wheels` | `docId` | `Wheels` |
 | `document_wheel` | `docId` | `Wheel` |
 | `document_addon` | `docId` | `TruckAddon` |
-| `set_attr` | `docId`, `revision`, `selector`, `name`, `value` | `MutationResult` |
 | `set_field` | `docId`, `revision`, `selector`, `attribute`, `value` | `MutationResult` |
-| `set_text` | `docId`, `revision`, `selector`, `text` | `MutationResult` |
 | `add_element` | `docId`, `revision`, `parent`, `name`, `index` | `MutationResult` |
 | `remove_element` | `docId`, `revision`, `selector` | `MutationResult` |
 | `move_element` | `docId`, `revision`, `selector`, `to` | `MutationResult` |
@@ -274,7 +272,8 @@ CSP уже разрешает `data:` в `img-src`, поэтому webview не 
 или `{kind:"null"}`. Rust форматирует значение один раз (`value::format`) и вызывает
 `Documents::set_attr`; `{kind:"null"}` удаляет атрибут.
 
-`value = null` в `set_attr` удаляет атрибут. `index = null` в `add_element` добавляет в конец.
+`value = null` в `set_field` не бывает: удаление атрибута — `{kind:"null"}`.
+`index = null` в `add_element` добавляет в конец.
 `force = null` в `close_document` трактуется как `false`.
 `save_document` после записи пересобирает архив своего документа, `save_all_documents` —
 архивы всех открытых документов (по `modName`): `initial.pak` или `.pak` мода.

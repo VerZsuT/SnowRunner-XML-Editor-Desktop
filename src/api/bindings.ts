@@ -229,18 +229,15 @@ export const commands = {
 	documentWheel: (docId: string, options?: InvokeOptions) => typedError<Wheel, CommandError>(__TAURI_INVOKE("document_wheel", { docId }, options)),
 	/**  Аддон из открытого документа. */
 	documentAddon: (docId: string, options?: InvokeOptions) => typedError<TruckAddon, CommandError>(__TAURI_INVOKE("document_addon", { docId }, options)),
-	/**  Устанавливает атрибут элемента; value равное None удаляет атрибут. */
-	setAttr: (docId: string, revision: number, selector: string, name: string, value: string | null, options?: InvokeOptions) => typedError<MutationResult, CommandError>(__TAURI_INVOKE("set_attr", { docId, revision, selector, name, value }, options)),
 	/**
 	 *  Устанавливает типизированное значение атрибута: единый формат записи.
 	 * 
-	 *  В отличие от `set_attr` интерфейс передаёт не строку, а значение: число,
-	 *  `bool`, список, позицию или `null` (удалить атрибут). Формат задан в
-	 *  `sxmle_domain::game::value::format` — тот же, что у MCP-инструментов.
+	 *  В отличие от внутреннего `Documents::set_attr` интерфейс передаёт не строку,
+	 *  а значение: число, `bool`, список, позицию или `null` (удалить атрибут).
+	 *  Формат задан в `sxmle_domain::game::value::format` — тот же, что у
+	 *  MCP-инструментов.
 	 */
 	setField: (docId: string, revision: number, selector: string, attribute: string, value: FieldValue, options?: InvokeOptions) => typedError<MutationResult, CommandError>(__TAURI_INVOKE("set_field", { docId, revision, selector, attribute, value }, options)),
-	/**  Заменяет текст элемента. */
-	setText: (docId: string, revision: number, selector: string, text: string, options?: InvokeOptions) => typedError<MutationResult, CommandError>(__TAURI_INVOKE("set_text", { docId, revision, selector, text }, options)),
 	/**  Добавляет дочерний элемент; index — позиция среди одноимённых соседей. */
 	addElement: (docId: string, revision: number, parent: string, name: string, index: number | null, options?: InvokeOptions) => typedError<MutationResult, CommandError>(__TAURI_INVOKE("add_element", { docId, revision, parent, name, index }, options)),
 	/**  Удаляет элемент по пути. */

@@ -1,5 +1,5 @@
 import type * as AddonsApi from '@/api/addons'
-import type { AddonFile, AttrDescriptor, Field, GameTexts, Truck, TruckAddon } from '@/api/bindings'
+import type { AddonFile, AttrDescriptor, Field, FieldValue, GameTexts, Truck, TruckAddon } from '@/api/bindings'
 import type { DocumentClient } from '@/api/documents'
 import { registerConfig } from '@/config'
 import { EditorPage } from '@/pages/editor'
@@ -112,8 +112,7 @@ function createClient(truckValue: Truck) {
 		readWheels: vi.fn(),
 		readWheel: vi.fn(),
 		readAddon: vi.fn(),
-		setAttr: vi.fn(async () => mutation(1)),
-		setText: vi.fn(async () => mutation(1)),
+		setField: vi.fn(async () => mutation(1)),
 		addElement,
 		removeElement: vi.fn(async () => mutation(1)),
 		moveElement: vi.fn(async () => mutation(1)),
@@ -182,27 +181,27 @@ function addonModel(fuelCapacity: number): TruckAddon {
 function addonValuesClient(initial: Record<string, number>) {
 	const base = createClient(truck([]))
 	const values = new Map(Object.entries(initial))
-	const setAttr = vi.fn(async (
+	const setField = vi.fn(async (
 		docId: string,
 		revision: number,
 		descriptor: AttrDescriptor,
-		value: string | null
+		value: FieldValue
 	) => {
-		if (descriptor.name === 'FuelCapacity') {
-			values.set(docId.slice('doc-'.length), Number(value))
+		if (descriptor.name === 'FuelCapacity' && value.kind === 'number' && value.value !== null) {
+			values.set(docId.slice('doc-'.length), value.value)
 		}
 
-		return { docId, revision: revision + 1, selector: descriptor.selector, value, dirty: true }
+		return { docId, revision: revision + 1, selector: descriptor.selector, value: null, dirty: true }
 	})
 	const readAddon = vi.fn(async (docId: string) => addonModel(values.get(docId.slice('doc-'.length)) ?? 0))
 	const client = {
 		...base.client,
 		openAt: vi.fn(async (path: string) => addonInfo(path.includes('a.xml') ? 'a' : 'b')),
 		readAddon,
-		setAttr
+		setField
 	} as unknown as DocumentClient
 
-	return { client, setAttr }
+	return { client, setField }
 }
 
 /** Клиент аддона без TruckData: блок создаётся при первой записи. */
@@ -215,21 +214,21 @@ function addonDraftClient() {
 		return mutation(1)
 	})
 	const readAddon = vi.fn(async () => (created ? addonModel(0) : addonWithoutTruckData()))
-	const setAttr = vi.fn(async (
+	const setField = vi.fn(async (
 		docId: string,
 		revision: number,
 		descriptor: AttrDescriptor,
-		value: string | null
-	) => ({ docId, revision: revision + 1, selector: descriptor.selector, value, dirty: true }))
+		value: FieldValue
+	) => ({ docId, revision: revision + 1, selector: descriptor.selector, value: null, dirty: true }))
 	const client = {
 		...base.client,
 		openAt: vi.fn(async () => addonInfo('draft')),
 		readAddon,
 		addElement,
-		setAttr
+		setField
 	} as unknown as DocumentClient
 
-	return { client, addElement, setAttr }
+	return { client, addElement, setField }
 }
 
 /** Пустые переводы. */
@@ -285,7 +284,7 @@ describe('содержимое аддонов', () => {
 	})
 
 	it('показывает значение аддона A после переключения A → B → A', async () => {
-		const { client, setAttr } = addonValuesClient({ a: 10, b: 30 })
+		const { client, setField } = addonValuesClient({ a: 10, b: 30 })
 
 		mocks.loadAddons.mockResolvedValue([addonFile('a'), addonFile('b')])
 
@@ -305,11 +304,11 @@ describe('содержимое аддонов', () => {
 		fireEvent.change(fuelA, { target: { value: '20' } })
 		fireEvent.blur(fuelA)
 
-		await waitFor(() => expect(setAttr).toHaveBeenCalledWith(
+		await waitFor(() => expect(setField).toHaveBeenCalledWith(
 			'doc-a',
 			expect.any(Number),
 			expect.objectContaining({ name: 'FuelCapacity' }),
-			'20'
+			{ kind: 'number', value: 20 }
 		))
 
 		expect(await screen.findByDisplayValue('20')).toBeInTheDocument()
@@ -351,7 +350,7 @@ describe('содержимое аддонов', () => {
 	})
 
 	it('создаёт TruckData один раз и пишет только введённое поле', async () => {
-		const { client, addElement, setAttr } = addonDraftClient()
+		const { client, addElement, setField } = addonDraftClient()
 
 		mocks.loadAddons.mockResolvedValue([addonFile('draft')])
 
@@ -372,14 +371,14 @@ describe('содержимое аддонов', () => {
 		fireEvent.blur(input)
 
 		await waitFor(() => expect(addElement).toHaveBeenCalledTimes(1))
-		await waitFor(() => expect(setAttr).toHaveBeenCalledTimes(1))
+		await waitFor(() => expect(setField).toHaveBeenCalledTimes(1))
 
 		expect(addElement).toHaveBeenCalledWith('doc-draft', 0, '/TruckAddon', 'TruckData', null)
-		expect(setAttr).toHaveBeenCalledWith(
+		expect(setField).toHaveBeenCalledWith(
 			'doc-draft',
 			1,
 			expect.objectContaining({ name: 'WheelRepairsCapacity' }),
-			'5'
+			{ kind: 'number', value: 5 }
 		)
 	})
 })

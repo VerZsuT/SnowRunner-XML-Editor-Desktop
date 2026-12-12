@@ -19,6 +19,7 @@ import type {
 	EpfExportReport,
 	EpfImportReport,
 	EpfScope,
+	FieldValue,
 	Gearbox,
 	MutationResult,
 	SaveResult,
@@ -76,11 +77,8 @@ export interface DocumentClient {
 	/** Аддон. */
 	readAddon(docId: string): Promise<TruckAddon>
 
-	/** Устанавливает атрибут; `null` удаляет его. */
-	setAttr(docId: string, revision: number, descriptor: AttrDescriptor, value: string | null): Promise<MutationResult>
-
-	/** Заменяет текст элемента. */
-	setText(docId: string, revision: number, selector: string, text: string): Promise<MutationResult>
+	/** Устанавливает типизированное значение атрибута; `{kind:'null'}` удаляет его. */
+	setField(docId: string, revision: number, descriptor: AttrDescriptor, value: FieldValue): Promise<MutationResult>
 
 	/** Добавляет дочерний элемент. */
 	addElement(docId: string, revision: number, parent: string, name: string, index: number | null): Promise<MutationResult>
@@ -144,8 +142,7 @@ export const documentClient: DocumentClient = {
 	readWheels: docId => call(commands.documentWheels(docId)),
 	readWheel: docId => call(commands.documentWheel(docId)),
 	readAddon: docId => call(commands.documentAddon(docId)),
-	setAttr: (docId, revision, descriptor, value) => call(commands.setAttr(docId, revision, descriptor.selector, descriptor.name, value)),
-	setText: (docId, revision, selector, text) => call(commands.setText(docId, revision, selector, text)),
+	setField: (docId, revision, descriptor, value) => call(commands.setField(docId, revision, descriptor.selector, descriptor.name, value)),
 	addElement: (docId, revision, parent, name, index) => call(commands.addElement(docId, revision, parent, name, index)),
 	removeElement: (docId, revision, selector) => call(commands.removeElement(docId, revision, selector)),
 	moveElement: (docId, revision, selector, to) => call(commands.moveElement(docId, revision, selector, to)),
@@ -354,14 +351,9 @@ export class DocumentSession {
 		return this.client.readAddon(this.docId)
 	}
 
-	/** Устанавливает атрибут; `null` удаляет его. */
-	setAttr(descriptor: AttrDescriptor, value: string | null): Promise<MutationResult> {
-		return this.mutate(revision => this.client.setAttr(this.docId, revision, descriptor, value))
-	}
-
-	/** Заменяет текст элемента. */
-	setText(selector: string, text: string): Promise<MutationResult> {
-		return this.mutate(revision => this.client.setText(this.docId, revision, selector, text))
+	/** Устанавливает типизированное значение атрибута; `{kind:'null'}` удаляет его. */
+	setField(descriptor: AttrDescriptor, value: FieldValue): Promise<MutationResult> {
+		return this.mutate(revision => this.client.setField(this.docId, revision, descriptor, value))
 	}
 
 	/** Добавляет дочерний элемент. */

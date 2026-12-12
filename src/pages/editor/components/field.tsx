@@ -1,6 +1,7 @@
 import type { AttrDescriptor, Field, InputArea, Position } from '@/api/bindings'
 import type { DocumentSession } from '@/api/documents'
-import { fieldValue, formatPosition, writeField } from '@/api/fields'
+import { fieldValue, writeField } from '@/api/fields'
+import type { FieldInput } from '@/api/fields'
 import { ContextMenu } from '@/components/context-menu'
 import { formatString } from '@/utilities/strings'
 import { App, Input, InputNumber, Popover, Select, Typography } from 'antd'
@@ -42,7 +43,7 @@ function useField({ session, field }: FieldProps) {
 		setValue(fieldValue(field))
 	}
 
-	async function change(next: unknown) {
+	async function change(next: FieldInput) {
 		if (next === value) {
 			return
 		}
@@ -60,7 +61,7 @@ function useField({ session, field }: FieldProps) {
 		}
 	}
 
-	return { value, change, defaultValue, reset: () => change(defaultValue) }
+	return { value, change, defaultValue, reset: () => change(defaultValue as FieldInput) }
 }
 
 /** Общие параметры элемента управления. */
@@ -81,7 +82,7 @@ interface ControlProps {
 	value: unknown
 
 	/** Изменить значение. */
-	change(next: unknown): void
+	change(next: FieldInput): void
 
 	/** Сбросить значение. */
 	reset(): void
@@ -439,7 +440,7 @@ function PositionControl({ descriptor, label, labels, defaultValue, value, chang
 		const position = { ...draft, [axis]: next }
 
 		setDraft(position)
-		change(formatPosition(position))
+		change(position)
 	}
 
 	return (

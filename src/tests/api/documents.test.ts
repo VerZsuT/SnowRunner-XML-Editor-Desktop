@@ -100,8 +100,7 @@ function createClient(overrides: Partial<DocumentClient> = {}): DocumentClient {
 		readWheels: vi.fn(async () => { throw new Error('не используется') }),
 		readWheel: vi.fn(async () => { throw new Error('не используется') }),
 		readAddon: vi.fn(async () => { throw new Error('не используется') }),
-		setAttr: vi.fn(async () => mutation(1)),
-		setText: vi.fn(async () => mutation(1)),
+		setField: vi.fn(async () => mutation(1)),
 		addElement: vi.fn(async () => mutation(1)),
 		removeElement: vi.fn(async () => mutation(1)),
 		moveElement: vi.fn(async () => mutation(1)),
@@ -134,8 +133,8 @@ describe('DocumentSession', () => {
 	})
 
 	it('передаёт мутации актуальную версию и обновляет состояние', async () => {
-		const setAttr = vi.fn(async () => mutation(1, '210'))
-		const client = createClient({ setAttr })
+		const setField = vi.fn(async () => mutation(1, '210'))
+		const client = createClient({ setField })
 		const session = await DocumentSession.open('truck', 'ank_mk38', client)
 		const descriptor = {
 			name: 'FuelCapacity',
@@ -148,29 +147,30 @@ describe('DocumentSession', () => {
 			areas: null,
 			options: null
 		}
+		const value = { kind: 'number' as const, value: 210 }
 
-		await session.setAttr(descriptor, '210')
+		await session.setField(descriptor, value)
 
-		expect(setAttr).toHaveBeenCalledWith('doc-1', 0, descriptor, '210')
+		expect(setField).toHaveBeenCalledWith('doc-1', 0, descriptor, value)
 		expect(session.revision).toBe(1)
 		expect(session.dirty).toBe(true)
 	})
 
 	it('выполняет правки по очереди и не теряет версию', async () => {
 		const revisions: number[] = []
-		const setAttr = vi.fn(async (_docId: string, revision: number) => {
+		const setField = vi.fn(async (_docId: string, revision: number) => {
 			revisions.push(revision)
 
 			return mutation(revision + 1)
 		})
-		const client = createClient({ setAttr })
+		const client = createClient({ setField })
 		const session = await DocumentSession.open('truck', 'ank_mk38', client)
 		const descriptor = { name: 'A', selector: '/Truck', attrType: 'string' as const, label: null, desc: null, limit: null, step: null, areas: null, options: null }
 
 		await Promise.all([
-			session.setAttr(descriptor, '1'),
-			session.setAttr(descriptor, '2'),
-			session.setAttr(descriptor, '3')
+			session.setField(descriptor, { kind: 'string', value: '1' }),
+			session.setField(descriptor, { kind: 'string', value: '2' }),
+			session.setField(descriptor, { kind: 'string', value: '3' })
 		])
 
 		expect(revisions).toEqual([0, 1, 2])
@@ -178,15 +178,15 @@ describe('DocumentSession', () => {
 	})
 
 	it('после ошибки очередь продолжает работу', async () => {
-		const setAttr = vi.fn()
+		const setField = vi.fn()
 			.mockRejectedValueOnce(new Error('конфликт версий'))
 			.mockResolvedValueOnce(mutation(1))
-		const client = createClient({ setAttr })
+		const client = createClient({ setField })
 		const session = await DocumentSession.open('truck', 'ank_mk38', client)
 		const descriptor = { name: 'A', selector: '/Truck', attrType: 'string' as const, label: null, desc: null, limit: null, step: null, areas: null, options: null }
 
-		await expect(session.setAttr(descriptor, '1')).rejects.toThrow('конфликт версий')
-		await session.setAttr(descriptor, '2')
+		await expect(session.setField(descriptor, { kind: 'string', value: '1' })).rejects.toThrow('конфликт версий')
+		await session.setField(descriptor, { kind: 'string', value: '2' })
 
 		expect(session.revision).toBe(1)
 	})
@@ -292,14 +292,15 @@ describe('DocumentSession', () => {
 	})
 
 	it('оповещает подписчиков об изменениях', async () => {
-		const client = createClient({ setAttr: vi.fn(async () => mutation(1)) })
+		const client = createClient({ setField: vi.fn(async () => mutation(1)) })
 		const session = new DocumentSession(info(), client)
 		const listener = vi.fn()
 		const unsubscribe = session.subscribe(listener)
+		const descriptor = { name: 'A', selector: '/Truck', attrType: 'string' as const, label: null, desc: null, limit: null, step: null, areas: null, options: null }
 
-		await session.setAttr({ name: 'A', selector: '/Truck', attrType: 'string', label: null, desc: null, limit: null, step: null, areas: null, options: null }, 'value')
+		await session.setField(descriptor, { kind: 'string', value: 'value' })
 		unsubscribe()
-		await session.setAttr({ name: 'A', selector: '/Truck', attrType: 'string', label: null, desc: null, limit: null, step: null, areas: null, options: null }, 'value')
+		await session.setField(descriptor, { kind: 'string', value: 'value' })
 
 		expect(listener).toHaveBeenCalledTimes(1)
 	})
@@ -355,10 +356,11 @@ describe('DocumentSession', () => {
 
 	it('импорт выполняется после предыдущей правки', async () => {
 		const importEpf = vi.fn(async () => importReport(4))
-		const client = createClient({ setAttr: vi.fn(async () => mutation(1)), importEpf })
+		const client = createClient({ setField: vi.fn(async () => mutation(1)), importEpf })
 		const session = new DocumentSession(info(), client)
+		const descriptor = { name: 'A', selector: '/Truck', attrType: 'string' as const, label: null, desc: null, limit: null, step: null, areas: null, options: null }
 
-		await session.setAttr({ name: 'A', selector: '/Truck', attrType: 'string', label: null, desc: null, limit: null, step: null, areas: null, options: null }, 'value')
+		await session.setField(descriptor, { kind: 'string', value: 'value' })
 		await session.importEpf('truck.epf', SCOPE)
 
 		expect(importEpf).toHaveBeenCalledWith('doc-1', 'truck.epf', SCOPE, false)
