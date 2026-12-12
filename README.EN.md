@@ -70,7 +70,7 @@ core. A single match is used; several matches give `ambiguous` and the agent mus
 Writing with an approximate name is never allowed.
 
 Enable it in **Settings → “MCP server for AI agents”**, restart, then open **AI → AI mode**: it
-shows the status, the exe path and a ready client configuration.
+shows the status, the exe path and a ready client configuration — use the path from that screen.
 
 ```json
 {
