@@ -137,20 +137,130 @@ describe('ModsModal', () => {
 
 		renderModal(client({ find }))
 
-		expect(await screen.findByText('Keny C-500')).toBeInTheDocument()
-		expect(screen.getByText('Extreme pow')).toBeInTheDocument()
+		expect(await screen.findByText('Keny C-500.pak')).toBeInTheDocument()
+		expect(screen.getByText('Extreme pow.pak')).toBeInTheDocument()
 
 		const filter = screen.getByPlaceholderText(texts.filterMods)
 
 		await userEvent.type(filter, 'extreme')
 
-		expect(screen.queryByText('Keny C-500')).not.toBeInTheDocument()
-		expect(screen.getByText('Extreme pow')).toBeInTheDocument()
+		expect(screen.queryByText('Keny C-500.pak')).not.toBeInTheDocument()
+		expect(screen.getByText('Extreme pow.pak')).toBeInTheDocument()
 
 		await userEvent.clear(filter)
 		await userEvent.type(filter, 'нет такого')
 
 		expect(screen.getByText(texts.noModsMatch)).toBeInTheDocument()
-		expect(screen.queryByText('Extreme pow')).not.toBeInTheDocument()
+		expect(screen.queryByText('Extreme pow.pak')).not.toBeInTheDocument()
+	})
+
+	it('показывает название мода из modio.json вместо pc.pak', async () => {
+		const find = vi.fn(async () => [
+			{ name: 'pc', title: 'KAMAZ 65201', path: 'C:/Mods/1765360/pc.pak' },
+			{ name: 'pc', title: 'Zetros', path: 'C:/Mods/176593/pc.pak' }
+		])
+		const list = vi.fn(async () => [
+			{
+				fileName: 'pc.pak',
+				name: 'pc',
+				title: 'KAMAZ 65201',
+				path: 'C:/Mods/1765360/pc.pak',
+				size: 10,
+				crc32: null
+			}
+		])
+
+		renderModal(client({ find, list }))
+
+		expect(await screen.findByText('KAMAZ 65201')).toBeInTheDocument()
+		expect(screen.getByText('Zetros')).toBeInTheDocument()
+		expect(screen.getByText('pc.pak')).toBeInTheDocument()
+	})
+
+	it('подписывает установленный мод без названия файлом и каталогом', async () => {
+		const list = vi.fn(async () => [
+			{
+				fileName: 'pc.pak',
+				name: 'pc',
+				path: 'C:/Mods/1765360/pc.pak',
+				size: 10,
+				crc32: null
+			}
+		])
+
+		renderModal(client({ list }))
+
+		expect(await screen.findByText('pc.pak — 1765360')).toBeInTheDocument()
+	})
+
+	it('выбирает все найденные моды одной галочкой', async () => {
+		const add = vi.fn(async () => [])
+		const find = vi.fn(async () => [
+			{ name: 'pc', title: 'Alpha', path: 'C:/Mods/1/pc.pak' },
+			{ name: 'pc', title: 'Beta', path: 'C:/Mods/2/pc.pak' }
+		])
+
+		renderModal(client({ add, find }))
+
+		const selectAll = await screen.findByRole('checkbox', { name: 'Выбрать все' })
+
+		await userEvent.click(selectAll)
+
+		expect(selectAll).toBeChecked()
+
+		await userEvent.click(screen.getByRole('button', { name: 'Добавить выбранные' }))
+
+		await waitFor(() => expect(add).toHaveBeenCalledTimes(2))
+		expect(add).toHaveBeenNthCalledWith(1, 'C:/Mods/1/pc.pak')
+		expect(add).toHaveBeenNthCalledWith(2, 'C:/Mods/2/pc.pak')
+	})
+
+	it('выбирает только видимые фильтром моды', async () => {
+		const add = vi.fn(async () => [])
+		const find = vi.fn(async () => [
+			{ name: 'pc', title: 'Alpha', path: 'C:/Mods/1/pc.pak' },
+			{ name: 'pc', title: 'Beta', path: 'C:/Mods/2/pc.pak' }
+		])
+
+		renderModal(client({ add, find }))
+
+		const filter = await screen.findByPlaceholderText(LOCALES[Lang.ru].setup.filterMods)
+
+		await userEvent.type(filter, 'alpha')
+
+		const selectAll = screen.getByRole('checkbox', { name: 'Выбрать все' })
+
+		await userEvent.click(selectAll)
+		await userEvent.click(screen.getByRole('button', { name: 'Добавить выбранные' }))
+
+		await waitFor(() => expect(add).toHaveBeenCalledTimes(1))
+		expect(add).toHaveBeenCalledWith('C:/Mods/1/pc.pak')
+	})
+
+	it('показывает частичный выбор и снимает его только у видимых', async () => {
+		const find = vi.fn(async () => [
+			{ name: 'pc', title: 'Alpha', path: 'C:/Mods/1/pc.pak' },
+			{ name: 'pc', title: 'Beta', path: 'C:/Mods/2/pc.pak' }
+		])
+
+		renderModal(client({ find }))
+
+		const selectAll = await screen.findByRole('checkbox', { name: 'Выбрать все' })
+
+		expect(selectAll).not.toBePartiallyChecked()
+
+		await userEvent.click(screen.getByRole('checkbox', { name: /Alpha/ }))
+
+		expect(selectAll).toBePartiallyChecked()
+
+		await userEvent.click(screen.getByRole('checkbox', { name: /Beta/ }))
+
+		expect(selectAll).toBeChecked()
+
+		await userEvent.click(selectAll)
+
+		expect(selectAll).not.toBeChecked()
+		expect(screen.getByRole('checkbox', { name: /Alpha/ })).not.toBeChecked()
+		expect(screen.getByRole('checkbox', { name: /Beta/ })).not.toBeChecked()
 	})
 })

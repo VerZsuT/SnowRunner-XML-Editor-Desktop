@@ -33,6 +33,8 @@ pub fn collect() -> Commands<Wry> {
 		ai::ai_approve,
 		app::restart_app,
 		app::quit_app,
+		app::is_elevated,
+		app::relaunch_as_admin,
 		app::reset_to_defaults,
 		app::uninstall_app,
 		paths::paths,

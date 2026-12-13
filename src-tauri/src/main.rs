@@ -6,5 +6,9 @@ fn main() {
 		std::process::exit(sxmle::mcp::bridge::run());
 	}
 
+	// Запуск от администратора — до Tauri: при отказе UAC программа работает
+	// без прав, а не закрывается.
+	sxmle::elevation::prepare();
+
 	sxmle::run(tauri::generate_context!())
 }

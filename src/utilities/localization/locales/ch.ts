@@ -211,6 +211,7 @@ export const ch: Locale = {
 		addSelected: '添加所选',
 		noFoundMods: '未找到模组',
 		filterMods: '按名称筛选',
+		selectAll: '全选',
 		noModsMatch: '没有该名称的模组',
 		addMod: '添加模组 (.pak)',
 		syncMods: '更新模组',
@@ -248,7 +249,13 @@ export const ch: Locale = {
 		advanced: '高级模式',
 		portable: '便携模式',
 		backupLimit: '保留的压缩包副本数量',
-		backupLimitHint: '每个副本都是完整的 initial.pak'
+		backupLimitHint: '每个副本都是完整的 initial.pak',
+		runAsAdmin: '以管理员身份运行',
+		runAsAdminHint: '启动时程序会请求管理员权限：否则可能无法写入游戏目录中的 initial.pak。启用 MCP 服务器时不会自动提升权限：编辑器和 AI 客户端必须以相同权限运行',
+		adminRestart: '以管理员权限重新启动程序？',
+		adminRestartNow: '重新启动',
+		adminLater: '稍后',
+		adminDeclined: '已取消以管理员身份启动'
 	},
 
 	/** 导入 1.4.0 数据。 */

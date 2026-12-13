@@ -45,6 +45,16 @@ export const commands = {
 	restartApp: (options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("restart_app", undefined, options)),
 	/**  Закрывает программу. */
 	quitApp: (options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("quit_app", undefined, options)),
+	/**  Запущен ли редактор с правами администратора. */
+	isElevated: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_elevated", undefined, options),
+	/**
+	 *  Запускает копию редактора с правами администратора.
+	 * 
+	 *  `true` — копия стартовала, текущему окну пора закрыться: копия ждёт
+	 *  выхода процесса, чтобы не стать вторым экземпляром. `false` — пользователь
+	 *  отклонил UAC или программа уже запущена с правами.
+	 */
+	relaunchAsAdmin: (options?: InvokeOptions) => typedError<boolean, CommandError>(__TAURI_INVOKE("relaunch_as_admin", undefined, options)),
 	/**  Сбрасывает программу к первоначальному состоянию и перезапускает её. */
 	resetToDefaults: (options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("reset_to_defaults", undefined, options)),
 	/**
@@ -686,6 +696,14 @@ export type Config = {
 	 *  флага применяется после перезапуска программы.
 	 */
 	aiMcp?: boolean,
+	/**
+	 *  Запускать программу от имени администратора.
+	 * 
+	 *  Запись `initial.pak` в каталоге игры требует прав администратора;
+	 *  по умолчанию программа поднимает их при запуске. Выключенный флаг
+	 *  оставляет обычный запуск без UAC. Применяется при следующем запуске.
+	 */
+	runAsAdmin?: boolean,
 	/**  Сколько датированных бэкапов хранить (1–20). */
 	backupLimit?: number,
 };
@@ -1301,6 +1319,8 @@ export type Limit = {
 export type ModCandidate = {
 	/**  Название мода: имя `.pak` без расширения. */
 	name: string,
+	/**  Название мода для интерфейса из `modio.json`; `None` — файла нет. */
+	title?: string | null,
 	/**  Путь к `.pak` файлу. */
 	path: string,
 };
@@ -1311,6 +1331,14 @@ export type ModEntry = {
 	fileName: string,
 	/**  Название: имя каталога с распакованными файлами. */
 	name: string,
+	/**
+	 *  Название мода для интерфейса из `modio.json` рядом с `.pak`.
+	 * 
+	 *  У большинства модов файл называется `pc.pak`, поэтому имя файла ничего
+	 *  не говорит пользователю: подпись берётся из метаданных mod.io, а `name`
+	 *  остаётся техническим именем каталога `modsTemp`.
+	 */
+	title?: string | null,
 	/**  Путь к `.pak` файлу. */
 	path: string,
 	/**  Размер `.pak` при последней распаковке. */

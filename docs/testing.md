@@ -468,6 +468,13 @@ CLI, поэтому после `cargo build` запускается старая
     аддонов на каждый трак/один. Числа зависят от машины и диска; замерять до и после
     правок на одной фикстуре. Фазы внутри команд — фича `perf-trace`
     (`cargo test ... --features perf-trace -- --ignored --nocapture`).
+36. Моды с одинаковыми `pc.pak` в разных каталогах: окно «Изменить» показывает названия
+    из `modio.json`, галочка «Выбрать все» отмечает все видимые и не трогает скрытые
+    фильтром; добавление двух модов создаёт разные каталоги `modsTemp` (второй не
+    перезаписывает первый), а в списке видны оба названия.
+37. Запуск от администратора: с включённой настройкой (по умолчанию) старт показывает UAC;
+    отказ оставляет программу открытой без прав; выключение в настройках и перезапуск
+    проходят без UAC; включение предлагает перезапуск с правами. `--mcp` UAC не просит.
 
 ## Что тестировать при изменении
 
@@ -483,6 +490,8 @@ CLI, поэтому после `cargo build` запускается старая
 | Экран/компонент | Vitest jsdom с подменённым клиентом |
 | Локализация | `localization.test.ts`; структура `Locale` проверяется `tsc` |
 | Конфигурация | `config/tests.rs`, `components/settings.test.tsx` |
+| Моды | `mods/tests.rs`, `pages/mods-modal.test.tsx`, `pages/lists.test.tsx` |
+| Запуск и UAC | `elevation.rs` (разбор аргументов), `config/tests.rs`; само окно — вручную |
 | Первоначальная настройка | `pages/welcome.test.tsx`, поиск архива в `crates/app/tests/archive.rs` |
 | Импорт данных 1.4.0 | `crates/app/src/legacy/tests.rs`, `crates/app/tests/legacy.rs`, `components/legacy-import.test.tsx` |
 | Обмен `.epf` 4.0 | `crates/app/src/epf/tests.rs`, `crates/app/src/documents/graph/tests.rs`, `crates/app/tests/documents.rs`, `pages/epf-transfer.test.tsx` |

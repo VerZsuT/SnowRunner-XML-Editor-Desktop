@@ -248,6 +248,7 @@ fn слияние_модов_не_меняет_существующие() {
 	mods.store(ModEntry {
 		file_name: "a.pak".to_owned(),
 		name: "a".to_owned(),
+		title: None,
 		path: "D:/a.pak".to_owned(),
 		size: 5.0,
 		crc32: None,
@@ -259,6 +260,7 @@ fn слияние_модов_не_меняет_существующие() {
 			ModEntry {
 				file_name: "a.pak".to_owned(),
 				name: "a".to_owned(),
+				title: None,
 				path: "D:/other/a.pak".to_owned(),
 				size: 1.0,
 				crc32: None,
@@ -266,6 +268,7 @@ fn слияние_модов_не_меняет_существующие() {
 			ModEntry {
 				file_name: "b.pak".to_owned(),
 				name: "b".to_owned(),
+				title: None,
 				path: "D:/b.pak".to_owned(),
 				size: 0.0,
 				crc32: None,
@@ -290,6 +293,7 @@ fn невалидное_имя_мода_в_skipped() {
 			ModEntry {
 				file_name: "escape.pak".to_owned(),
 				name: "../escape".to_owned(),
+				title: None,
 				path: "D:/escape.pak".to_owned(),
 				size: 0.0,
 				crc32: None,
@@ -297,6 +301,7 @@ fn невалидное_имя_мода_в_skipped() {
 			ModEntry {
 				file_name: "good.pak".to_owned(),
 				name: "good".to_owned(),
+				title: None,
 				path: "D:/good.pak".to_owned(),
 				size: 0.0,
 				crc32: None,

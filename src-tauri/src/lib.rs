@@ -2,6 +2,7 @@
 
 mod commands;
 mod defaults;
+pub mod elevation;
 mod error;
 pub mod mcp;
 mod save_progress;

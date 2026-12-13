@@ -31,3 +31,21 @@ export async function switchDataMode(portable: boolean): Promise<SwitchModeDto> 
 export async function restartApp(): Promise<void> {
 	await call(commands.restartApp())
 }
+
+/** Запущена ли программа с правами администратора. */
+export async function isElevated(): Promise<boolean> {
+	return commands.isElevated()
+}
+
+/**
+ * Запускает копию программы с правами администратора.
+ * @returns `true` — копия стартовала, текущему окну пора закрыться.
+ */
+export async function relaunchAsAdmin(): Promise<boolean> {
+	return call(commands.relaunchAsAdmin())
+}
+
+/** Закрывает программу: нужно после запуска копии с правами администратора. */
+export async function quitApp(): Promise<void> {
+	await call(commands.quitApp())
+}

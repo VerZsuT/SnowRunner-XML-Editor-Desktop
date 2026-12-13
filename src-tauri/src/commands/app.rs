@@ -22,6 +22,28 @@ pub fn quit_app(app: AppHandle) -> AppResult<()> {
 	Ok(())
 }
 
+/// Запущен ли редактор с правами администратора.
+#[tauri::command]
+#[specta::specta]
+pub fn is_elevated() -> bool {
+	crate::elevation::is_elevated()
+}
+
+/// Запускает копию редактора с правами администратора.
+///
+/// `true` — копия стартовала, текущему окну пора закрыться: копия ждёт
+/// выхода процесса, чтобы не стать вторым экземпляром. `false` — пользователь
+/// отклонил UAC или программа уже запущена с правами.
+#[tauri::command]
+#[specta::specta]
+pub fn relaunch_as_admin() -> AppResult<bool> {
+	if crate::elevation::is_elevated() {
+		return Ok(false);
+	}
+
+	Ok(crate::elevation::relaunch_elevated())
+}
+
 /// Сбрасывает программу к первоначальному состоянию и перезапускает её.
 #[tauri::command]
 #[specta::specta]

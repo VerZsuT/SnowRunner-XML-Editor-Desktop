@@ -211,6 +211,7 @@ export const de: Locale = {
 		addSelected: 'Ausgewählte hinzufügen',
 		noFoundMods: 'Keine Mods gefunden',
 		filterMods: 'Nach Name filtern',
+		selectAll: 'Alle auswählen',
 		noModsMatch: 'Keine Mods mit diesem Namen',
 		addMod: 'Mod hinzufügen (.pak)',
 		syncMods: 'Mods aktualisieren',
@@ -248,7 +249,13 @@ export const de: Locale = {
 		advanced: 'Erweiterter Modus',
 		portable: 'Portabler Modus',
 		backupLimit: 'Anzahl aufzubewahrender Archivkopien',
-		backupLimitHint: 'Jede Kopie ist eine vollständige initial.pak'
+		backupLimitHint: 'Jede Kopie ist eine vollständige initial.pak',
+		runAsAdmin: 'Als Administrator starten',
+		runAsAdminHint: 'Beim Start fragt das Programm nach Administratorrechten: Ohne sie kann das Schreiben von initial.pak im Spielordner verweigert werden. Bei aktiviertem MCP-Server entfällt die automatische Erhöhung: Editor und KI-Client müssen mit denselben Rechten laufen',
+		adminRestart: 'Das Programm mit Administratorrechten neu starten?',
+		adminRestartNow: 'Neu starten',
+		adminLater: 'Später',
+		adminDeclined: 'Start als Administrator abgebrochen'
 	},
 
 	/** Import der Daten von 1.4.0. */

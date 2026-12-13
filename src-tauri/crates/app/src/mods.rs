@@ -24,6 +24,14 @@ pub struct ModEntry {
 	/// Название: имя каталога с распакованными файлами.
 	pub name: String,
 
+	/// Название мода для интерфейса из `modio.json` рядом с `.pak`.
+	///
+	/// У большинства модов файл называется `pc.pak`, поэтому имя файла ничего
+	/// не говорит пользователю: подпись берётся из метаданных mod.io, а `name`
+	/// остаётся техническим именем каталога `modsTemp`.
+	#[serde(default)]
+	pub title: Option<String>,
+
 	/// Путь к `.pak` файлу.
 	pub path: String,
 
@@ -45,6 +53,10 @@ pub struct ModEntry {
 pub struct ModCandidate {
 	/// Название мода: имя `.pak` без расширения.
 	pub name: String,
+
+	/// Название мода для интерфейса из `modio.json`; `None` — файла нет.
+	#[serde(default)]
+	pub title: Option<String>,
 
 	/// Путь к `.pak` файлу.
 	pub path: String,
@@ -100,6 +112,14 @@ impl Mods {
 
 		// mods.json можно изменить вручную: имя становится каталогом на диске.
 		entries.retain(|entry| is_valid_name(&entry.name));
+
+		// У записей прежних версий названия нет: подпись читается из modio.json
+		// при загрузке, чтобы список не показывал `pc.pak` до синхронизации.
+		for entry in &mut entries {
+			if entry.title.is_none() {
+				entry.title = read_title(Path::new(&entry.path));
+			}
+		}
 
 		Self { entries, path }
 	}
@@ -295,30 +315,37 @@ pub fn sync(
 fn sync_entry(entry: &ModEntry, target: &Path) -> ModEntry {
 	let pak = Path::new(&entry.path);
 	let unpacked = target.join(&entry.name);
+	let mut current = entry.clone();
+
+	// Название могло появиться в modio.json после добавления мода.
+	if let Some(title) = read_title(pak) {
+		current.title = Some(title);
+	}
+
 	let Ok(metadata) = fs::metadata(pak) else {
-		return entry.clone();
+		return current;
 	};
 
 	if !metadata.is_file() {
-		return entry.clone();
+		return current;
 	}
 
 	let size = metadata.len() as f64;
 	let Some(crc32) = archive_crc(pak) else {
-		return entry.clone();
+		return current;
 	};
 
 	if unpacked.is_dir() && entry.size == size && entry.crc32 == Some(crc32) {
-		return entry.clone();
+		return current;
 	}
 
 	match unpack(pak, target, &entry.name) {
 		Ok(size) => ModEntry {
 			size,
 			crc32: Some(crc32),
-			..entry.clone()
+			..current
 		},
-		Err(_) => entry.clone(),
+		Err(_) => current,
 	}
 }
 
@@ -455,8 +482,99 @@ pub fn find_candidates() -> Vec<ModCandidate> {
 		merge_candidates(&mut result, find_candidates_in(&dir));
 	}
 
-	result.sort_by(|left, right| left.name.cmp(&right.name));
+	sort_candidates(&mut result);
 	result
+}
+
+/// Название мода из `modio.json` рядом с `.pak`.
+///
+/// mod.io складывает мод в `<id>/modio.json` и `<id>/pc.pak`: поле `name` —
+/// название мода, `name_id` — запасной вариант, если `name` пуст. Нет файла,
+/// битый JSON или пустое имя — `None`: подпись строит интерфейс.
+pub fn read_title(pak: &Path) -> Option<String> {
+	let dir = pak.parent()?;
+	let source = fs::read(dir.join("modio.json")).ok()?;
+	let value: serde_json::Value = serde_json::from_slice(&source).ok()?;
+
+	for key in ["name", "name_id"] {
+		let title = value
+			.get(key)
+			.and_then(serde_json::Value::as_str)
+			.map(str::trim)
+			.filter(|title| !title.is_empty());
+
+		if let Some(title) = title {
+			return Some(title.to_owned());
+		}
+	}
+
+	None
+}
+
+/// Имя каталога мода для добавляемого `.pak`.
+///
+/// Запись с тем же путём сохраняет прежнее имя: повторное добавление файла
+/// обновляет мод, а не создаёт второй каталог. Новое имя — название из
+/// `modio.json`, иначе имя файла; `pc.pak` из каталога с номером мода получает
+/// номер вместо бесполезного `pc`. Занятое имя получает суффикс `-2`, `-3`, …
+pub fn entry_name(pak: &Path, title: Option<&str>, existing: &[ModEntry]) -> String {
+	let path = pak.to_string_lossy();
+
+	if let Some(entry) = existing
+		.iter()
+		.find(|entry| entry.path.eq_ignore_ascii_case(&path))
+	{
+		return entry.name.clone();
+	}
+
+	let stem = pak
+		.file_stem()
+		.and_then(|stem| stem.to_str())
+		.unwrap_or_default();
+	let base = match title.map(str::trim).filter(|title| !title.is_empty()) {
+		Some(title) => title,
+		None => fallback_stem(pak, stem),
+	};
+	let base = sanitize_name(base);
+	let mut name = base.clone();
+	let mut counter = 1_usize;
+
+	while existing
+		.iter()
+		.any(|entry| entry.name.eq_ignore_ascii_case(&name))
+	{
+		counter += 1;
+		name = format!("{base}-{counter}");
+	}
+
+	name
+}
+
+/// Имя файла без названия мода: `pc.pak` заменяется номером каталога mod.io.
+fn fallback_stem<'a>(pak: &'a Path, stem: &'a str) -> &'a str {
+	if !stem.eq_ignore_ascii_case("pc") {
+		return stem;
+	}
+
+	let folder = pak
+		.parent()
+		.and_then(Path::file_name)
+		.and_then(|name| name.to_str())
+		.filter(|name| name.bytes().all(|byte| byte.is_ascii_digit()));
+
+	folder.unwrap_or(stem)
+}
+
+/// Порядок найденных модов: по названию для интерфейса, затем по пути.
+///
+/// Без названия список сортировался бы по имени `.pak`, а у большинства
+/// модов это `pc` — порядок ничего не говорил бы пользователю.
+fn sort_candidates(candidates: &mut [ModCandidate]) {
+	candidates.sort_by_key(|candidate| {
+		let title = candidate.title.as_deref().unwrap_or(&candidate.name);
+
+		(title.to_lowercase(), candidate.path.to_lowercase())
+	});
 }
 
 /// `.pak` моды в каталоге и его непосредственных подкаталогах.
@@ -491,7 +609,7 @@ pub fn find_candidates_in(dir: &Path) -> Vec<ModCandidate> {
 		}
 	}
 
-	result.sort_by(|left, right| left.name.cmp(&right.name));
+	sort_candidates(&mut result);
 	result
 }
 
@@ -546,6 +664,7 @@ fn push_candidate(result: &mut Vec<ModCandidate>, path: &Path) {
 	}
 
 	result.push(ModCandidate {
+		title: read_title(Path::new(&path)),
 		name: name.to_owned(),
 		path,
 	});

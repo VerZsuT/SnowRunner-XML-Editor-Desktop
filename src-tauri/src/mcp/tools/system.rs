@@ -629,6 +629,7 @@ mod tests {
 			mods: vec![ModEntry {
 				file_name: "mod.pak".to_owned(),
 				name: "mod".to_owned(),
+				title: None,
 				path: "C:/mods/mod.pak".to_owned(),
 				size: 10.0,
 				crc32: None,

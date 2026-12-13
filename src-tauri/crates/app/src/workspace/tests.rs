@@ -47,6 +47,7 @@ fn mod_entry() -> ModEntry {
 	ModEntry {
 		file_name: "sample.pak".to_owned(),
 		name: "sample".to_owned(),
+		title: None,
 		path: "sample.pak".to_owned(),
 		size: 0.0,
 		crc32: None,

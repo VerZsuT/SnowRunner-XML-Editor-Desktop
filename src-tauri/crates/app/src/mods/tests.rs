@@ -12,6 +12,7 @@ fn entry(name: &str, path: &str) -> ModEntry {
 	ModEntry {
 		file_name: format!("{name}.pak"),
 		name: name.to_owned(),
+		title: None,
 		path: path.to_owned(),
 		size: 1.0,
 		crc32: None,
@@ -220,6 +221,7 @@ fn pak_entry(pak: &Path, name: &str) -> ModEntry {
 	ModEntry {
 		file_name: format!("{name}.pak"),
 		name: name.to_owned(),
+		title: None,
 		path: pak.to_string_lossy().into_owned(),
 		size,
 		crc32: None,
@@ -458,6 +460,180 @@ fn слишком_большое_превью_не_читается() {
 	.unwrap();
 
 	assert_eq!(preview(&root, "my_mod", "big").unwrap(), None);
+
+	let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn читает_название_из_modio_json() {
+	let dir = work_dir();
+	let pak = dir.join("1765360/pc.pak");
+
+	fs::create_dir_all(pak.parent().unwrap()).unwrap();
+	fs::write(&pak, b"pak").unwrap();
+
+	assert_eq!(read_title(&pak), None, "без modio.json названия нет");
+
+	fs::write(
+		pak.parent().unwrap().join("modio.json"),
+		br#"{"id":1765360,"name":"  KAMAZ 65201  "}"#,
+	)
+	.unwrap();
+	assert_eq!(read_title(&pak).as_deref(), Some("KAMAZ 65201"));
+
+	// Пустое `name` заменяется слагом `name_id`.
+	fs::write(
+		pak.parent().unwrap().join("modio.json"),
+		br#"{"id":1765360,"name":"","name_id":"kamaz65115"}"#,
+	)
+	.unwrap();
+	assert_eq!(read_title(&pak).as_deref(), Some("kamaz65115"));
+
+	fs::write(pak.parent().unwrap().join("modio.json"), b"{").unwrap();
+	assert_eq!(read_title(&pak), None, "битый JSON не ломает список");
+
+	let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn имя_каталога_мода_уникально_для_pc_pak() {
+	let dir = work_dir();
+	let first = dir.join("1765360/pc.pak");
+	let second = dir.join("176593/pc.pak");
+
+	fs::create_dir_all(first.parent().unwrap()).unwrap();
+	fs::create_dir_all(second.parent().unwrap()).unwrap();
+	fs::write(&first, b"pak").unwrap();
+	fs::write(&second, b"pak").unwrap();
+
+	assert_eq!(entry_name(&first, Some("KAMAZ 65201"), &[]), "kamaz-65201");
+
+	let existing = vec![entry("kamaz-65201", &first.to_string_lossy())];
+
+	assert_eq!(
+		entry_name(&first, Some("KAMAZ 65201"), &existing),
+		"kamaz-65201",
+		"повторное добавление того же файла сохраняет имя"
+	);
+	assert_eq!(
+		entry_name(&second, Some("KAMAZ 65201"), &existing),
+		"kamaz-65201-2",
+		"занятое название получает суффикс"
+	);
+	assert_eq!(
+		entry_name(&first, None, &[]),
+		"1765360",
+		"pc.pak из каталога мода получает номер mod.io"
+	);
+	assert_eq!(entry_name(&second, None, &[]), "176593");
+}
+
+#[test]
+fn имя_каталога_без_номера_мода_остаётся_именем_файла() {
+	let dir = work_dir();
+	let pak = dir.join("downloads/pc.pak");
+
+	fs::create_dir_all(pak.parent().unwrap()).unwrap();
+	fs::write(&pak, b"pak").unwrap();
+
+	assert_eq!(entry_name(&pak, None, &[]), "pc");
+
+	let existing = vec![entry("pc", &pak.to_string_lossy())];
+	let another = dir.join("other/pc.pak");
+
+	fs::create_dir_all(another.parent().unwrap()).unwrap();
+	fs::write(&another, b"pak").unwrap();
+	assert_eq!(entry_name(&another, None, &existing), "pc-2");
+}
+
+#[test]
+fn кандидаты_сортируются_по_названию_мода() {
+	let dir = work_dir();
+	let first = dir.join("100/pc.pak");
+	let second = dir.join("200/pc.pak");
+	let plain = dir.join("300/truck.pak");
+
+	for pak in [&first, &second, &plain] {
+		fs::create_dir_all(pak.parent().unwrap()).unwrap();
+		fs::write(pak, b"pak").unwrap();
+	}
+
+	fs::write(
+		first.parent().unwrap().join("modio.json"),
+		br#"{"name":"Zeta"}"#,
+	)
+	.unwrap();
+	fs::write(
+		second.parent().unwrap().join("modio.json"),
+		br#"{"name":"Alpha"}"#,
+	)
+	.unwrap();
+
+	let found = find_candidates_in(&dir);
+
+	assert_eq!(
+		found
+			.iter()
+			.map(|item| item.title.as_deref().unwrap_or(&item.name))
+			.collect::<Vec<_>>(),
+		["Alpha", "truck", "Zeta"],
+		"порядок по названию, а не по одинаковому pc.pak"
+	);
+	assert_eq!(found[0].title.as_deref(), Some("Alpha"));
+
+	let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn загрузка_читает_название_старой_записи() {
+	let dir = work_dir();
+	let pak = dir.join("1765360/pc.pak");
+	let jsons = dir.join("jsons/mods.json");
+
+	fs::create_dir_all(pak.parent().unwrap()).unwrap();
+	fs::write(&pak, b"pak").unwrap();
+	fs::write(
+		pak.parent().unwrap().join("modio.json"),
+		br#"{"name":"KAMAZ 65201"}"#,
+	)
+	.unwrap();
+	fs::create_dir_all(jsons.parent().unwrap()).unwrap();
+	fs::write(
+		&jsons,
+		serde_json::to_vec(&vec![entry("pc", &pak.to_string_lossy())]).unwrap(),
+	)
+	.unwrap();
+
+	let mods = Mods::load(&jsons);
+
+	assert_eq!(
+		mods.entries()[0].title.as_deref(),
+		Some("KAMAZ 65201"),
+		"подпись доступна до синхронизации"
+	);
+
+	let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sync_добавляет_название_моду() {
+	let dir = work_dir();
+	let target = dir.join("modsTemp");
+	let pak = dir.join("1765360/pc.pak");
+
+	fs::create_dir_all(pak.parent().unwrap()).unwrap();
+	fs::write(
+		pak.parent().unwrap().join("modio.json"),
+		br#"{"name":"KAMAZ 65201"}"#,
+	)
+	.unwrap();
+	write_mod_pak(&pak, &[("classes\\truck.xml", b"<Truck />")]);
+
+	let old = pak_entry(&pak, "1765360");
+	let (synced, cancelled) = sync(std::slice::from_ref(&old), &target, || false, |_, _, _| {});
+
+	assert!(!cancelled);
+	assert_eq!(synced[0].title.as_deref(), Some("KAMAZ 65201"));
 
 	let _ = fs::remove_dir_all(&dir);
 }

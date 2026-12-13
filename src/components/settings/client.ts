@@ -1,7 +1,16 @@
 import type { Config, DocumentInfo, LegacyCandidateDto, PathsDto, SwitchModeDto } from '@/api/bindings'
 import { documentClient } from '@/api/documents'
 import { legacyScan } from '@/api/legacy'
-import { loadConfig, loadPaths, restartApp, saveConfig, switchDataMode } from '@/api/settings'
+import {
+	isElevated,
+	loadConfig,
+	loadPaths,
+	quitApp,
+	relaunchAsAdmin,
+	restartApp,
+	saveConfig,
+	switchDataMode
+} from '@/api/settings'
 
 /** Клиент окна настроек: подменяется в тестах. */
 export interface SettingsClient {
@@ -20,6 +29,15 @@ export interface SettingsClient {
 	/** Перезапускает программу. */
 	restart(): Promise<void>
 
+	/** Запущена ли программа с правами администратора. */
+	elevated(): Promise<boolean>
+
+	/** Запускает копию с правами администратора; `true` — текущему окну пора закрыться. */
+	relaunchAsAdmin(): Promise<boolean>
+
+	/** Закрывает программу: нужно после запуска копии с правами администратора. */
+	quit(): Promise<void>
+
 	/** Документы с несохранёнными правками: перед импортом их нужно сохранить. */
 	dirty(): Promise<DocumentInfo[]>
 
@@ -37,6 +55,9 @@ export const settingsClient: SettingsClient = {
 	paths: loadPaths,
 	switchMode: switchDataMode,
 	restart: restartApp,
+	elevated: isElevated,
+	relaunchAsAdmin,
+	quit: quitApp,
 	dirty: () => documentClient.dirty(),
 	scan: legacyScan,
 	reload: () => window.location.reload()

@@ -43,6 +43,29 @@
 		border-top: 1px solid var(--ant-color-split);
 	}
 
+	&-found-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+	}
+
+	&-select-all {
+		font-size: 12px;
+	}
+
+	&-name {
+		display: inline-flex;
+		align-items: baseline;
+		gap: 6px;
+		min-width: 0;
+	}
+
+	&-file {
+		color: var(--ant-color-text-tertiary);
+		font-size: 12px;
+	}
+
 	&-found-list {
 		max-height: 160px;
 	}

@@ -47,7 +47,8 @@ function config(): Config {
 		useMods: true,
 		openWhatsNew: false,
 		advancedMode: false,
-		aiMcp: false
+		aiMcp: false,
+		runAsAdmin: true
 	}
 }
 
@@ -63,6 +64,9 @@ function client(overrides: Partial<SettingsClient> = {}): SettingsClient {
 			copied: 2
 		})),
 		restart: vi.fn(async () => {}),
+		elevated: vi.fn(async () => false),
+		relaunchAsAdmin: vi.fn(async () => true),
+		quit: vi.fn(async () => {}),
 		dirty: vi.fn(async () => []),
 		scan: vi.fn(async () => []),
 		reload: vi.fn(),
@@ -122,7 +126,7 @@ describe('SettingsModal', () => {
 		}
 
 		expect(screen.queryByText('Оптимизировать распаковку')).not.toBeInTheDocument()
-		expect(screen.getAllByRole('switch')).toHaveLength(5)
+		expect(screen.getAllByRole('switch')).toHaveLength(6)
 	})
 
 	it('показывает пояснение MCP-сервера при наведении', async () => {
@@ -142,8 +146,7 @@ describe('SettingsModal', () => {
 		expect(screen.getAllByRole('switch')[3]).not.toBeChecked()
 	})
 
-	it('показывает подсказку о копиях архива при наведении', async () => {
-		const { backupLimit, backupLimitHint } = LOCALES[Lang.ru].settings
+	it('показывает подсказку о копиях архива при наведении', async () => {		const { backupLimit, backupLimitHint } = LOCALES[Lang.ru].settings
 
 		render(
 			<AntApp>
@@ -190,6 +193,70 @@ describe('SettingsModal', () => {
 		await userEvent.click(await screen.findByRole('button', { name: ai.restartLater }))
 
 		expect(fake.restart).not.toHaveBeenCalled()
+	})
+
+	it('предлагает перезапуск с правами администратора', async () => {
+		const texts = LOCALES[Lang.ru].settings
+		const fake = client({
+			config: vi.fn(async () => ({ ...config(), runAsAdmin: false })),
+			elevated: vi.fn(async () => false)
+		})
+
+		render(
+			<AntApp>
+				<SettingsModal open onClose={() => {}} client={fake} />
+			</AntApp>
+		)
+
+		await userEvent.click((await screen.findAllByRole('switch'))[5])
+
+		await waitFor(() => expect(fake.saveConfig).toHaveBeenCalledWith(expect.objectContaining({ runAsAdmin: true })))
+		expect(await screen.findByRole('button', { name: texts.adminRestartNow })).toBeInTheDocument()
+
+		await userEvent.click(await screen.findByRole('button', { name: texts.adminRestartNow }))
+
+		expect(fake.relaunchAsAdmin).toHaveBeenCalledTimes(1)
+		expect(fake.quit).toHaveBeenCalledTimes(1)
+	})
+
+	it('не предлагает перезапуск, если права уже есть', async () => {
+		const texts = LOCALES[Lang.ru].settings
+		const fake = client({
+			config: vi.fn(async () => ({ ...config(), runAsAdmin: false })),
+			elevated: vi.fn(async () => true)
+		})
+
+		render(
+			<AntApp>
+				<SettingsModal open onClose={() => {}} client={fake} />
+			</AntApp>
+		)
+
+		await userEvent.click((await screen.findAllByRole('switch'))[5])
+
+		await waitFor(() => expect(fake.saveConfig).toHaveBeenCalledWith(expect.objectContaining({ runAsAdmin: true })))
+		expect(screen.queryByText(texts.adminRestart)).not.toBeInTheDocument()
+	})
+
+	it('сообщает, что запуск от администратора отменён', async () => {
+		const texts = LOCALES[Lang.ru].settings
+		const fake = client({
+			config: vi.fn(async () => ({ ...config(), runAsAdmin: false })),
+			elevated: vi.fn(async () => false),
+			relaunchAsAdmin: vi.fn(async () => false)
+		})
+
+		render(
+			<AntApp>
+				<SettingsModal open onClose={() => {}} client={fake} />
+			</AntApp>
+		)
+
+		await userEvent.click((await screen.findAllByRole('switch'))[5])
+		await userEvent.click(await screen.findByRole('button', { name: texts.adminRestartNow }))
+
+		expect(await screen.findByText(texts.adminDeclined)).toBeInTheDocument()
+		expect(fake.quit).not.toHaveBeenCalled()
 	})
 
 	it('сохраняет переключатель обновлений', async () => {

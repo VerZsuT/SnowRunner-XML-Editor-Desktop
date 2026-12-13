@@ -457,7 +457,7 @@ describe('ListsPage', () => {
 		await userEvent.click(await screen.findByText('Моды'))
 		await userEvent.click(await screen.findByRole('button', { name: 'Изменить' }))
 
-		await userEvent.click(await screen.findByText('found_mod'))
+		await userEvent.click(await screen.findByText('found_mod.pak'))
 		await userEvent.click(screen.getByRole('button', { name: 'Добавить выбранные' }))
 
 		await waitFor(() => expect(mods.add).toHaveBeenCalledWith(candidate.path))

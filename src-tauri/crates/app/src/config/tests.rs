@@ -89,7 +89,23 @@ fn отсутствующие_поля_получают_значения_по_у
 
 	assert_eq!(config.initial_path.as_deref(), Some("C:/game/initial.pak"));
 	assert!(config.use_mods);
+	assert!(
+		config.run_as_admin,
+		"запуск от администратора включён по умолчанию"
+	);
 	assert_eq!(config.backup_limit, 3, "число бэкапов по умолчанию — 3");
+}
+
+#[test]
+fn выключенный_запуск_от_администратора_сохраняется() {
+	let dir = work_dir();
+	let store = ConfigStore::new(dir.join("config.json"));
+	let mut config = Config::new("2.0.1", false);
+
+	config.run_as_admin = false;
+	store.save(&config).unwrap();
+
+	assert!(!store.load(Config::default()).run_as_admin);
 }
 
 #[test]

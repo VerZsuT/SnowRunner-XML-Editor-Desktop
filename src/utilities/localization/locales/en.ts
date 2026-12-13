@@ -211,6 +211,7 @@ export const en: Locale = {
 		addSelected: 'Add selected',
 		noFoundMods: 'No mods found',
 		filterMods: 'Filter by name',
+		selectAll: 'Select all',
 		noModsMatch: 'No mods with this name',
 		addMod: 'Add mod (.pak)',
 		syncMods: 'Refresh mods',
@@ -248,7 +249,13 @@ export const en: Locale = {
 		advanced: 'Advanced mode',
 		portable: 'Portable mode',
 		backupLimit: 'Archive copies to keep',
-		backupLimitHint: 'Each copy is a complete initial.pak'
+		backupLimitHint: 'Each copy is a complete initial.pak',
+		runAsAdmin: 'Run as administrator',
+		runAsAdminHint: 'The program asks for administrator rights on startup: without them writing initial.pak in the game folder may be denied. With the MCP server enabled, automatic elevation is skipped: the editor and the AI client must run with the same rights',
+		adminRestart: 'Restart the program with administrator rights?',
+		adminRestartNow: 'Restart',
+		adminLater: 'Later',
+		adminDeclined: 'Running as administrator was cancelled'
 	},
 
 	/** 1.4.0 data import. */

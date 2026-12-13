@@ -254,8 +254,21 @@ export function ModsModal({
 	// Фильтр по имени не трогает выбор: скрытый мод остаётся отмеченным.
 	const query = filter.trim().toLowerCase()
 	const visible = query
-		? available.filter(candidate => candidate.name.toLowerCase().includes(query))
+		? available.filter(candidate => `${candidate.title ?? ''} ${candidate.name}`
+			.toLowerCase()
+			.includes(query))
 		: available
+	const visiblePaths = visible.map(candidate => candidate.path)
+	const visibleSelected = visiblePaths.filter(path => selected.includes(path)).length
+	const allVisible = visible.length > 0 && visibleSelected === visible.length
+	const someVisible = visibleSelected > 0 && !allVisible
+
+	/** Отмечает или снимает все видимые моды; скрытые фильтром не трогает. */
+	function toggleVisible(checked: boolean) {
+		setSelected(current => checked
+			? [...current, ...visiblePaths.filter(path => !current.includes(path))]
+			: current.filter(path => !visiblePaths.includes(path)))
+	}
 
 	return (
 		<Modal
@@ -277,7 +290,7 @@ export function ModsModal({
 										<div key={mod.name} className="mods-modal-item">
 											<div className="mods-modal-info">
 												<Typography.Text ellipsis={{ tooltip: mod.path }}>
-													{mod.name}
+													{modLabel(mod)}
 												</Typography.Text>
 												<Typography.Text type="secondary" ellipsis={{ tooltip: mod.path }}>
 													{mod.path}
@@ -296,7 +309,20 @@ export function ModsModal({
 								</div>
 							)}
 						<div className="mods-modal-found">
-							<Typography.Text strong>{texts.foundMods}</Typography.Text>
+							<div className="mods-modal-found-head">
+								<Typography.Text strong>{texts.foundMods}</Typography.Text>
+								{available.length > 0 && (
+									<Checkbox
+										className="mods-modal-select-all"
+										checked={allVisible}
+										indeterminate={someVisible}
+										disabled={busy || visible.length === 0}
+										onChange={event => toggleVisible(event.target.checked)}
+									>
+										{texts.selectAll}
+									</Checkbox>
+								)}
+							</div>
 							{found === null
 								? <div className="mods-modal-spin"><Spin size="small" /></div>
 								: available.length === 0
@@ -323,7 +349,14 @@ export function ModsModal({
 																	? [...current, candidate.path]
 																	: current.filter(path => path !== candidate.path))}
 															>
-																<span title={candidate.path}>{candidate.name}</span>
+																<span className="mods-modal-name" title={candidate.path}>
+																	{candidateLabel(candidate)}
+																	{candidate.title && (
+																		<span className="mods-modal-file">
+																			{fileName(candidate.path)}
+																		</span>
+																	)}
+																</span>
 															</Checkbox>
 														))}
 													</div>
@@ -383,4 +416,55 @@ export function ModsModal({
 /** Текст ошибки. */
 function toMessage(reason: unknown): string {
 	return reason instanceof Error ? reason.message : String(reason)
+}
+
+/** Последний компонент пути: имя файла. */
+function fileName(path: string): string {
+	const index = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+
+	return index >= 0 ? path.slice(index + 1) : path
+}
+
+/** Каталог, в котором лежит `.pak`; `null` — путь без каталога. */
+function folderName(path: string): string | null {
+	const index = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+
+	if (index <= 0) {
+		return null
+	}
+
+	const parent = path.slice(0, index)
+	const parentIndex = Math.max(parent.lastIndexOf('/'), parent.lastIndexOf('\\'))
+
+	return parent.slice(parentIndex + 1) || null
+}
+
+/**
+ * Подпись установленного мода.
+ *
+ * Настоящее название приходит из `modio.json`; у прежних записей его нет,
+ * поэтому показываются файл и каталог mod.io — без каталога `pc.pak` не
+ * различает моды.
+ */
+export function modLabel(mod: ModEntry): string {
+	if (mod.title) {
+		return mod.title
+	}
+
+	const folder = folderName(mod.path)
+
+	return folder ? `${mod.fileName} — ${folder}` : mod.fileName
+}
+
+/** Подпись найденного мода: название из `modio.json`, иначе файл и каталог. */
+function candidateLabel(candidate: ModCandidate): string {
+	if (candidate.title) {
+		return candidate.title
+	}
+
+	const file = fileName(candidate.path)
+	const folder = folderName(candidate.path)
+
+	// Каталог полезен только для `pc.pak`: у остальных имя файла говорит само.
+	return folder && candidate.name.toLowerCase() === 'pc' ? `${file} — ${folder}` : file
 }

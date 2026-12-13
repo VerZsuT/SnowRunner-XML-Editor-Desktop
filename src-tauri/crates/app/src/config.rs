@@ -67,6 +67,13 @@ pub struct Config {
 	/// флага применяется после перезапуска программы.
 	pub ai_mcp: bool,
 
+	/// Запускать программу от имени администратора.
+	///
+	/// Запись `initial.pak` в каталоге игры требует прав администратора;
+	/// по умолчанию программа поднимает их при запуске. Выключенный флаг
+	/// оставляет обычный запуск без UAC. Применяется при следующем запуске.
+	pub run_as_admin: bool,
+
 	/// Сколько датированных бэкапов хранить (1–20).
 	#[serde(default = "default_backup_limit")]
 	pub backup_limit: u8,
@@ -89,6 +96,7 @@ impl Default for Config {
 			open_whats_new: true,
 			advanced_mode: false,
 			ai_mcp: false,
+			run_as_admin: true,
 			backup_limit: default_backup_limit(),
 		}
 	}

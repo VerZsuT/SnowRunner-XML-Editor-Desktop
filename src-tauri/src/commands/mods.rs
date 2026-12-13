@@ -54,10 +54,14 @@ pub async fn add_mod(state: State<'_, AppState>, path: String) -> AppResult<Vec<
 		return Err(CommandError::not_found(path));
 	}
 
-	let name = pak
-		.file_stem()
-		.map(|stem| mods::sanitize_name(&stem.to_string_lossy()))
-		.unwrap_or_else(|| "mod".to_owned());
+	// Название берётся из `modio.json` рядом с `.pak`: у модов файл обычно
+	// называется `pc.pak`, и имя файла не годится ни в подпись, ни в каталог.
+	let title = mods::read_title(&pak);
+	let name = {
+		let store = state.mods();
+
+		mods::entry_name(&pak, title.as_deref(), store.entries())
+	};
 	let target = state.paths().mods_temp();
 	let unpack_pak = pak.clone();
 	let unpack_name = name.clone();
@@ -78,6 +82,7 @@ pub async fn add_mod(state: State<'_, AppState>, path: String) -> AppResult<Vec<
 			.map(|name| name.to_string_lossy().into_owned())
 			.unwrap_or_default(),
 		name,
+		title,
 		path: pak.to_string_lossy().into_owned(),
 		size,
 		crc32: mods::archive_crc(&pak),

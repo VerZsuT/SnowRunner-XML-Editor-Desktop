@@ -145,6 +145,42 @@ export function SettingsModal({ open, onClose, client = settingsClient }: Settin
 		})
 	}
 
+	/**
+	 * Включает запуск от администратора.
+	 *
+	 * Флаг сохраняется сразу; при включении без прав предлагается перезапуск,
+	 * потому что текущий процесс остаётся без UAC. Отказ от UAC не отменяет
+	 * настройку: следующий запуск снова попросит права.
+	 */
+	async function changeAdmin(enabled: boolean) {
+		if (!await update({ runAsAdmin: enabled })) {
+			return
+		}
+
+		if (!enabled || await client.elevated().catch(() => false)) {
+			return
+		}
+
+		modal.confirm({
+			title: texts.adminRestart,
+			okText: texts.adminRestartNow,
+			cancelText: texts.adminLater,
+			onOk: async () => {
+				try {
+					if (!await client.relaunchAsAdmin()) {
+						message.warning(texts.adminDeclined)
+
+						return
+					}
+
+					await client.quit()
+				} catch (reason) {
+					message.error(toMessage(reason))
+				}
+			}
+		})
+	}
+
 	function confirmMode(portable: boolean) {		modal.confirm({
 			title: setupTexts.modeConfirm,
 			okText: portable ? setupTexts.modePortable : setupTexts.modeInstalled,
@@ -236,6 +272,12 @@ export function SettingsModal({ open, onClose, client = settingsClient }: Settin
 									checked={paths.mode === 'portable'}
 									disabled={paths.mode === 'dev'}
 									onChange={value => confirmMode(value)}
+								/>
+								<SwitchOption
+									label={texts.runAsAdmin}
+									hint={texts.runAsAdminHint}
+									checked={config.runAsAdmin ?? true}
+									onChange={value => void changeAdmin(value)}
 								/>
 							</div>
 
