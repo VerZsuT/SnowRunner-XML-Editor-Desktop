@@ -369,6 +369,9 @@ cargo fmt --manifest-path src-tauri/Cargo.toml --check
 Сборка артефактов с именами, которые ждёт автообновление:
 
 ```powershell
+# LTO и один кодоген-юнит — как в CI: exe и установщик меньше примерно на 1,5 МБ
+$env:CARGO_PROFILE_RELEASE_LTO = 'fat'
+$env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
 npm run tauri:build
 
 New-Item -ItemType Directory -Force release | Out-Null
@@ -379,6 +382,12 @@ Copy-Item src-tauri/target/release/SnowRunnerXMLEditor.exe portable/
 New-Item -ItemType File -Force portable/portable.txt | Out-Null
 Compress-Archive -Path portable/* -DestinationPath release/SnowRunnerXMLEditor.zip
 ```
+
+Переходный `.rar` для портативной 1.4.0 собирается из тех же двух файлов: `Rar.exe` из
+установленного WinRAR (путь — по месту установки), запуск из `portable`, чтобы файлы лежали
+в корне архива: `Rar.exe a -m5 ..\release\SnowRunnerXMLEditor.rar SnowRunnerXMLEditor.exe portable.txt`.
+`SHA256SUMS.txt` — по строке на файл: хеш и имя через два пробела, для `.exe`, `.zip` и
+`.rar`, с переводами строк CRLF; в тексте релиза их дублирует блок «Контрольные суммы».
 
 Проверка и публикация через GitHub CLI (после `gh auth login`):
 
