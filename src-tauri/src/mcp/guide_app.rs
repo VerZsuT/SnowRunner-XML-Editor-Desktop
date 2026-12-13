@@ -116,7 +116,7 @@ Permissions
 - The user can revoke access at any time; later calls return `accessDenied` or `aiModeRequired`.
 
 Documents, ref, selector, hash
-- Address a document as `{kind, name, mod?}`; an addon as `{kind:"addon", path}`. `docId` belongs to the advanced `sxmle_open`/`sxmle_close` only.
+- Address a document as `{kind, name, mod?}`; an addon as `{kind:"addon", path}`. `docId` belongs to the advanced `sxmle_open`/`sxmle_close` only. `path` must come from `sxmle_get_vehicle`/`sxmle_search`: it is canonicalized, and only managed documents or listed addons are accepted (any other archive entry needs `sxmle_request_archive_access`).
 - `ref` is an XML path from `sxmle_get_vehicle`; `selector` is a path inside a document (`/TruckData/Wheels/Wheel`); `attribute` is an XML attribute name (`Torque`, `Mass`).
 - `hash` and `revision` describe the current tree. Pass `hash` as `expectHash` and the revision you read as `expect`; a mismatch returns `conflict` with `current`/`expected`.
 
@@ -294,13 +294,13 @@ Archive entries
 - `sxmle_request_archive_access {entries, mode}` - `entries` is up to 20 exact archive names or `["*"]`; `mode` is `read` or `write`. The user sees the exact names, the mode and the reason in a dialog; the tool blocks until the decision or a timeout.
 - Grants are per name and mode (read-all and allowlist are separate); the user can revoke them at any time.
 - A second pending request while one is open returns `operationBusy`; wait, do not spam requests.
-- `write_entry` remains in memory (`pending`) until `sxmle_save`; a revoke discards the pending write with `accessDenied`.
+- `write_entry` remains in memory (`pending`) until `sxmle_save`; a revoke discards the pending write with `accessDenied` and returns its file on disk to the archive content.
 
 Rules of use
 - Request the minimum: exact names, not `["*"]`, and only when the task needs them.
 - Put the real reason in the reason: the user must recognize the file from the dialog.
 - Do not use archive writes for managed documents (trucks, engines, addons): use document tools with `expectHash`.
-- If the user asks to stop, call `sxmle_discard` for pending changes.
+- If the user asks to stop, call `sxmle_discard` for pending changes; it refuses with `operationBusy` while a save is running, so retry after it finishes.
 "#;
 
 /// `api-errors`: коды, поля и что делать дальше.

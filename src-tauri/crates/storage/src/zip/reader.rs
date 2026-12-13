@@ -32,6 +32,14 @@ const MAX_ENTRIES_RESERVE: u64 = 1_048_576;
 /// повреждённом или специально собранном архиве.
 pub(crate) const MAX_ENTRY_SIZE: u64 = 512 * 1024 * 1024;
 
+/// Предел суммарного объёма одной распаковки: защита от zip-бомбы.
+///
+/// Считается по объявленным в central directory размерам записей до чтения
+/// данных, поэтому архив с завышенными размерами отвергается, не записав
+/// байты на диск. 16 ГиБ заведомо больше распаковки игры и заведомо меньше
+/// свободного места на типичном диске.
+pub(crate) const MAX_TOTAL_EXTRACT_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+
 /// Итог извлечения записей из архива.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExtractReport {
@@ -192,10 +200,36 @@ impl ZipArchive {
 	/// Каталоги, уже созданные в этом вызове, запоминаются: `create_dir_all`
 	/// вызывается только для нового каталога. На дереве игры это экономит
 	/// десятки тысяч системных вызовов (уникальных каталогов около четырёхсот).
+	///
+	/// Суммарный объём выборки ограничен [MAX_TOTAL_EXTRACT_BYTES]; предел
+	/// проверяется по объявленным размерам до чтения каждой записи.
 	pub fn extract_selected(
 		&self,
 		filter: impl Fn(&EntryMeta) -> bool,
 		dest: &Path,
+		cancel: impl FnMut() -> bool,
+		on_progress: impl FnMut(usize, usize),
+	) -> Result<ExtractReport, ZipError> {
+		self.extract_selected_with_budget(
+			filter,
+			dest,
+			MAX_TOTAL_EXTRACT_BYTES,
+			cancel,
+			on_progress,
+		)
+	}
+
+	/// Извлечь записи с явным пределом суммарного объёма.
+	///
+	/// Отдельный метод нужен тестам: проверить срабатывание предела на
+	/// обычном размере данных без 16 ГиБ. Поведение то же, что у
+	/// [Self::extract_selected]; `limit` — допустимая сумма объявленных
+	/// `uncompressed_size` файловых записей.
+	pub(crate) fn extract_selected_with_budget(
+		&self,
+		filter: impl Fn(&EntryMeta) -> bool,
+		dest: &Path,
+		limit: u64,
 		mut cancel: impl FnMut() -> bool,
 		mut on_progress: impl FnMut(usize, usize),
 	) -> Result<ExtractReport, ZipError> {
@@ -207,6 +241,7 @@ impl ZipArchive {
 		created.insert(dest.to_path_buf());
 		let mut files = 0usize;
 		let mut bytes = 0u64;
+		let mut declared = 0u64;
 		for (index, entry) in selected.iter().enumerate() {
 			if cancel() {
 				return Err(ZipError::Cancelled);
@@ -217,6 +252,23 @@ impl ZipArchive {
 					fs::create_dir_all(&path)?;
 				}
 			} else {
+				// Бюджет считается по объявленному размеру до чтения данных:
+				// бомба отвергается, не записав байты на диск. Уже записанные
+				// файлы остаются, как при отмене.
+				declared = declared.checked_add(entry.uncompressed_size).ok_or(
+					ZipError::ExtractLimit {
+						total: u64::MAX,
+						limit,
+					},
+				)?;
+
+				if declared > limit {
+					return Err(ZipError::ExtractLimit {
+						total: declared,
+						limit,
+					});
+				}
+
 				// Проверка по ссылке не создаёт PathBuf для уже известного каталога.
 				if let Some(parent) = path.parent()
 					&& !created.contains(parent)

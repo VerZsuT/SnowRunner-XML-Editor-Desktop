@@ -81,6 +81,7 @@ function exitReport(overrides: Partial<AiExitReportDto> = {}): AiExitReportDto {
 		entriesSaved: 0,
 		discarded: 0,
 		backup: null,
+		leftover: [],
 		archive: archiveStatus(),
 		...overrides
 	}

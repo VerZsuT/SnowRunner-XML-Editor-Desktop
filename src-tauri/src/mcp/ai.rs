@@ -10,10 +10,13 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+
+use crate::mcp::error::ToolError;
 
 /// Предельное число записей журнала вызовов.
 pub const CALL_LOG_LIMIT: usize = 200;
@@ -293,11 +296,54 @@ impl Default for AiInner {
 	}
 }
 
+/// Снимок права записи: эпоха на момент проверки режима и поимённого гранта.
+///
+/// Билет берётся до замка документов, а проверяется под ним — атомарным
+/// чтением эпохи, без мьютекса [`AiState`]. Так отзыв разрешения или выход из
+/// режима, произошедший, пока вызов ждал замок, отменяет запоздалую мутацию
+/// (план 16, §3.1).
+#[derive(Debug, Clone, Copy)]
+pub struct WriteTicket {
+	/// Эпоха авторизации на момент выдачи билета.
+	epoch: u64,
+}
+
+impl WriteTicket {
+	/// Режим не менялся с момента выдачи билета.
+	pub fn ensure_mode(&self, ai: &AiState) -> Result<(), ToolError> {
+		if self.epoch == ai.epoch() {
+			return Ok(());
+		}
+
+		Err(ToolError::ai_mode_required().with_hint(
+			"AI mode was turned off or a write permission was revoked while the call was waiting; ask the user to enable it again.",
+		))
+	}
+
+	/// Разрешение на запись записи не менялось.
+	pub fn ensure_entry(&self, ai: &AiState, archive_name: &str) -> Result<(), ToolError> {
+		if self.epoch == ai.epoch() {
+			return Ok(());
+		}
+
+		Err(ToolError::access_denied(format!(
+			"Permission to write archive entry `{archive_name}` was revoked while the call was waiting."
+		))
+		.with_hint("Ask the user to grant access again with sxmle_request_archive_access.")
+		.with_extra("archiveName", archive_name.to_owned()))
+	}
+}
+
 /// Состояние режима AI.
+///
+/// Эпоха авторизации растёт при `enter`, `leave` и отзыве разрешения на запись;
+/// `grant` и отзыв чтения её не трогают. Она лежит рядом с `inner`, а не внутри:
+/// её читают под замком документов без мьютекса `AiState` (план 16, §3.1).
 #[derive(Debug, Default)]
 pub struct AiState {
 	inner: Mutex<AiInner>,
 	decided: Condvar,
+	epoch: AtomicU64,
 }
 
 impl AiState {
@@ -309,6 +355,62 @@ impl AiState {
 	/// Захватывает данные, игнорируя отравление мьютекса.
 	fn lock(&self) -> MutexGuard<'_, AiInner> {
 		self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+	}
+
+	/// Текущая эпоха авторизации записи.
+	///
+	/// Читается без мьютекса `AiState`: только так билет можно проверить под
+	/// замком документов, не нарушая порядок блокировок (`documents → ai`
+	/// запрещён, docs/backend.md).
+	pub fn epoch(&self) -> u64 {
+		self.epoch.load(Ordering::Acquire)
+	}
+
+	/// Увеличивает эпоху: выданные билеты становятся недействительными.
+	///
+	/// Вызывается под замком `inner`, поэтому билет, взятый под тем же замком,
+	/// видит либо старую эпоху целиком, либо новую.
+	fn bump_epoch(&self) {
+		self.epoch.fetch_add(1, Ordering::AcqRel);
+	}
+
+	/// Билет на запись документов: режим AI активен.
+	pub fn authorize_write(&self) -> Result<WriteTicket, ToolError> {
+		let inner = self.lock();
+
+		if !inner.active {
+			return Err(ToolError::ai_mode_required());
+		}
+
+		Ok(WriteTicket {
+			epoch: self.epoch(),
+		})
+	}
+
+	/// Билет на запись записи архива: режим активен и грант выдан поимённо.
+	pub fn authorize_entry_write(&self, archive_name: &str) -> Result<WriteTicket, ToolError> {
+		let inner = self.lock();
+
+		if !inner.active {
+			return Err(ToolError::ai_mode_required());
+		}
+
+		if !inner
+			.write_grants
+			.contains_key(&archive_name.to_lowercase())
+		{
+			return Err(ToolError::access_denied(format!(
+				"No permission to write archive entry `{archive_name}`."
+			))
+			.with_hint(
+				"Call sxmle_request_archive_access with mode `write` and this entry name to ask the user.",
+			)
+			.with_extra("archiveName", archive_name.to_owned()));
+		}
+
+		Ok(WriteTicket {
+			epoch: self.epoch(),
+		})
 	}
 
 	/// Режим AI активен: инструменты записи разрешены.
@@ -328,6 +430,9 @@ impl AiState {
 	pub fn enter(&self, backup: Option<PathBuf>) {
 		let mut inner = self.lock();
 
+		// Новая сессия отменяет билеты прошлой.
+		self.bump_epoch();
+
 		inner.active = true;
 		inner.since = Some(Utc::now());
 		inner.backup = backup;
@@ -346,6 +451,9 @@ impl AiState {
 	/// Возвращает путь бэкапа, созданного при входе.
 	pub fn leave(&self) -> Option<PathBuf> {
 		let mut inner = self.lock();
+
+		// Право записи снимается немедленно: взятые билеты недействительны.
+		self.bump_epoch();
 
 		inner.active = false;
 		inner.since = None;
@@ -630,25 +738,40 @@ impl AiState {
 	}
 
 	/// Отзывает разрешение: `mode` + имя записи; без имени — read-all или все.
+	///
+	/// Эпоху увеличивает только снятие разрешения на запись: отзыв несуществующего
+	/// гранта не отменяет уже взятые билеты (план 16, §8).
 	pub fn revoke(&self, mode: GrantMode, archive_name: Option<&str>) {
 		let mut inner = self.lock();
 
-		match (mode, archive_name) {
+		let revoked_write = match (mode, archive_name) {
 			(GrantMode::Read, Some(name)) => {
 				if name == "*" {
 					inner.read_all_since = None;
 				}
 
 				inner.read_grants.remove(&name.to_lowercase());
+
+				false
 			}
 			(GrantMode::Read, None) => {
 				inner.read_all_since = None;
 				inner.read_grants.clear();
+
+				false
 			}
 			(GrantMode::Write, Some(name)) => {
-				inner.write_grants.remove(&name.to_lowercase());
+				inner.write_grants.remove(&name.to_lowercase()).is_some()
 			}
-			(GrantMode::Write, None) => inner.write_grants.clear(),
+			(GrantMode::Write, None) => {
+				inner.write_grants.clear();
+
+				true
+			}
+		};
+
+		if revoked_write {
+			self.bump_epoch();
 		}
 	}
 
@@ -830,5 +953,109 @@ mod tests {
 
 		assert_eq!(calls.len(), STATUS_CALLS_LIMIT);
 		assert_eq!(calls[0].tool, format!("sxmle_tool_{}", CALL_LOG_LIMIT + 4));
+	}
+
+	#[test]
+	fn выход_отменяет_билет() {
+		let state = AiState::new();
+
+		state.enter(None);
+		let ticket = state.authorize_write().expect("режим активен");
+
+		state.leave();
+
+		let error = ticket.ensure_mode(&state).expect_err("билет устарел");
+
+		assert_eq!(error.code, crate::mcp::error::codes::AI_MODE_REQUIRED);
+	}
+
+	#[test]
+	fn вход_отменяет_билет_прошлой_сессии() {
+		let state = AiState::new();
+
+		state.enter(None);
+		let ticket = state.authorize_write().expect("режим активен");
+		state.leave();
+		state.enter(None);
+		let error = ticket
+			.ensure_mode(&state)
+			.expect_err("билет прошлой сессии");
+
+		assert_eq!(error.code, crate::mcp::error::codes::AI_MODE_REQUIRED);
+	}
+
+	#[test]
+	fn отзыв_записи_отменяет_билет() {
+		let state = AiState::new();
+		let name = "[media]\\classes\\_templates\\x.xml".to_owned();
+
+		state.enter(None);
+		state.grant(GrantMode::Write, std::slice::from_ref(&name));
+		let ticket = state
+			.authorize_entry_write(&name)
+			.expect("грант выдан поимённо");
+
+		state.revoke(GrantMode::Write, Some(&name));
+
+		let error = ticket
+			.ensure_entry(&state, &name)
+			.expect_err("билет устарел");
+
+		assert_eq!(error.code, crate::mcp::error::codes::ACCESS_DENIED);
+	}
+
+	#[test]
+	fn отзыв_несуществующего_гранта_не_отменяет_билет() {
+		let state = AiState::new();
+		let name = "[media]\\classes\\_templates\\x.xml".to_owned();
+
+		state.enter(None);
+		state.grant(GrantMode::Write, std::slice::from_ref(&name));
+		let ticket = state
+			.authorize_entry_write(&name)
+			.expect("грант выдан поимённо");
+
+		state.revoke(
+			GrantMode::Write,
+			Some("[media]\\classes\\_templates\\other.xml"),
+		);
+
+		ticket
+			.ensure_entry(&state, &name)
+			.expect("отзыв чужого гранта билет не отменяет");
+	}
+
+	#[test]
+	fn grant_не_отменяет_билет() {
+		let state = AiState::new();
+		let name = "[media]\\classes\\_templates\\x.xml".to_owned();
+
+		state.enter(None);
+		let ticket = state.authorize_write().expect("режим активен");
+		state.grant(GrantMode::Write, std::slice::from_ref(&name));
+
+		ticket
+			.ensure_mode(&state)
+			.expect("выдача разрешения билет не отменяет");
+	}
+
+	#[test]
+	fn authorize_без_режима_отклоняется() {
+		let state = AiState::new();
+
+		assert_eq!(
+			state.authorize_write().expect_err("режим выключен").code,
+			crate::mcp::error::codes::AI_MODE_REQUIRED
+		);
+
+		state.enter(None);
+
+		assert_eq!(
+			state
+				.authorize_entry_write("[media]\\_templates\\x.xml")
+				.expect_err("гранта нет")
+				.code,
+			crate::mcp::error::codes::ACCESS_DENIED
+		);
 	}
 }

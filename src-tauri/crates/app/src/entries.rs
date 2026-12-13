@@ -387,6 +387,23 @@ pub fn is_editor_document(name: &str) -> bool {
 	DOCUMENT_FOLDERS.contains(&folder)
 }
 
+/// Документ редактора для имени записи архива или файла мода.
+///
+/// Запись `initial.pak` называется `[media]\classes\…`, файл мода —
+/// `classes\…` (префикс мода срезан при распаковке). Для записей архива
+/// остаётся строгий [`is_editor_document`].
+pub fn is_editor_document_path(name: &str) -> bool {
+	let lower = name.replace('/', "\\").to_lowercase();
+	let rest = lower
+		.split_once("\\classes\\")
+		.map(|(_, rest)| rest)
+		.or_else(|| lower.strip_prefix("classes\\"));
+
+	rest.and_then(|rest| rest.split('\\').next())
+		.is_some_and(|folder| DOCUMENT_FOLDERS.contains(&folder))
+		&& lower.ends_with(".xml")
+}
+
 /// Список записей архива из central directory.
 ///
 /// Каталоги не входят; порядок — как в central directory. `managed` — запись
@@ -505,17 +522,31 @@ pub fn write(
 	text: &str,
 	expect_hash: Option<&str>,
 ) -> Result<WrittenEntry, EntryError> {
-	let prepared = prepare_write(archive, name, main_temp, text, expect_hash, true)?;
+	let prepared = prepare_write(archive, name, main_temp, pending, text, expect_hash)?;
 
 	if prepared.changed {
+		if let Some(parent) = prepared.path.parent() {
+			fs::create_dir_all(parent)?;
+		}
+
 		write_atomic(&prepared.path, &prepared.bytes)?;
 	}
 
-	pending.add(PendingEntry::new(
-		prepared.name.clone(),
-		prepared.bytes.clone(),
-		prepared.format.label(),
-	));
+	// Исходные байты наследуются от прошлой правки: отмена вернёт файл к архиву,
+	// а не к предыдущей несохранённой версии.
+	pending.add(match prepared.original.clone() {
+		Some(original) => PendingEntry::with_original(
+			prepared.name.clone(),
+			prepared.bytes.clone(),
+			prepared.format.label(),
+			original,
+		),
+		None => PendingEntry::new(
+			prepared.name.clone(),
+			prepared.bytes.clone(),
+			prepared.format.label(),
+		),
+	});
 
 	Ok(prepared.into_written())
 }
@@ -524,15 +555,95 @@ pub fn write(
 ///
 /// Текст, размер, кодировка и `expectHash` проверяются теми же правилами, что
 /// у [`write`], но `mainTemp` не меняется и очередь `pending` не пополняется:
-/// запись, которой ещё нет в `mainTemp`, читается прямо из архива.
+/// текущее содержимое берётся из очереди, файла `mainTemp` или архива.
 pub fn dry_run(
 	archive: &Path,
 	name: &str,
 	main_temp: &Path,
+	pending: &PendingEntries,
 	text: &str,
 	expect_hash: Option<&str>,
 ) -> Result<WrittenEntry, EntryError> {
-	Ok(prepare_write(archive, name, main_temp, text, expect_hash, false)?.into_written())
+	Ok(prepare_write(archive, name, main_temp, pending, text, expect_hash)?.into_written())
+}
+
+/// Что получилось при отмене очереди.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DiscardReport {
+	/// Сколько записей убрано из очереди.
+	pub discarded: u32,
+
+	/// Записи, файл которых вернулся к содержимому архива.
+	pub restored: Vec<String>,
+
+	/// Записи, файл которых не удалось вернуть к содержимому архива.
+	pub leftover: Vec<String>,
+}
+
+/// Забирает записи из очереди и возвращает их файлы в `mainTemp`.
+///
+/// `names = None` — вся очередь. `main_temp = None` — каталога распаковки
+/// ещё нет: файлов нет, очередь только чистится. Исходные байты пишутся
+/// атомарно; если запись не удалась, файл удаляется (чтение восстановит его
+/// из архива); если не удалось и это, имя попадает в `leftover`. Записи без
+/// `original` только убираются из очереди.
+pub fn discard_pending(
+	pending: &mut PendingEntries,
+	main_temp: Option<&Path>,
+	names: Option<&[String]>,
+) -> DiscardReport {
+	let taken = match names {
+		Some(names) => names
+			.iter()
+			.filter_map(|name| pending.take(name))
+			.collect::<Vec<_>>(),
+		None => pending.take_all(),
+	};
+	let mut report = DiscardReport {
+		discarded: taken.len() as u32,
+		..DiscardReport::default()
+	};
+
+	for entry in taken {
+		// Восстанавливать нечего: запись создана без чтения содержимого.
+		let Some(original) = entry.original else {
+			continue;
+		};
+		let Some(main_temp) = main_temp else {
+			continue;
+		};
+		let path = match safe_path(main_temp, &entry.archive_name) {
+			Ok(path) => path,
+			Err(_) => {
+				report.leftover.push(entry.archive_name);
+
+				continue;
+			}
+		};
+
+		if let Some(parent) = path.parent()
+			&& fs::create_dir_all(parent).is_err()
+		{
+			report.leftover.push(entry.archive_name);
+
+			continue;
+		}
+
+		match write_atomic(&path, &original) {
+			Ok(()) => report.restored.push(entry.archive_name),
+			Err(_) => {
+				// Файл с правкой не перезаписался: удаляем его, и чтение снова
+				// извлечёт запись из архива.
+				if fs::remove_file(&path).is_ok() {
+					report.restored.push(entry.archive_name);
+				} else {
+					report.leftover.push(entry.archive_name);
+				}
+			}
+		}
+	}
+
+	report
 }
 
 /// Подготовленная запись: проверки пройдены, байты посчитаны.
@@ -551,6 +662,9 @@ struct PreparedWrite {
 
 	/// Байты отличаются от текущих.
 	changed: bool,
+
+	/// Байты записи до правки: ими восстанавливается файл при отмене.
+	original: Option<Vec<u8>>,
 }
 
 impl PreparedWrite {
@@ -568,15 +682,17 @@ impl PreparedWrite {
 
 /// Общая часть записи: проверки имени, размера, кодировки, `expectHash` и XML.
 ///
-/// `extract` — извлекать ли запись в `mainTemp`, если её там нет. В `dryRun`
-/// (`false`) файл не создаётся: текущее содержимое берётся из архива.
+/// Текущее содержимое берётся сначала из очереди (при повторной правке файл в
+/// `mainTemp` уже содержит первую несохранённую версию), затем из файла, затем
+/// из архива. `original` — байты архива: у повторной правки они наследуются от
+/// прошлой записи очереди, у первой — это текущее содержимое.
 fn prepare_write(
 	archive: &Path,
 	name: &str,
 	main_temp: &Path,
+	pending: &PendingEntries,
 	text: &str,
 	expect_hash: Option<&str>,
-	extract: bool,
 ) -> Result<PreparedWrite, EntryError> {
 	let normalized = normalize_name(name)?;
 	let zip = ZipArchive::open(archive)?;
@@ -603,12 +719,19 @@ fn prepare_write(
 	}
 
 	let path = safe_path(main_temp, &entry.name)?;
-	let current = if path.is_file() {
+	let queued = pending.get(&entry.name);
+	let current = if let Some(queued) = queued {
+		queued.bytes.clone()
+	} else if path.is_file() {
 		fs::read(&path)?
-	} else if extract {
-		fs::read(ensure_extracted(&zip, entry, main_temp)?)?
 	} else {
 		zip.read(entry)?
+	};
+	// Байты архива: у повторной правки — `original` прошлой записи очереди,
+	// у первой — текущее содержимое (файл `mainTemp` ещё не правился).
+	let original = match queued {
+		Some(queued) => queued.original.clone(),
+		None => Some(current.clone()),
 	};
 
 	let current_hash = hash_bytes(&current);
@@ -639,6 +762,7 @@ fn prepare_write(
 		changed: bytes != current,
 		bytes,
 		format,
+		original,
 	})
 }
 
@@ -1072,6 +1196,28 @@ mod tests {
 			"строки требуют подтверждения"
 		);
 		assert!(!is_editor_document("[media]\\classes\\trucks\\a.dds"));
+	}
+
+	/// Предикат пути принимает файл мода, а строгий предикат — нет.
+	#[test]
+	fn предикат_пути_мода_отличается_от_записи_архива() {
+		assert!(
+			!is_editor_document("classes\\trucks\\ank_mk38.xml"),
+			"запись архива без [media] документом не считается"
+		);
+		assert!(is_editor_document_path("classes\\trucks\\ank_mk38.xml"));
+		assert!(
+			is_editor_document_path("classes/trucks/x.xml"),
+			"прямые слэши"
+		);
+		assert!(is_editor_document_path(
+			"[media]\\classes\\trucks\\ank_mk38.xml"
+		));
+		assert!(
+			!is_editor_document_path("classes\\addons\\x.xml"),
+			"аддон — не документ редактора"
+		);
+		assert!(!is_editor_document_path("classes\\trucks\\a.dds"));
 	}
 
 	#[test]

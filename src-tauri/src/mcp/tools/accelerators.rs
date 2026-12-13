@@ -19,6 +19,7 @@ use sxmle_app::texts::GameTexts;
 
 use super::{ToolDef, ToolFuture, blocking, bool_arg, object_schema, optional_string, string_arg};
 use crate::error::CommandError;
+use crate::mcp::ai::WriteTicket;
 use crate::mcp::error::{ToolError, codes};
 use crate::save_progress::run_save;
 use crate::state::AppState;
@@ -292,6 +293,7 @@ fn prepare_set_socket(app: &AppHandle, args: &Value) -> Result<Edited, ToolError
 	let save = bool_arg(args, "save", false)?;
 	let dry_run = bool_arg(args, "dryRun", false)?;
 	let state = app.state::<AppState>();
+	let ticket = state.ai().authorize_write()?;
 	let base = game_files(&state, mod_name.clone());
 	let texts = state.game_texts(&locale);
 	let truck = sockets::resolve_vehicle(&base, &texts, &vehicle, mod_name.as_deref())
@@ -338,7 +340,7 @@ fn prepare_set_socket(app: &AppHandle, args: &Value) -> Result<Edited, ToolError
 		Ok((result.changed, response, info))
 	};
 
-	let (changed, response, info) = run_mutation(dry_run, &state, mutate)?;
+	let (changed, response, info) = run_mutation(dry_run, &state, &ticket, mutate)?;
 
 	Ok(Edited {
 		response,
@@ -358,6 +360,7 @@ fn prepare_set_wheels(app: &AppHandle, args: &Value) -> Result<Edited, ToolError
 	let save = bool_arg(args, "save", false)?;
 	let dry_run = bool_arg(args, "dryRun", false)?;
 	let state = app.state::<AppState>();
+	let ticket = state.ai().authorize_write()?;
 	let base = game_files(&state, mod_name.clone());
 	let texts = state.game_texts(&locale);
 	let truck = sockets::resolve_vehicle(&base, &texts, &vehicle, mod_name.as_deref())
@@ -403,7 +406,7 @@ fn prepare_set_wheels(app: &AppHandle, args: &Value) -> Result<Edited, ToolError
 		Ok((result.changed, response, info))
 	};
 
-	let (changed, response, info) = run_mutation(dry_run, &state, mutate)?;
+	let (changed, response, info) = run_mutation(dry_run, &state, &ticket, mutate)?;
 
 	Ok(Edited {
 		response,
@@ -424,6 +427,7 @@ fn prepare_install_addon(app: &AppHandle, args: &Value) -> Result<Edited, ToolEr
 	let save = bool_arg(args, "save", false)?;
 	let dry_run = bool_arg(args, "dryRun", false)?;
 	let state = app.state::<AppState>();
+	let ticket = state.ai().authorize_write()?;
 	let base = game_files(&state, mod_name.clone());
 	let texts = state.game_texts(&locale);
 	let truck = sockets::resolve_vehicle(&base, &texts, &vehicle, mod_name.as_deref())
@@ -472,7 +476,7 @@ fn prepare_install_addon(app: &AppHandle, args: &Value) -> Result<Edited, ToolEr
 		Ok((result.changed, response, info))
 	};
 
-	let (changed, response, info) = run_mutation(dry_run, &state, mutate)?;
+	let (changed, response, info) = run_mutation(dry_run, &state, &ticket, mutate)?;
 
 	Ok(Edited {
 		response,
@@ -492,6 +496,7 @@ fn prepare_uninstall_addon(app: &AppHandle, args: &Value) -> Result<Edited, Tool
 	let save = bool_arg(args, "save", false)?;
 	let dry_run = bool_arg(args, "dryRun", false)?;
 	let state = app.state::<AppState>();
+	let ticket = state.ai().authorize_write()?;
 	let base = game_files(&state, mod_name.clone());
 	let texts = state.game_texts(&locale);
 	let truck = sockets::resolve_vehicle(&base, &texts, &vehicle, mod_name.as_deref())
@@ -539,7 +544,7 @@ fn prepare_uninstall_addon(app: &AppHandle, args: &Value) -> Result<Edited, Tool
 		Ok((result.changed, response, info))
 	};
 
-	let (changed, response, info) = run_mutation(dry_run, &state, mutate)?;
+	let (changed, response, info) = run_mutation(dry_run, &state, &ticket, mutate)?;
 
 	Ok(Edited {
 		response,
@@ -572,9 +577,14 @@ struct Edited {
 }
 
 /// Выполняет сценарий в реестре приложения или во временном (`dryRun`).
+///
+/// Билет проверяется под тем же замком документов, где регистрируется и
+/// правится документ: отзыв права записи, произошедший пока вызов ждал замок,
+/// отменяет мутацию (план 16, §3.1).
 fn run_mutation(
 	dry_run: bool,
 	state: &AppState,
+	ticket: &WriteTicket,
 	mutate: impl FnOnce(&mut Documents) -> Result<(bool, Value, DocumentInfo), ToolError>,
 ) -> Result<(bool, Value, DocumentInfo), ToolError> {
 	if dry_run {
@@ -585,6 +595,7 @@ fn run_mutation(
 
 	let mut documents = state.documents();
 
+	ticket.ensure_mode(state.ai())?;
 	mutate(&mut documents)
 }
 
@@ -600,9 +611,14 @@ async fn finish(app: AppHandle, edited: Edited) -> Result<Value, ToolError> {
 
 	if !dry_run && save && changed {
 		let state = app.state::<AppState>();
+		// Билет берётся до операции, проверяется после её захвата: пока сессия
+		// держит операцию, выход из режима не начнётся (план 16, §3.1).
+		let ticket = state.ai().authorize_write()?;
 		// `begin` отклоняет только занятую операцию: для агента это `operationBusy`.
 		let session: Arc<SaveSession<AppState>> =
 			Arc::new(SaveSession::<AppState>::begin(&state, SaveReason::Save)?);
+
+		ticket.ensure_mode(state.ai())?;
 
 		run_save(
 			&app,

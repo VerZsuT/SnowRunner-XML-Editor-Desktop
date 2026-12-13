@@ -19,6 +19,7 @@ use std::time::UNIX_EPOCH;
 
 use serde_json::{Value, json};
 
+use sxmle_app::documents::Documents;
 use sxmle_app::entries::{self as app_entries, ArchiveEntry, EntryError, WrittenEntry};
 
 use super::ai::{AiState, GrantMode, GrantRecord};
@@ -159,33 +160,19 @@ pub(crate) fn ensure_readable(ai: &AiState, entry: &ArchiveEntry) -> Result<(), 
 	.with_extra("archiveName", entry.name.clone()))
 }
 
-/// Разрешение на запись записи: только поимённый allowlist.
-pub(crate) fn ensure_writable(ai: &AiState, entry: &ArchiveEntry) -> Result<(), ToolError> {
-	if ai.can_write_entry(&entry.name) {
-		return Ok(());
-	}
-
-	Err(ToolError::access_denied(format!(
-		"No permission to write archive entry `{}`.",
-		entry.name
-	))
-	.with_hint(
-		"Call sxmle_request_archive_access with mode `write` and this entry name to ask the user.",
-	)
-	.with_extra("archiveName", entry.name.clone()))
-}
-
 /// Запись открыта как документ: два пути чтения и правки не смешиваются.
 ///
 /// `write` выбирает подсказку: для записи — `sxmle_write_file`, для чтения —
-/// `sxmle_read_file` (план 14, §4.14, §8.5).
-pub(crate) fn ensure_not_open(
-	state: &AppState,
+/// `sxmle_read_file` (план 14, §4.14, §8.5). Принимает уже взятый замок
+/// документов: вызывающий обязан держать его и проверить билет под ним
+/// (разрешение записи проверяет [`AiState::authorize_entry_write`] до замка,
+/// план 16, §3.1).
+pub(crate) fn ensure_not_open_locked(
+	documents: &Documents,
 	archive_name: &str,
 	write: bool,
 ) -> Result<(), ToolError> {
-	let open = state
-		.documents()
+	let open = documents
 		.list()
 		.into_iter()
 		.find(|info| info.archive_name.eq_ignore_ascii_case(archive_name));
@@ -214,15 +201,16 @@ pub(crate) fn ensure_not_open(
 /// Предусловия записи `.xml` в `_templates`: нет dirty-документов.
 ///
 /// Иначе эффективные виды и переводы останутся старыми (план 14, §4.14).
-pub(crate) fn ensure_write_preconditions(
-	state: &AppState,
+/// Принимает уже взятый замок документов.
+pub(crate) fn ensure_write_preconditions_locked(
+	documents: &Documents,
 	archive_name: &str,
 ) -> Result<(), ToolError> {
 	if !is_template(archive_name) {
 		return Ok(());
 	}
 
-	let dirty = state.documents().dirty().len();
+	let dirty = documents.dirty().len();
 
 	if dirty == 0 {
 		return Ok(());
@@ -265,8 +253,14 @@ pub(crate) fn read_entry(
 	let entries = list(state)?;
 	let entry = resolve_entry(&entries, name)?;
 
+	// Разрешение чтения проверяется до замка документов: чтение не меняет
+	// данные, отзыв разрешения гонку с ним не создаёт.
 	ensure_readable(state.ai(), &entry)?;
-	ensure_not_open(state, &entry.name, false)?;
+	{
+		let documents = state.documents();
+
+		ensure_not_open_locked(&documents, &entry.name, false)?;
+	}
 
 	app_entries::read(&archive, &entry.name, &main_temp, encoding).map_err(entry_error)
 }
@@ -275,6 +269,10 @@ pub(crate) fn read_entry(
 ///
 /// `dry_run` проверяет текст и `expectHash` теми же правилами, но не трогает
 /// `mainTemp`, не пополняет очередь и не сбрасывает кэши (план 14, §7.4).
+///
+/// Билет авторизации берётся до замка документов, а проверяется под ним:
+/// отзыв разрешения, произошедший, пока вызов ждал замок, отменяет запись
+/// (план 16, §3.1).
 pub(crate) fn write_entry(
 	state: &AppState,
 	name: &str,
@@ -287,16 +285,24 @@ pub(crate) fn write_entry(
 	let entries = list(state)?;
 	let entry = resolve_entry(&entries, name)?;
 
-	ensure_writable(state.ai(), &entry)?;
-	ensure_not_open(state, &entry.name, true)?;
-	ensure_write_preconditions(state, &entry.name)?;
+	let ticket = state.ai().authorize_entry_write(&entry.name)?;
+	let mut documents = state.documents();
+
+	ticket.ensure_entry(state.ai(), &entry.name)?;
+	ensure_not_open_locked(&documents, &entry.name, true)?;
+	ensure_write_preconditions_locked(&documents, &entry.name)?;
 
 	let written = if dry_run {
-		app_entries::dry_run(&archive, &entry.name, &main_temp, text, expect_hash)
-			.map_err(entry_error)?
+		app_entries::dry_run(
+			&archive,
+			&entry.name,
+			&main_temp,
+			documents.pending(),
+			text,
+			expect_hash,
+		)
+		.map_err(entry_error)?
 	} else {
-		let mut documents = state.documents();
-
 		app_entries::write(
 			&archive,
 			&entry.name,
@@ -307,6 +313,8 @@ pub(crate) fn write_entry(
 		)
 		.map_err(entry_error)?
 	};
+
+	drop(documents);
 
 	if !dry_run {
 		invalidate_after_write(state, &entry.name);
@@ -578,6 +586,9 @@ mod tests {
 			mode: DataMode::Installed,
 		});
 
+		// Прямые вызовы сценария записи берут билет права записи.
+		state.ai().enter(None);
+
 		(state, dir)
 	}
 
@@ -628,17 +639,18 @@ mod tests {
 		let ai = AiState::new();
 		let name = template().name;
 
+		ai.enter(None);
 		ai.grant(GrantMode::Read, &["*".to_owned()]);
 
 		assert!(ensure_readable(&ai, &template()).is_ok());
 		assert!(
-			ensure_writable(&ai, &template()).is_err(),
+			ai.authorize_entry_write(&name).is_err(),
 			"read-all не даёт запись"
 		);
 
 		ai.grant(GrantMode::Write, std::slice::from_ref(&name));
 
-		assert!(ensure_writable(&ai, &template()).is_ok());
+		assert!(ai.authorize_entry_write(&name).is_ok());
 	}
 
 	#[test]
@@ -736,7 +748,12 @@ mod tests {
 		let (state, dir) = app_state("open-document");
 		let info = open_truck(&state, &dir);
 
-		let error = ensure_not_open(&state, &info.archive_name, true).expect_err("открыт документ");
+		let error = {
+			let documents = state.documents();
+
+			ensure_not_open_locked(&documents, &info.archive_name, true)
+				.expect_err("открыт документ")
+		};
 
 		assert_eq!(error.code, codes::CONFLICT);
 		assert!(
@@ -747,8 +764,12 @@ mod tests {
 			"подсказка про write_file: {error:?}"
 		);
 
-		let error =
-			ensure_not_open(&state, &info.archive_name, false).expect_err("открыт документ");
+		let error = {
+			let documents = state.documents();
+
+			ensure_not_open_locked(&documents, &info.archive_name, false)
+				.expect_err("открыт документ")
+		};
 
 		assert!(
 			error
@@ -759,7 +780,7 @@ mod tests {
 		);
 
 		assert!(
-			ensure_not_open(&state, &template().name, true).is_ok(),
+			ensure_not_open_locked(&state.documents(), &template().name, true).is_ok(),
 			"другая запись не конфликтует"
 		);
 
@@ -771,10 +792,14 @@ mod tests {
 		let (state, dir) = app_state("template-dirty");
 		let info = open_truck(&state, &dir);
 
-		assert!(
-			ensure_write_preconditions(&state, &template().name).is_ok(),
-			"чистый документ не мешает"
-		);
+		{
+			let documents = state.documents();
+
+			assert!(
+				ensure_write_preconditions_locked(&documents, &template().name).is_ok(),
+				"чистый документ не мешает"
+			);
+		}
 
 		state
 			.documents()
@@ -787,10 +812,14 @@ mod tests {
 			)
 			.expect("документ изменён");
 
-		let error =
-			ensure_write_preconditions(&state, &template().name).expect_err("есть dirty-документ");
+		{
+			let documents = state.documents();
 
-		assert_eq!(error.code, codes::CONFLICT);
+			let error = ensure_write_preconditions_locked(&documents, &template().name)
+				.expect_err("есть dirty-документ");
+
+			assert_eq!(error.code, codes::CONFLICT);
+		}
 
 		// `_templates` после записи очищает реестр документов.
 		invalidate_after_write(&state, &template().name);
@@ -799,10 +828,14 @@ mod tests {
 			state.documents().list().is_empty(),
 			"реестр очищен после правки шаблона"
 		);
-		assert!(
-			ensure_write_preconditions(&state, &template().name).is_ok(),
-			"dirty-документов больше нет"
-		);
+		{
+			let documents = state.documents();
+
+			assert!(
+				ensure_write_preconditions_locked(&documents, &template().name).is_ok(),
+				"dirty-документов больше нет"
+			);
+		}
 
 		let _ = fs::remove_dir_all(&dir);
 	}
@@ -875,5 +908,71 @@ mod tests {
 				.is_some_and(|valid| valid.as_array().is_some_and(|items| !items.is_empty())),
 			"valid с ближайшими именами: {error:?}"
 		);
+	}
+
+	/// Пустой zip: только EOCD, без записей (как `save/tests.rs`).
+	fn empty_zip() -> Vec<u8> {
+		let mut bytes = vec![0u8; 22];
+
+		bytes[..4].copy_from_slice(&[0x50, 0x4b, 0x05, 0x06]);
+
+		bytes
+	}
+
+	/// Архив из одной записи `_templates` и `initial_path` в конфигурации.
+	fn state_with_archive(state: &AppState, dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+		let archive = dir.join("initial.pak");
+
+		fs::write(&archive, empty_zip()).expect("пустой архив");
+		sxmle_app::archive::update_changed(
+			&archive,
+			&[sxmle_app::archive::ArchiveChange {
+				name: name.to_owned(),
+				bytes: bytes.to_vec(),
+			}],
+			|_, _| {},
+		)
+		.expect("запись в архив");
+
+		state
+			.save_config(sxmle_app::config::Config {
+				initial_path: Some(archive.to_string_lossy().into_owned()),
+				..Default::default()
+			})
+			.expect("конфигурация с архивом");
+
+		archive
+	}
+
+	#[test]
+	fn write_entry_после_отзыва_гранта_отклоняется() {
+		let (state, dir) = app_state("entry-revoke");
+		let name = template().name;
+
+		state_with_archive(&state, &dir, &name, b"<Truck/>");
+
+		state.ai().enter(None);
+		state
+			.ai()
+			.grant(GrantMode::Write, std::slice::from_ref(&name));
+
+		write_entry(&state, &name, "<Truck FuelCapacity=\"300\"/>", None, false)
+			.expect("запись по гранту");
+		assert!(state.documents().pending().contains(&name));
+
+		// Отзыв гранта: отозванная запись убирается из очереди, как в `ai_revoke`.
+		state.ai().revoke(GrantMode::Write, Some(&name));
+		state.documents().pending_mut().clear();
+
+		let error = write_entry(&state, &name, "<Truck FuelCapacity=\"400\"/>", None, false)
+			.expect_err("грант отозван");
+
+		assert_eq!(error.code, codes::ACCESS_DENIED);
+		assert!(
+			state.documents().pending().is_empty(),
+			"запоздалая запись не попала в очередь"
+		);
+
+		let _ = fs::remove_dir_all(&dir);
 	}
 }

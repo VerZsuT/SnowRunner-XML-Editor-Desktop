@@ -382,3 +382,43 @@ fn is_game_file_принимает_файлы_игры_и_отклоняет_ч�
 	assert!(!files.is_game_file(&outside.join("addon.xml")));
 	assert!(!files.is_game_file(&outside.join("missing.xml")));
 }
+
+/// Каноническое имя записи учитывает `..` и срезает префикс мода.
+#[test]
+fn каноническое_имя_записи_учитывает_переходы_и_моды() {
+	let game = addon_game();
+	let files = game.files();
+	// `..` в пути не меняет файл, но текстовый префикс обманул бы `archive_name`.
+	let tricky = game
+		.root
+		.join("[media]/classes/trucks/../trucks/truck_a.xml");
+
+	assert_eq!(
+		files.canonical_archive_name(&tricky).as_deref(),
+		Some("[media]\\classes\\trucks\\truck_a.xml")
+	);
+
+	let outside = temp_dir("game-canonical-outside");
+	let outside_file = outside.join("truck.xml");
+
+	fs::write(&outside_file, "<Truck />").expect("файл вне игры");
+	assert_eq!(files.canonical_archive_name(&outside_file), None);
+	assert_eq!(
+		files.canonical_archive_name(&outside.join("missing.xml")),
+		None,
+		"несуществующий путь не канонизируется"
+	);
+
+	let mod_file = game.root.join("mods/my_mod/classes/trucks/mod_truck.xml");
+
+	fs::create_dir_all(mod_file.parent().expect("каталог мода")).expect("каталог мода");
+	fs::write(&mod_file, "<Truck />").expect("трак мода");
+
+	let mod_files = files_with_mod(&game, None);
+	let name = mod_files
+		.canonical_archive_name(&mod_file)
+		.expect("файл мода внутри данных");
+
+	assert_eq!(name, "classes\\trucks\\mod_truck.xml");
+	assert!(!name.contains("mods"), "префикс мода срезан");
+}

@@ -725,6 +725,99 @@ fn cancel_stops_extraction_between_entries() {
 	drop(archive);
 }
 
+/// Распаковка упирается в суммарный предел: вторая запись не пишется.
+#[test]
+fn распаковка_упирается_в_суммарный_предел() {
+	let dir = TempDir::new("budget");
+	let path = dir.path().join("budget.pak");
+	let chunk = vec![b'a'; 3 * 1024];
+	build_stored_zip(
+		&path,
+		&[
+			("[media]\\a.bin", chunk.as_slice()),
+			("[media]\\b.bin", chunk.as_slice()),
+		],
+	);
+	let archive = ZipArchive::open(&path).expect("синтетический архив должен открываться");
+	let destination = dir.path().join("out");
+	let result =
+		archive.extract_selected_with_budget(|_| true, &destination, 4 * 1024, || false, |_, _| {});
+
+	match result {
+		Err(ZipError::ExtractLimit { total, limit }) => {
+			assert_eq!(limit, 4096, "предел должен передаваться без изменений");
+			assert_eq!(total, 6144, "предел считается по объявленным размерам");
+		}
+		other => panic!("ожидалась ошибка суммарного предела, получено {other:?}"),
+	}
+
+	assert!(
+		destination.join("[media]").join("a.bin").is_file(),
+		"запись до предела остаётся на диске"
+	);
+	assert!(
+		!destination.join("[media]").join("b.bin").exists(),
+		"запись сверх предела не создаётся"
+	);
+	drop(archive);
+}
+
+/// Предел по умолчанию не мешает обычному архиву.
+#[test]
+fn предел_по_умолчанию_пропускает_обычный_архив() {
+	let dir = TempDir::new("budget-default");
+	let path = dir.path().join("normal.pak");
+	let chunk = vec![b'b'; 1024];
+	build_stored_zip(
+		&path,
+		&[
+			("[media]\\a.bin", chunk.as_slice()),
+			("[media]\\b.bin", chunk.as_slice()),
+		],
+	);
+	let archive = ZipArchive::open(&path).expect("синтетический архив должен открываться");
+	let destination = dir.path().join("out");
+	let report = archive
+		.extract_selected(|_| true, &destination, || false, |_, _| {})
+		.expect("обычный архив должен распаковываться");
+
+	assert_eq!(report.files, 2);
+	assert_eq!(report.bytes, 2 * 1024, "байты отчёта равны сумме записей");
+	assert!(destination.join("[media]").join("a.bin").is_file());
+	assert!(destination.join("[media]").join("b.bin").is_file());
+	drop(archive);
+}
+
+/// Предел проверяется по объявленному размеру до чтения данных.
+#[test]
+fn предел_считается_по_объявленному_размеру() {
+	let dir = TempDir::new("budget-declared");
+	let path = dir.path().join("declared.pak");
+	// Содержимое крошечное, но запись объявляет 4 КиБ: предел должен
+	// сработать до распаковки, а не после проверки фактического размера.
+	build_zip(&path, &[("huge.bin", b"tiny")], 0, Some(4096));
+	let archive = ZipArchive::open(&path).expect("синтетический архив должен открываться");
+	let destination = dir.path().join("out");
+	let result =
+		archive.extract_selected_with_budget(|_| true, &destination, 1024, || false, |_, _| {});
+
+	assert!(
+		matches!(
+			result,
+			Err(ZipError::ExtractLimit {
+				total: 4096,
+				limit: 1024
+			})
+		),
+		"завышенный объявленный размер должен отвергаться пределом"
+	);
+	assert!(
+		!destination.join("huge.bin").exists(),
+		"данные записи не читаются и не пишутся"
+	);
+	drop(archive);
+}
+
 /// Отказ от шифрованных записей и записей больше предела чтения.
 #[test]
 fn rejects_encrypted_and_oversized_entries() {

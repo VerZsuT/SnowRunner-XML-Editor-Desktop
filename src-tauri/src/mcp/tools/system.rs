@@ -172,9 +172,12 @@ fn request_write_access(app: AppHandle, args: Value) -> ToolFuture {
 fn backup(app: AppHandle, _args: Value) -> ToolFuture {
 	Box::pin(async move {
 		let now = Utc::now();
+		let state = app.state::<AppState>();
+		// Билет права записи: режим мог быть выключен, пока вызов ждал.
+		// Копия не меняет архив, поэтому окно «проверили → вышли → скопировали»
+		// остаётся принятым остаточным риском (план 16, §8).
+		let ticket = state.ai().authorize_write()?;
 		let (source, folder, keep) = {
-			let state = app.state::<AppState>();
-
 			if !state.ai().backup_due(now) {
 				return Err(ToolError::new(
 					codes::CONFLICT,
@@ -205,6 +208,10 @@ fn backup(app: AppHandle, _args: Value) -> ToolFuture {
 					.with_hint("Ask the user to choose the game archive again."),
 			);
 		}
+
+		// Проверка билета непосредственно перед копированием: выход из режима,
+		// случившийся за время проверок, отменяет вызов.
+		ticket.ensure_mode(state.ai())?;
 
 		let archive = app.state::<AppState>().archive_arc();
 		let (path, size) = blocking(move || {

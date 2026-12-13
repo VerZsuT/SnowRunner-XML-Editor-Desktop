@@ -17,6 +17,7 @@ use sxmle_app::changes;
 use sxmle_app::documents::{Document, DocumentInfo, DocumentKind, PendingEntry};
 use sxmle_app::edit::{self, ReplaceError, ReplaceRequest};
 use sxmle_app::editable;
+use sxmle_app::entries as app_entries;
 use sxmle_app::game::{GameDirs, GameFiles};
 use sxmle_app::integrity::{self, ArchiveState};
 use sxmle_app::save::{SaveReason, SaveRequest, SaveSession};
@@ -27,6 +28,8 @@ use sxmle_domain::game::value::{self as field_value, FieldValue};
 use sxmle_domain::xml::{XmlDocument, XmlError, ensure_path, resolve, resolve_mut};
 use tauri::{AppHandle, Manager};
 
+use crate::mcp::ai::WriteTicket;
+use crate::mcp::entries::invalidate_after_write;
 use crate::mcp::error::{ToolError, codes};
 use crate::save_progress::run_save;
 use crate::state::AppState;
@@ -192,19 +195,29 @@ fn resolve_name(
 }
 
 /// Открывает документ по разрешённому имени.
+///
+/// Билет проверяется под тем же замком документов, где документ регистрируется:
+/// запоздавший вызов после выхода из режима не должен оставить в реестре
+/// `dirty`-документ (план 16, §3.1). `None` — открытие не мутирует (`sxmle_open`).
 fn open_resolved(
 	state: &AppState,
 	resolved: &Resolved,
 	kind: DocumentKind,
+	ticket: Option<&WriteTicket>,
 ) -> Result<String, ToolError> {
+	let mut documents = state.documents();
+
+	if let Some(ticket) = ticket {
+		ticket.ensure_mode(state.ai())?;
+	}
+
 	if resolved.path.is_empty() {
 		let files = GameFiles::new(
 			GameDirs::from_paths(state.paths()),
 			resolved.mod_name.clone(),
 		);
 
-		return state
-			.documents()
+		return documents
 			.open(&files, kind, &resolved.name)
 			.map(|info| info.doc_id)
 			.map_err(document_error);
@@ -212,15 +225,21 @@ fn open_resolved(
 
 	let files = GameFiles::new(GameDirs::from_paths(state.paths()), None);
 
-	state
-		.documents()
+	documents
 		.open_at(&files, kind, Path::new(&resolved.path))
 		.map(|info| info.doc_id)
 		.map_err(document_error)
 }
 
 /// Документ инструмента: `docId` продвинутого API или адрес `document`.
-fn resolve_target(state: &AppState, args: &Value) -> Result<Target, ToolError> {
+///
+/// `ticket` — билет права записи из этапа 2; `None` только у `sxmle_open`,
+/// который не мутирует и не требует режима.
+fn resolve_target(
+	state: &AppState,
+	args: &Value,
+	ticket: Option<&WriteTicket>,
+) -> Result<Target, ToolError> {
 	if let Some(doc_id) = optional_string(args, "docId")? {
 		state.documents().get(&doc_id).map_err(document_error)?;
 
@@ -237,19 +256,64 @@ fn resolve_target(state: &AppState, args: &Value) -> Result<Target, ToolError> {
 			GameDirs::from_paths(state.paths()),
 			address.mod_name.clone(),
 		);
-		let path = Path::new(path);
+		let requested = Path::new(path);
 
-		if !files.is_game_file(path) {
-			return Err(ToolError::access_denied(format!(
-				"Path is outside the unpacked game data: {}",
-				path.display()
-			))
-			.with_hint("Pass the `path` from `sxmle_get_vehicle` addons list or `sxmle_search`."));
+		if !requested.is_absolute() {
+			return Err(ToolError::access_denied(
+				"Path must be absolute: pass the `path` from sxmle_get_vehicle.",
+			));
 		}
 
-		let info = state
-			.documents()
-			.open_at(&files, address.kind, path)
+		if !files.is_game_file(requested) {
+			return Err(ToolError::access_denied(format!(
+				"Path is outside the unpacked game data: {}",
+				requested.display()
+			))
+			.with_hint("Pass the `path` from sxmle_get_vehicle addons list or `sxmle_search`."));
+		}
+
+		// `..`, `.` и ссылки не должны менять ни файл, ни имя записи: путь,
+		// который откроется, обязан совпасть с канонической целью.
+		let canonical_name = files.canonical_archive_name(requested).ok_or_else(|| {
+			ToolError::access_denied(format!(
+				"Path cannot be resolved inside the game data: {}",
+				requested.display()
+			))
+		})?;
+		let requested_name = files.archive_name(requested);
+
+		if !requested_name.eq_ignore_ascii_case(&canonical_name) {
+			return Err(ToolError::access_denied(format!(
+				"Path `{}` resolves to another file (`{canonical_name}`): `..` and links are not allowed.",
+				requested.display()
+			))
+			.with_hint(
+				"Use the canonical path from sxmle_get_vehicle or address the document by `name`.",
+			));
+		}
+
+		if !app_entries::is_editor_document_path(&canonical_name)
+			&& !name_index(state).has_addon(&canonical_name)
+		{
+			return Err(ToolError::access_denied(format!(
+				"Path `{}` addresses archive entry `{canonical_name}`: it is neither an editor document nor a listed addon.",
+				requested.display()
+			))
+			.with_hint(
+				"Address documents by `name` or `docId`; pass `path` only for an addon returned by sxmle_get_vehicle. Other archive entries need sxmle_request_archive_access.",
+			));
+		}
+
+		// Открываем исходный путь: он уже доказанно не алиас, поэтому
+		// `Documents::open_at` посчитает то же имя записи.
+		let mut documents = state.documents();
+
+		if let Some(ticket) = ticket {
+			ticket.ensure_mode(state.ai())?;
+		}
+
+		let info = documents
+			.open_at(&files, address.kind, requested)
 			.map_err(document_error)?;
 
 		return Ok(Target {
@@ -272,7 +336,7 @@ fn resolve_target(state: &AppState, args: &Value) -> Result<Target, ToolError> {
 	}
 
 	let resolved = resolve_name(state, stem, address.kind, address.mod_name.as_deref())?;
-	let doc_id = open_resolved(state, &resolved, address.kind)?;
+	let doc_id = open_resolved(state, &resolved, address.kind, ticket)?;
 
 	Ok(Target {
 		doc_id,
@@ -281,14 +345,18 @@ fn resolve_target(state: &AppState, args: &Value) -> Result<Target, ToolError> {
 }
 
 /// Траковая машина по имени: трак, затем прицеп.
-fn resolve_vehicle(state: &AppState, args: &Value) -> Result<Target, ToolError> {
+fn resolve_vehicle(
+	state: &AppState,
+	args: &Value,
+	ticket: Option<&WriteTicket>,
+) -> Result<Target, ToolError> {
 	let vehicle = string_arg(args, "vehicle")?;
 	let mod_name = optional_string(args, "mod")?;
 	let stem = vehicle.strip_suffix(".xml").unwrap_or(&vehicle);
 
 	match resolve_name(state, stem, DocumentKind::Truck, mod_name.as_deref()) {
 		Ok(resolved) => {
-			let doc_id = open_resolved(state, &resolved, DocumentKind::Truck)?;
+			let doc_id = open_resolved(state, &resolved, DocumentKind::Truck, ticket)?;
 
 			Ok(Target {
 				doc_id,
@@ -297,7 +365,7 @@ fn resolve_vehicle(state: &AppState, args: &Value) -> Result<Target, ToolError> 
 		}
 		Err(error) if error.code == codes::NOT_FOUND => {
 			let resolved = resolve_name(state, stem, DocumentKind::Trailer, mod_name.as_deref())?;
-			let doc_id = open_resolved(state, &resolved, DocumentKind::Trailer)?;
+			let doc_id = open_resolved(state, &resolved, DocumentKind::Trailer, ticket)?;
 
 			Ok(Target {
 				doc_id,
@@ -768,10 +836,15 @@ pub(crate) fn write_file_apply(state: &AppState, args: &Value) -> Result<Applied
 	// Предел размера проверяется до разрешения адреса: порядок ошибок прежний.
 	edit::check_write_size(&xml).map_err(replace_error)?;
 
-	let target = resolve_target(state, args)?;
+	// Билет берётся до замка документов: отзыв права записи, случившийся пока
+	// вызов ждал, отменяет правку под замком (план 16, §3.1).
+	let ticket = state.ai().authorize_write()?;
+	let target = resolve_target(state, args, Some(&ticket))?;
 	let doc_id = target.doc_id.clone();
 	let outcome = {
 		let mut documents = state.documents();
+
+		ticket.ensure_mode(state.ai())?;
 
 		edit::replace_tree(
 			&mut documents,
@@ -842,7 +915,8 @@ pub(crate) fn set_fields_apply(state: &AppState, args: &Value) -> Result<Applied
 		));
 	}
 
-	let target = resolve_target(state, args)?;
+	let ticket = state.ai().authorize_write()?;
+	let target = resolve_target(state, args, Some(&ticket))?;
 	let doc_id = target.doc_id.clone();
 	let (info, rules) = {
 		let documents = state.documents();
@@ -939,6 +1013,8 @@ pub(crate) fn set_fields_apply(state: &AppState, args: &Value) -> Result<Applied
 	let mut changes = Vec::with_capacity(fields.len());
 	{
 		let mut documents = state.documents();
+
+		ticket.ensure_mode(state.ai())?;
 
 		for field in &fields {
 			let revision = documents
@@ -1112,7 +1188,8 @@ pub(crate) fn set_action_apply(state: &AppState, args: &Value) -> Result<Applied
 		));
 	}
 
-	let target = resolve_vehicle(state, args)?;
+	let ticket = state.ai().authorize_write()?;
+	let target = resolve_vehicle(state, args, Some(&ticket))?;
 	let doc_id = target.doc_id.clone();
 
 	if dry_run {
@@ -1152,6 +1229,7 @@ pub(crate) fn set_action_apply(state: &AppState, args: &Value) -> Result<Applied
 	let changed = {
 		let mut documents = state.documents();
 
+		ticket.ensure_mode(state.ai())?;
 		action.apply_real(&mut documents, &doc_id, enabled)?
 	};
 
@@ -1217,10 +1295,18 @@ struct SaveSelection {
 /// Собирает выбор сохранения по аргументам `sxmle_save`.
 ///
 /// Без `docIds` сохраняются все dirty-документы, без `entries` — все pending-записи.
-fn save_selection(state: &AppState, args: &Value) -> Result<SaveSelection, ToolError> {
+/// Билет проверяется под тем же замком документов, где читается выбор:
+/// запоздавший `sxmle_save` после выхода из режима отклоняется (план 16, §3.1).
+fn save_selection(
+	state: &AppState,
+	args: &Value,
+	ticket: &WriteTicket,
+) -> Result<SaveSelection, ToolError> {
 	let doc_ids = string_array(args, "docIds")?;
 	let entry_names = string_array(args, "entries")?;
 	let open = state.documents();
+
+	ticket.ensure_mode(state.ai())?;
 
 	let documents = match doc_ids {
 		Some(doc_ids) => doc_ids
@@ -1284,17 +1370,23 @@ async fn save_documents(
 	entries: Option<&[String]>,
 ) -> Result<Value, ToolError> {
 	let state = app.state::<AppState>();
+	let ticket = state.ai().authorize_write()?;
 	let selection = save_selection(
 		&state,
 		&json!({
 			"docIds": doc_ids,
 			"entries": entries,
 		}),
+		&ticket,
 	)?;
 
 	// `begin` отклоняет только занятую операцию: для агента это `operationBusy`.
 	let session: Arc<SaveSession<AppState>> =
 		Arc::new(SaveSession::<AppState>::begin(&state, SaveReason::Save)?);
+
+	// Выход не мог начаться, пока сессия держит операцию; после `begin`
+	// проверка эпохи гарантирует, что режим не выключили до захвата операции.
+	ticket.ensure_mode(state.ai())?;
 
 	if selection.documents.is_empty() && selection.entries.is_empty() {
 		return Ok(json!({
@@ -1369,10 +1461,25 @@ async fn save_documents(
 }
 
 /// `sxmle_discard`: отмена несохранённых правок документов и записей.
+///
+/// Записи архива возвращаются к содержимому архива: файл в `mainTemp` снова
+/// равен архивному, поэтому чтение и полная пересборка отмену не видят.
+/// Отмена сериализуется с сохранением: иначе снимок `pending` в
+/// `SaveSession::run` разошёлся бы с восстановленным файлом (план 16, этап 3).
 fn discard_apply(state: &AppState, args: &Value) -> Result<Value, ToolError> {
 	let doc_ids = string_array(args, "docIds")?;
 	let entry_names = string_array(args, "entries")?;
+	let ticket = state.ai().authorize_write()?;
+	// Охранник операции: отмена и сохранение взаимоисключающие.
+	let _session = SaveSession::<AppState>::begin(state, SaveReason::Save)?;
+	let main_temp = state.paths().main_temp();
+	let main_temp = main_temp.is_dir().then_some(main_temp.as_path());
 	let mut documents = state.documents();
+
+	// Билет проверяется под замком документов: отзыв права записи, случившийся
+	// пока вызов ждал, не должен очистить очередь новой сессии.
+	ticket.ensure_mode(state.ai())?;
+
 	let doc_ids = match doc_ids {
 		Some(doc_ids) => {
 			for doc_id in &doc_ids {
@@ -1402,42 +1509,36 @@ fn discard_apply(state: &AppState, args: &Value) -> Result<Value, ToolError> {
 		}
 	}
 
-	let entries_discarded = match entry_names {
-		Some(names) => {
-			let mut count = 0_u32;
-
-			for name in names {
-				if documents.pending_mut().take(&name).is_some() {
-					count += 1;
-				}
-			}
-
-			count
-		}
-		None => {
-			let count = documents.pending().count() as u32;
-
-			documents.pending_mut().clear();
-
-			count
-		}
-	};
+	let report =
+		app_entries::discard_pending(documents.pending_mut(), main_temp, entry_names.as_deref());
 	let remaining = documents
 		.list()
 		.into_iter()
 		.map(|info| document_echo(&info))
 		.collect::<Vec<_>>();
 
+	drop(documents);
+
+	// Восстановленный файл снова архивный: кэши `.str`/`_templates` нужно
+	// перестроить так же, как после записи, иначе поиск и переводы останутся
+	// с отменённой правкой. `invalidate_after_write` берёт замок сам, поэтому
+	// вызывается после `drop(documents)`.
+	for name in &report.restored {
+		invalidate_after_write(state, name);
+	}
+
 	Ok(json!({
 		"discarded": discarded,
-		"entriesDiscarded": entries_discarded,
+		"entriesDiscarded": report.discarded,
+		"leftover": report.leftover,
 		"documents": remaining,
 	}))
 }
 
 /// `sxmle_open`: открытие документа продвинутого API.
 fn open_apply(state: &AppState, args: &Value) -> Result<Value, ToolError> {
-	let target = resolve_target(state, args)?;
+	// Открытие не мутирует реестр: билет не нужен, `None`.
+	let target = resolve_target(state, args, None)?;
 	let info = state
 		.documents()
 		.get(&target.doc_id)
@@ -1821,6 +1922,9 @@ mod tests {
 		"<EngineVariants>\r\n\t<Engine Torque=\"100\" Price=\"1\" />\r\n</EngineVariants>\r\n";
 
 	/// Состояние приложения во временном каталоге.
+	///
+	/// Режим AI включён: прямые вызовы apply-функций берут билет права записи
+	/// так же, как обработчики инструментов. Тесты отказа выключают режим явно.
 	fn app_state(prefix: &str) -> (AppState, PathBuf) {
 		let dir = test_dir(prefix);
 
@@ -1833,6 +1937,8 @@ mod tests {
 			data_root: dir.clone(),
 			mode: DataMode::Installed,
 		});
+
+		state.ai().enter(None);
 
 		(state, dir)
 	}
@@ -2548,7 +2654,8 @@ mod tests {
 			"utf-8",
 		));
 
-		let selection = save_selection(&state, &json!({})).unwrap();
+		let ticket = state.ai().authorize_write().expect("режим активен");
+		let selection = save_selection(&state, &json!({}), &ticket).unwrap();
 
 		assert_eq!(selection.documents.len(), 1, "dirty-документ выбран");
 		assert_eq!(selection.entries.len(), 1, "pending-запись выбрана");
@@ -2556,14 +2663,19 @@ mod tests {
 		let selection = save_selection(
 			&state,
 			&json!({ "docIds": [], "entries": ["[media]\\classes\\_templates\\trucks.xml"] }),
+			&ticket,
 		)
 		.unwrap();
 
 		assert_eq!(selection.documents.len(), 1, "пустой docIds — все dirty");
 		assert_eq!(selection.entries.len(), 1);
 
-		let error =
-			save_selection(&state, &json!({ "entries": ["[media]\\missing.xml"] })).unwrap_err();
+		let error = save_selection(
+			&state,
+			&json!({ "entries": ["[media]\\missing.xml"] }),
+			&ticket,
+		)
+		.unwrap_err();
 
 		assert_eq!(error.code, codes::NOT_FOUND);
 
@@ -2722,6 +2834,283 @@ mod tests {
 			after.find_stem(SearchKind::Truck, "truck2", None).is_some(),
 			"новое имя видно без перезапуска"
 		);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	/// Состояние с установленным модом: `mods.json` пишется до чтения состояния.
+	fn mod_state(prefix: &str, mod_name: &str) -> (AppState, PathBuf) {
+		let dir = test_dir(prefix);
+
+		fs::create_dir_all(dir.join("jsons")).unwrap();
+		fs::write(
+			dir.join("jsons/mods.json"),
+			format!(
+				r#"[{{"fileName":"{mod_name}.pak","name":"{mod_name}","path":"D:/mods/{mod_name}.pak","size":0}}]"#
+			),
+		)
+		.unwrap();
+
+		let state = AppState::new(Paths {
+			root: dir.clone(),
+			data_root: dir.clone(),
+			mode: DataMode::Installed,
+		});
+
+		state.ai().enter(None);
+
+		(state, dir)
+	}
+
+	/// Путь записи архива, которую `write_entry` потребовал бы подтвердить.
+	#[test]
+	fn путь_вне_документов_и_аддонов_отклоняется() {
+		let (state, dir) = app_state("path-outside");
+		let path = dir.join("mainTemp/[media]/_dlc/dlc_1/GameData.xml");
+
+		fs::create_dir_all(path.parent().unwrap()).unwrap();
+		fs::write(&path, "<GameData />").unwrap();
+
+		let error = write_file_apply(
+			&state,
+			&json!({
+				"document": { "kind": "addon", "path": path.to_string_lossy().into_owned() },
+				"xml": "<X/>",
+			}),
+		)
+		.unwrap_err();
+
+		assert_eq!(error.code, codes::ACCESS_DENIED, "{}", error.message);
+		assert!(
+			error.message.contains("neither an editor document"),
+			"{}",
+			error.message
+		);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	/// `..` меняет файл, но не текстовый префикс: имя записи обязано совпасть.
+	#[test]
+	fn путь_с_переходами_отклоняется() {
+		let (state, dir) = app_state("path-traversal");
+		let inside = dir.join("mainTemp/[media]/classes/trucks/truck.xml");
+		let target = dir.join("mainTemp/[media]/_dlc/dlc_1/GameData.xml");
+
+		fs::write(&inside, TRUCK).unwrap();
+		fs::create_dir_all(target.parent().unwrap()).unwrap();
+		fs::write(&target, "<GameData />").unwrap();
+
+		let tricky = dir.join("mainTemp/[media]/classes/trucks/../../_dlc/dlc_1/GameData.xml");
+
+		let error = write_file_apply(
+			&state,
+			&json!({
+				"document": { "kind": "addon", "path": tricky.to_string_lossy().into_owned() },
+				"xml": "<X/>",
+			}),
+		)
+		.unwrap_err();
+
+		assert_eq!(error.code, codes::ACCESS_DENIED, "{}", error.message);
+		assert!(
+			error.message.contains("resolves to another file"),
+			"отказ по несовпадению имён: {}",
+			error.message
+		);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	/// Путь документа редактора разрешён и без разрешения на запись.
+	#[test]
+	fn путь_документа_разрешается() {
+		let (state, dir) = app_state("path-document");
+		let path = dir.join("mainTemp/[media]/classes/trucks/truck.xml");
+
+		fs::write(&path, TRUCK).unwrap();
+
+		let applied = write_file_apply(
+			&state,
+			&json!({
+				"document": { "kind": "truck", "path": path.to_string_lossy().into_owned() },
+				"xml": TRUCK.replace("FuelCapacity=\"200\"", "FuelCapacity=\"350\""),
+			}),
+		)
+		.unwrap();
+
+		assert_eq!(applied.value["changed"], true);
+		assert_eq!(
+			applied.value["document"]["archiveName"],
+			"[media]\\classes\\trucks\\truck.xml"
+		);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	/// Путь аддона из списка индекса разрешён: `classes\addons\…` — не документ.
+	#[test]
+	fn путь_модового_аддона_разрешается() {
+		let (state, dir) = mod_state("path-mod-addon", "extra");
+		let path = dir.join("modsTemp/extra/classes/addons/extra.xml");
+		let source = r#"<TruckAddon><GameData><UiDesc UiName="X" /><InstallSocket Type="FuelTank" /></GameData></TruckAddon>"#;
+
+		fs::create_dir_all(path.parent().unwrap()).unwrap();
+		fs::write(&path, source).unwrap();
+
+		assert!(
+			name_index(&state).has_addon(r"classes\addons\extra.xml"),
+			"индекс видит аддон мода"
+		);
+
+		let applied = write_file_apply(
+			&state,
+			&json!({
+				"document": { "kind": "addon", "path": path.to_string_lossy().into_owned() },
+				"xml": source.replace("UiName=\"X\"", "UiName=\"Y\""),
+			}),
+		)
+		.unwrap();
+
+		assert_eq!(applied.value["changed"], true, "{:?}", applied.value);
+		assert_eq!(
+			applied.value["document"]["archiveName"],
+			"classes\\addons\\extra.xml"
+		);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn выбор_сохранения_после_выхода_отклоняется() {
+		let (state, dir) = app_state("save-ticket-exit");
+		open_truck(&state, &dir, "truck", TRUCK);
+
+		let ticket = state.ai().authorize_write().expect("режим активен");
+		state.ai().leave();
+
+		let error = save_selection(&state, &json!({}), &ticket).expect_err("билет устарел");
+
+		assert_eq!(error.code, codes::AI_MODE_REQUIRED);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn правка_документа_после_выхода_отклоняется() {
+		let (state, dir) = app_state("write-ticket-exit");
+		let doc_id = open_truck(&state, &dir, "truck", TRUCK);
+
+		state.ai().leave();
+
+		let error = write_file_apply(
+			&state,
+			&json!({
+				"document": { "kind": "truck", "name": "truck" },
+				"xml": TRUCK.replace("FuelCapacity=\"200\"", "FuelCapacity=\"350\""),
+			}),
+		)
+		.expect_err("режим выключен");
+
+		assert_eq!(error.code, codes::AI_MODE_REQUIRED);
+
+		let documents = state.documents();
+
+		// Регистрация документа не состоялась: правки и ревизии не появилось.
+		assert!(documents.dirty().is_empty(), "dirty-документа нет");
+		assert_eq!(documents.get(&doc_id).unwrap().info().revision, 0);
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn отмена_возвращает_файл_к_архиву() {
+		let (state, dir) = app_state("discard-file");
+		let path = dir.join("mainTemp/[media]/_templates/trucks.xml");
+
+		fs::create_dir_all(path.parent().unwrap()).unwrap();
+		fs::write(&path, b"<_templates A=\"1\" />").unwrap();
+		state
+			.documents()
+			.pending_mut()
+			.add(PendingEntry::with_original(
+				"[media]\\_templates\\trucks.xml",
+				b"<_templates A=\"1\" />".to_vec(),
+				"utf-8",
+				b"<_templates />".to_vec(),
+			));
+
+		let value = discard_apply(&state, &json!({})).unwrap();
+
+		assert_eq!(value["entriesDiscarded"], 1);
+		assert_eq!(
+			value["leftover"].as_array().map(Vec::len),
+			Some(0),
+			"восстановление удалось: {value:?}"
+		);
+		assert_eq!(
+			fs::read(&path).unwrap(),
+			b"<_templates />",
+			"файл снова равен архивному"
+		);
+		assert!(state.documents().pending().is_empty());
+		assert!(state.documents().list().is_empty(), "реестр очищен");
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn отмена_шаблона_обновляет_кэши() {
+		let (state, dir) = app_state("discard-cache");
+		let path = dir.join("mainTemp/[media]/_templates/trucks.xml");
+		let before = state.game_texts("EN");
+		let revision = state.game_revision();
+
+		fs::write(&path, b"<_templates A=\"1\" />").unwrap();
+		state
+			.documents()
+			.pending_mut()
+			.add(PendingEntry::with_original(
+				"[media]\\_templates\\trucks.xml",
+				b"<_templates A=\"1\" />".to_vec(),
+				"utf-8",
+				b"<_templates />".to_vec(),
+			));
+
+		let value = discard_apply(&state, &json!({})).unwrap();
+
+		assert_eq!(value["leftover"].as_array().map(Vec::len), Some(0));
+		assert_eq!(fs::read(&path).unwrap(), b"<_templates />");
+		assert!(
+			state.game_revision() > revision,
+			"отмена шаблона увеличивает ревизию файлов игры"
+		);
+		assert!(
+			!Arc::ptr_eq(&before, &state.game_texts("EN")),
+			"переводы перестроены по восстановленному файлу"
+		);
+		assert!(state.documents().pending().is_empty());
+
+		let _ = fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn отмена_во_время_сохранения_отклоняется() {
+		let (state, dir) = app_state("discard-busy");
+		// Идущее сохранение держит операцию: снимок `pending` не должен
+		// разойтись с восстановленным файлом.
+		let session =
+			SaveSession::<AppState>::begin(&state, SaveReason::Save).expect("операция свободна");
+
+		let error = discard_apply(&state, &json!({})).expect_err("сохранение идёт");
+
+		assert_eq!(error.code, codes::OPERATION_BUSY);
+
+		drop(session);
+
+		let value = discard_apply(&state, &json!({})).expect("после сохранения отмена проходит");
+
+		assert_eq!(value["entriesDiscarded"], 0);
 
 		let _ = fs::remove_dir_all(&dir);
 	}

@@ -13,8 +13,9 @@ use specta::Type;
 use sxmle_app::archive;
 use sxmle_app::backups;
 use sxmle_app::documents::{DocumentInfo, SaveResult};
+use sxmle_app::entries as app_entries;
 use sxmle_app::integrity;
-use sxmle_app::save::{SaveReason, SaveRequest, SaveSession};
+use sxmle_app::save::{SaveError, SaveReason, SaveRequest, SaveSession};
 use tauri::{AppHandle, Manager, State};
 
 use crate::commands::archive::{ArchiveStatusDto, emit_state};
@@ -24,6 +25,7 @@ use crate::mcp::ai::{
 	AiSnapshot, AiState, CallRecord, Decision, GrantMode, GrantRecord, PendingKind, PendingRequest,
 	Session,
 };
+use crate::mcp::entries::invalidate_after_write;
 use crate::save_progress::run_save;
 use crate::state::AppState;
 use crate::watcher::WatcherState;
@@ -164,6 +166,9 @@ pub struct AiExitReportDto {
 
 	/// Бэкап, созданный при входе.
 	pub backup: Option<String>,
+
+	/// Записи архива, чьи файлы не удалось вернуть к содержимому архива.
+	pub leftover: Vec<String>,
 
 	/// Состояние архива после выхода.
 	pub archive: ArchiveStatusDto,
@@ -418,6 +423,8 @@ pub fn ai_approve(state: State<'_, AppState>, remember: Option<bool>) -> AppResu
 ///
 /// Отзыв разрешения на запись сразу отбрасывает несохранённую правку записи
 /// (§4.14): режим уже без права писать её, и очередь не должна пережить отзыв.
+/// Очистка идёт под охранником операции: идущее сохранение не должно пережить
+/// отзыв со снимком очереди (план 16, §3.1, этап 3).
 #[tauri::command]
 #[specta::specta]
 pub fn ai_revoke(
@@ -425,36 +432,99 @@ pub fn ai_revoke(
 	mode: String,
 	archive_name: Option<String>,
 ) -> AppResult<AiStatusDto> {
+	// Захват — только как охранник: `run` не вызывается, отзыв не сохраняет.
+	let _session = begin_operation(&state)?;
 	let mode = revoke_grants(state.ai(), &mode, archive_name.as_deref())?;
 
 	if mode == GrantMode::Write {
-		let mut documents = state.documents();
+		let main_temp = state.paths().main_temp();
+		let main_temp = main_temp.is_dir().then_some(main_temp.as_path());
+		let names = archive_name.as_ref().map(|name| vec![name.clone()]);
+		let report = {
+			let mut documents = state.documents();
 
-		match archive_name.as_deref() {
-			Some(name) => {
-				documents.pending_mut().take(name);
-			}
-			None => documents.pending_mut().clear(),
+			app_entries::discard_pending(documents.pending_mut(), main_temp, names.as_deref())
+		};
+
+		for name in &report.restored {
+			invalidate_after_write(&state, name);
 		}
+
+		review_leftovers(&report.leftover);
 	}
 
 	Ok(status_dto(&state))
 }
 
+/// Занимает операцию для отзыва, отмены и выхода из режима AI.
+///
+/// Охранник живёт, пока жив `SaveSession`: сохранение и отзыв/выход
+/// взаимоисключающие (план 16, §3.1).
+fn begin_operation(state: &AppState) -> AppResult<Arc<SaveSession<AppState>>> {
+	match SaveSession::begin(state, SaveReason::ExitAi) {
+		Ok(session) => Ok(Arc::new(session)),
+		Err(SaveError::Busy) => Err(CommandError::conflict("дождитесь окончания операции")),
+		Err(other) => Err(other.into()),
+	}
+}
+
+/// Результат закрытия сессии AI: режим снят, реестр и очередь очищены.
+struct ClosedSession {
+	/// Бэкап, созданный при входе.
+	backup: Option<PathBuf>,
+
+	/// Сколько записей архива осталось в очереди и было отменено.
+	pending_discarded: u32,
+
+	/// Записи, чьи файлы не удалось вернуть к содержимому архива.
+	leftover: Vec<String>,
+}
+
+/// Снимает режим AI и очищает реестр документов и очередь записей.
+///
+/// Вызывается под охранником операции: пока идёт выход, сохранение не начнётся,
+/// а запоздавший MCP-вызов не зарегистрирует документ и не пополнит очередь.
+/// Порядок «снять режим → очистить» фиксируется тестом.
+fn close_ai_session(state: &AppState) -> ClosedSession {
+	let backup = state.ai().leave();
+	let main_temp = state.paths().main_temp();
+	let main_temp = main_temp.is_dir().then_some(main_temp.as_path());
+	let report = {
+		let mut documents = state.documents();
+		// «Снять режим → отменить остаток → очистить реестр»: порядок держится
+		// тестом `выход_держит_операцию_до_очистки_реестра`.
+		let report = app_entries::discard_pending(documents.pending_mut(), main_temp, None);
+
+		// `Documents::clear` чистит только реестр: очередь отменена выше.
+		documents.clear();
+
+		report
+	};
+
+	// Восстановленный файл снова архивный: кэши перестраиваются по нему.
+	for name in &report.restored {
+		invalidate_after_write(state, name);
+	}
+
+	ClosedSession {
+		backup,
+		pending_discarded: report.discarded,
+		leftover: report.leftover,
+	}
+}
+
 /// Выход из режима AI: общий сценарий команды и автовыхода по бездействию.
 ///
-/// Флаг снимается до сохранения, поэтому новые вызовы агента сразу получают
-/// `aiModeRequired`. При ошибке сохранения режим уже выключен, а документы
-/// остаются в памяти: пользователь может сохранить их вручную (§4.7).
+/// Операция занимается всегда, в том числе в ветке «Отменить изменения»: пока
+/// идёт выход, ни одно сохранение не начнётся, а режим снимается под
+/// охранником (план 16, §3.1). При ошибке сохранения режим всё равно
+/// выключается, а документы остаются в памяти: пользователь может сохранить их
+/// вручную (§4.7).
 pub(crate) async fn exit_mode(
 	app: &AppHandle,
 	state: &AppState,
 	save_dirty: bool,
 ) -> AppResult<AiExitReportDto> {
-	if state.operation().kind().is_some() {
-		return Err(CommandError::conflict("дождитесь окончания операции"));
-	}
-
 	let dirty = state.documents().dirty();
 	let dirty_count = dirty.len();
 	let pending_before = state.documents().pending().count();
@@ -462,44 +532,42 @@ pub(crate) async fn exit_mode(
 	// «Сохранить и выйти» молча отменил бы правки `sxmle_write_entry`.
 	let save = save_dirty && (dirty_count > 0 || pending_before > 0);
 	// Охранник берётся до выхода из режима: между снятием флага и сохранением
-	// не должна начаться другая операция. Сессия живёт до конца команды.
-	let session: Option<Arc<SaveSession<AppState>>> = if save {
-		Some(Arc::new(SaveSession::begin(state, SaveReason::ExitAi)?))
+	// не должна начаться другая операция. Сессия живёт до очистки реестра.
+	let session = begin_operation(state)?;
+
+	let save_result = if save {
+		Some(
+			run_save(
+				app,
+				state,
+				Arc::clone(&session),
+				SaveRequest {
+					documents: dirty,
+					force_rebuild: false,
+				},
+			)
+			.await,
+		)
 	} else {
 		None
 	};
 
-	let backup = state.ai().leave();
+	// Режим снимается и реестр чистится, пока операция занята: запоздавшее
+	// MCP-сохранение не стартует после `leave` и не переживёт очистку.
+	let closed = close_ai_session(state);
 
-	let (saved, entries_saved): (Vec<SaveResult>, u32) = if let Some(session) = session {
-		let outcome = run_save(
-			app,
-			state,
-			session,
-			SaveRequest {
-				documents: dirty,
-				force_rebuild: false,
-			},
-		)
-		.await?;
+	let (saved, entries_saved): (Vec<SaveResult>, u32) = match save_result {
+		Some(result) => {
+			let outcome = result?;
 
-		// Сценарий сам забирает сохранённые записи архива из очереди: их имена
-		// приходят в `pending_saved`, остаток очередь выход отменяет.
-		(outcome.saved, outcome.pending_saved.len() as u32)
-	} else {
-		(Vec::new(), 0)
+			// Сценарий сам забирает сохранённые записи архива из очереди: их имена
+			// приходят в `pending_saved`, остаток очередь выход отменяет.
+			(outcome.saved, outcome.pending_saved.len() as u32)
+		}
+		None => (Vec::new(), 0),
 	};
 
-	// Реестр документов и остаток очереди очищаются всегда: выход из режима
-	// закрывает всё, что агент правил. Сохранённые записи persist уже забрал.
-	{
-		let mut documents = state.documents();
-
-		documents.clear();
-		documents.pending_mut().clear();
-	}
-
-	let pending_discarded = pending_before.saturating_sub(entries_saved as usize) as u32;
+	let pending_discarded = closed.pending_discarded;
 	let discarded = if save_dirty {
 		dirty_count.saturating_sub(saved.len()) as u32 + pending_discarded
 	} else {
@@ -507,15 +575,31 @@ pub(crate) async fn exit_mode(
 	};
 	let archive = current_archive_status(state).await?;
 
+	review_leftovers(&closed.leftover);
+	drop(session);
+
 	emit_state(app, archive.state);
 
 	Ok(AiExitReportDto {
 		saved,
 		entries_saved,
 		discarded,
-		backup: backup.map(path_string),
+		backup: closed.backup.map(path_string),
+		leftover: closed.leftover,
 		archive,
 	})
+}
+
+/// Пишет в лог имена записей, чей файл не удалось вернуть к архиву.
+///
+/// В DTO выхода `leftover` уходит, у `ai_revoke` поля нет — остаточный риск
+/// фиксируется в `docs/limits.md` (план 16, §8).
+fn review_leftovers(leftover: &[String]) {
+	if leftover.is_empty() {
+		return;
+	}
+
+	eprintln!("не удалось восстановить файлы отменённых записей архива: {leftover:?}");
 }
 
 /// DTO статуса из снимка состояния (чистая функция — тестируется без Tauri).
@@ -1062,5 +1146,54 @@ mod tests {
 		let error = revoke_grants(&ai, "all", None).expect_err("неизвестный режим");
 
 		assert_eq!(error.code, crate::error::ErrorCode::InvalidArgument);
+	}
+
+	#[test]
+	fn выход_держит_операцию_до_очистки_реестра() {
+		let dir = std::env::temp_dir().join(format!("sxmle-exit-session-{}", std::process::id()));
+		let _ = std::fs::remove_dir_all(&dir);
+		std::fs::create_dir_all(&dir).expect("каталог теста");
+
+		let state = AppState::new(sxmle_app::paths::Paths {
+			root: dir.clone(),
+			data_root: dir.clone(),
+			mode: sxmle_app::paths::DataMode::Installed,
+		});
+
+		state.ai().enter(None);
+		state
+			.documents()
+			.pending_mut()
+			.add(sxmle_app::documents::PendingEntry::new(
+				"[media]\\classes\\_templates\\trucks.xml",
+				b"<_templates />".to_vec(),
+				"utf-8",
+			));
+
+		// Операция занята выходом: пока охранник жив, второе сохранение/выход
+		// получает conflict.
+		let session =
+			SaveSession::<AppState>::begin(&state, SaveReason::ExitAi).expect("операция свободна");
+
+		let closed = close_ai_session(&state);
+
+		assert!(!state.ai().is_active(), "режим снят");
+		assert!(state.documents().pending().is_empty(), "очередь очищена");
+		assert_eq!(closed.pending_discarded, 1);
+
+		let error = match begin_operation(&state) {
+			Ok(_) => panic!("операция занята выходом"),
+			Err(error) => error,
+		};
+
+		assert_eq!(error.code, crate::error::ErrorCode::Conflict);
+
+		drop(session);
+
+		let free = begin_operation(&state).expect("после выхода операция свободна");
+
+		drop(free);
+
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

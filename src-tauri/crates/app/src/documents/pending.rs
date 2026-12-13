@@ -35,6 +35,11 @@ pub struct PendingEntry {
 
 	/// CRC32 байтов, восемь шестнадцатеричных цифр.
 	pub hash: String,
+
+	/// Байты записи до правки: ими восстанавливается файл в `mainTemp`
+	/// при отмене. `None` — запись создана без чтения текущего содержимого
+	/// (тесты и служебные вставки): восстанавливать нечего.
+	pub original: Option<Vec<u8>>,
 }
 
 impl PendingEntry {
@@ -51,7 +56,22 @@ impl PendingEntry {
 			bytes,
 			encoding: encoding.into(),
 			hash,
+			original: None,
 		}
+	}
+
+	/// Создаёт запись с исходными байтами: отмена вернёт файл к архиву.
+	pub fn with_original(
+		archive_name: impl Into<String>,
+		bytes: Vec<u8>,
+		encoding: impl Into<String>,
+		original: Vec<u8>,
+	) -> Self {
+		let mut entry = Self::new(archive_name, bytes, encoding);
+
+		entry.original = Some(original);
+
+		entry
 	}
 }
 

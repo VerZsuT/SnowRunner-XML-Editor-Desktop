@@ -1088,6 +1088,38 @@ impl GameFiles {
 			.any(|root| path.starts_with(root))
 	}
 
+	/// Имя записи архива для пути после канонизации.
+	///
+	/// В отличие от `archive_name`, канонизирует и путь, и корни, поэтому `..`
+	/// и символические ссылки дают то имя, куда путь ведёт на самом деле.
+	/// `None` — путь не внутри распакованных данных.
+	pub fn canonical_archive_name(&self, path: &Path) -> Option<String> {
+		let path = path.canonicalize().ok()?;
+		// Порядок как в `relative_name`: сначала каталоги модов (файл мода должен
+		// получить имя `classes\...`, а не `modsTemp\<мод>\classes\...`), затем
+		// корень игры.
+		let candidates = read_dirs(&self.dirs.mods)
+			.into_iter()
+			.map(|name| self.dirs.mods.join(name))
+			.chain(std::iter::once(self.dirs.root.clone()));
+
+		for root in candidates {
+			if let Ok(root) = root.canonicalize()
+				&& let Ok(relative) = path.strip_prefix(&root)
+			{
+				return Some(
+					relative
+						.components()
+						.map(|component| component.as_os_str().to_string_lossy().into_owned())
+						.collect::<Vec<_>>()
+						.join("\\"),
+				);
+			}
+		}
+
+		None
+	}
+
 	/// Открывает документ игры по папке внутри каталога классов и имени файла.
 	fn open(
 		&self,

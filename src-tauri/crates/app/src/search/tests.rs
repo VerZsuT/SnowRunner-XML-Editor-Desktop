@@ -685,3 +685,27 @@ fn слово_запроса_не_находится_внутри_чужого_�
 	assert!(all_tokens_in(&["tank".to_owned()], "rezvani tank"));
 	assert!(!all_tokens_in(&["ank".to_owned()], "rezvani tank"));
 }
+
+/// Индекс отличает аддон от произвольной записи архива и трака.
+#[test]
+fn индекс_отличает_аддон_от_произвольной_записи() {
+	let catalog = catalog();
+	let index = catalog.index();
+
+	assert!(
+		index.has_addon(r"[media]\classes\trucks\addons\fuel_tank_extra.xml"),
+		"аддон из каталога входит в индекс"
+	);
+	assert!(
+		index.has_addon(r"[MEDIA]\CLASSES\TRUCKS\ADDONS\FUEL_TANK_EXTRA.XML"),
+		"сравнение без учёта регистра"
+	);
+	assert!(
+		!index.has_addon(r"[media]\_templates\trucks.xml"),
+		"произвольная запись архива не аддон"
+	);
+	assert!(
+		!index.has_addon(r"[media]\classes\trucks\ank_mk38.xml"),
+		"трак не аддон"
+	);
+}

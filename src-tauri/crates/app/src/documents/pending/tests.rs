@@ -63,3 +63,24 @@ fn документы_хранят_очередь_записей() {
 	assert_eq!(documents.pending().count(), 1);
 	assert!(documents.pending().contains("A.XML"));
 }
+
+#[test]
+fn запись_с_исходными_байтами_помнит_архив() {
+	let entry = PendingEntry::with_original(
+		"[media]\\_templates\\trucks.xml",
+		b"new".to_vec(),
+		"utf-8",
+		b"old".to_vec(),
+	);
+
+	assert_eq!(entry.bytes, b"new");
+	assert_eq!(entry.original.as_deref(), Some(b"old".as_slice()));
+	assert_eq!(entry.hash, hash_bytes(b"new"));
+
+	let plain = PendingEntry::new("a.xml", b"1".to_vec(), "utf-8");
+
+	assert_eq!(
+		plain.original, None,
+		"запись без чтения не восстанавливается"
+	);
+}

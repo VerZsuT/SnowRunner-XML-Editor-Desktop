@@ -268,6 +268,7 @@ fn dry_run_проверяет_но_не_пишет_main_temp_и_очередь()
 		&archive,
 		TEMPLATE,
 		&main_temp,
+		&PendingEntries::new(),
 		"<Truck FuelCapacity=\"300\"/>",
 		None,
 	)
@@ -286,14 +287,22 @@ fn dry_run_проверяет_но_не_пишет_main_temp_и_очередь()
 			&archive,
 			TEMPLATE,
 			&main_temp,
+			&PendingEntries::new(),
 			"<Truck FuelCapacity=\"300\"/>",
 			Some(&current_hash),
 		)
 		.is_ok()
 	);
 
-	let error = entries::dry_run(&archive, TEMPLATE, &main_temp, "<Truck/>", Some("00000000"))
-		.expect_err("хеш не совпал");
+	let error = entries::dry_run(
+		&archive,
+		TEMPLATE,
+		&main_temp,
+		&PendingEntries::new(),
+		"<Truck/>",
+		Some("00000000"),
+	)
+	.expect_err("хеш не совпал");
 
 	assert!(matches!(error, EntryError::HashMismatch { .. }));
 
@@ -302,8 +311,15 @@ fn dry_run_проверяет_но_не_пишет_main_temp_и_очередь()
 	fs::create_dir_all(path.parent().expect("каталог")).expect("каталог");
 	fs::write(&path, b"<Truck Changed=\"1\"/>").expect("файл mainTemp");
 
-	let written = entries::dry_run(&archive, TEMPLATE, &main_temp, "<Truck/>", None)
-		.expect("проверка поверх mainTemp");
+	let written = entries::dry_run(
+		&archive,
+		TEMPLATE,
+		&main_temp,
+		&PendingEntries::new(),
+		"<Truck/>",
+		None,
+	)
+	.expect("проверка поверх mainTemp");
 
 	assert!(written.changed);
 	assert_eq!(
@@ -547,4 +563,206 @@ fn сохранение_включает_запись_и_обновляет_от
 	}
 
 	assert!(pending.is_empty());
+}
+
+/// Текст записи в архиве.
+fn archive_text(archive: &Path, name: &str) -> String {
+	let zip = ZipArchive::open(archive).expect("архив");
+	let meta = zip.entry(name).expect("запись в архиве");
+
+	String::from_utf8(zip.read(meta).expect("байты записи")).expect("utf-8")
+}
+
+#[test]
+fn запись_отменённой_правки_возвращается_к_архиву() {
+	let dir = work_dir("entries-discard");
+	let archive = dir.join("initial.pak");
+	let main_temp = main_temp(&dir);
+	let mut pending = PendingEntries::new();
+
+	build_stored_zip(&archive, &[(TEMPLATE, b"<Truck FuelCapacity=\"200\"/>")]);
+
+	entries::write(
+		&archive,
+		TEMPLATE,
+		&main_temp,
+		&mut pending,
+		"<Truck FuelCapacity=\"300\"/>",
+		None,
+	)
+	.expect("запись");
+	assert_eq!(
+		fs::read(disk_path(&main_temp, TEMPLATE)).expect("файл mainTemp"),
+		b"<Truck FuelCapacity=\"300\"/>"
+	);
+
+	let report = entries::discard_pending(&mut pending, Some(&main_temp), None);
+
+	assert_eq!(report.discarded, 1);
+	assert_eq!(report.restored, vec![TEMPLATE.to_owned()]);
+	assert!(report.leftover.is_empty(), "восстановление удалось");
+	assert!(pending.is_empty());
+	assert_eq!(
+		fs::read(disk_path(&main_temp, TEMPLATE)).expect("файл mainTemp"),
+		b"<Truck FuelCapacity=\"200\"/>",
+		"файл снова равен архивному"
+	);
+
+	let read = entries::read(&archive, TEMPLATE, &main_temp, None).expect("чтение после отмены");
+
+	assert_eq!(read.text, "<Truck FuelCapacity=\"200\"/>");
+	assert_eq!(read.hash, hash_bytes(b"<Truck FuelCapacity=\"200\"/>"));
+}
+
+#[test]
+fn отмена_не_меняет_архив_при_полной_пересборке() {
+	let dir = work_dir("entries-discard-rebuild");
+	let archive = dir.join("initial.pak");
+	let main_temp = main_temp(&dir);
+	let mut pending = PendingEntries::new();
+
+	build_stored_zip(&archive, &[(TEMPLATE, b"<Truck FuelCapacity=\"200\"/>")]);
+
+	entries::write(
+		&archive,
+		TEMPLATE,
+		&main_temp,
+		&mut pending,
+		"<Truck FuelCapacity=\"300\"/>",
+		None,
+	)
+	.expect("запись");
+	entries::discard_pending(&mut pending, Some(&main_temp), None);
+
+	let updated = archive::update_from_dir(&archive, &main_temp, |_, _| {})
+		.expect("полная пересборка не находит изменений");
+
+	assert!(
+		updated.changed.is_empty(),
+		"отменённая правка не попала в архив"
+	);
+	assert!(updated.added.is_empty());
+	assert_eq!(
+		archive_text(&archive, TEMPLATE),
+		"<Truck FuelCapacity=\"200\"/>"
+	);
+}
+
+#[test]
+fn отмена_по_имени_не_трогает_другие_записи() {
+	let dir = work_dir("entries-discard-one");
+	let archive = dir.join("initial.pak");
+	let main_temp = main_temp(&dir);
+	let mut pending = PendingEntries::new();
+
+	build_stored_zip(
+		&archive,
+		&[
+			(TEMPLATE, b"<Truck/>"),
+			(DOCUMENT, b"<Truck Type=\"Truck\"/>"),
+		],
+	);
+
+	entries::write(
+		&archive,
+		TEMPLATE,
+		&main_temp,
+		&mut pending,
+		"<Truck A=\"1\"/>",
+		None,
+	)
+	.expect("правка шаблона");
+	entries::write(
+		&archive,
+		DOCUMENT,
+		&main_temp,
+		&mut pending,
+		"<Truck Type=\"Truck\" Price=\"5\"/>",
+		None,
+	)
+	.expect("правка документа");
+
+	let report =
+		entries::discard_pending(&mut pending, Some(&main_temp), Some(&[TEMPLATE.to_owned()]));
+
+	assert_eq!(report.discarded, 1);
+	assert_eq!(report.restored, vec![TEMPLATE.to_owned()]);
+	assert_eq!(
+		fs::read(disk_path(&main_temp, TEMPLATE)).expect("файл шаблона"),
+		b"<Truck/>",
+		"отменённая запись вернулась к архиву"
+	);
+	assert_eq!(
+		fs::read(disk_path(&main_temp, DOCUMENT)).expect("файл документа"),
+		b"<Truck Type=\"Truck\" Price=\"5\"/>",
+		"другая запись не тронута"
+	);
+	assert!(
+		pending.contains(DOCUMENT),
+		"другая запись осталась в очереди"
+	);
+}
+
+#[test]
+fn повторная_правка_отменяется_к_архиву_а_не_к_предыдущей() {
+	let dir = work_dir("entries-discard-repeat");
+	let archive = dir.join("initial.pak");
+	let main_temp = main_temp(&dir);
+	let mut pending = PendingEntries::new();
+
+	build_stored_zip(&archive, &[(TEMPLATE, b"<Truck FuelCapacity=\"200\"/>")]);
+
+	entries::write(
+		&archive,
+		TEMPLATE,
+		&main_temp,
+		&mut pending,
+		"<Truck FuelCapacity=\"300\"/>",
+		None,
+	)
+	.expect("первая правка");
+	entries::write(
+		&archive,
+		TEMPLATE,
+		&main_temp,
+		&mut pending,
+		"<Truck FuelCapacity=\"400\"/>",
+		None,
+	)
+	.expect("вторая правка");
+
+	let report = entries::discard_pending(&mut pending, Some(&main_temp), None);
+
+	assert_eq!(report.restored, vec![TEMPLATE.to_owned()]);
+	assert_eq!(
+		fs::read(disk_path(&main_temp, TEMPLATE)).expect("файл mainTemp"),
+		b"<Truck FuelCapacity=\"200\"/>",
+		"исходные байты — архив, а не первая несохранённая правка"
+	);
+}
+
+#[test]
+fn запись_без_original_просто_удаляется_из_очереди() {
+	let dir = work_dir("entries-discard-plain");
+	let archive = dir.join("initial.pak");
+	let main_temp = main_temp(&dir);
+	let mut pending = PendingEntries::new();
+
+	build_stored_zip(&archive, &[(TEMPLATE, b"<Truck/>")]);
+	pending.add(sxmle_app::documents::PendingEntry::new(
+		TEMPLATE,
+		b"<Truck A=\"1\"/>".to_vec(),
+		"utf-8",
+	));
+
+	let report = entries::discard_pending(&mut pending, Some(&main_temp), None);
+
+	assert_eq!(report.discarded, 1);
+	assert!(report.restored.is_empty(), "восстанавливать нечего");
+	assert!(report.leftover.is_empty());
+	assert!(pending.is_empty());
+	assert!(
+		!disk_path(&main_temp, TEMPLATE).exists(),
+		"файл не создавался"
+	);
 }

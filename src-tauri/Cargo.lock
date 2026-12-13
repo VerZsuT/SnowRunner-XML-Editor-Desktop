@@ -3503,7 +3503,7 @@ dependencies = [
 
 [[package]]
 name = "sxmle"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -3529,7 +3529,7 @@ dependencies = [
 
 [[package]]
 name = "sxmle-app"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "chrono",
  "crc32fast",
@@ -3547,7 +3547,7 @@ dependencies = [
 
 [[package]]
 name = "sxmle-domain"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "encoding_rs",
  "quick-xml",
@@ -3559,7 +3559,7 @@ dependencies = [
 
 [[package]]
 name = "sxmle-storage"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "crc32fast",
  "flate2",

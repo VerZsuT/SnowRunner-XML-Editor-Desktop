@@ -431,6 +431,9 @@ mod tests {
 			mode: DataMode::Installed,
 		});
 
+		// Прямые вызовы apply-функций берут билет права записи, как обработчики.
+		state.ai().enter(None);
+
 		(state, dir)
 	}
 

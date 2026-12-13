@@ -24,7 +24,7 @@
 //! [`ResolveTrust::Reliable`] для записи (только точное имя, название и
 //! уникальное вхождение слов).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -519,6 +519,9 @@ pub struct NameIndex {
 
 	/// Нормализованные строки: параллельно `entries`.
 	norms: Vec<EntryNorm>,
+
+	/// Имена записей аддонов в нижнем регистре (ветка `document.path`).
+	addons: HashSet<String>,
 }
 
 impl NameIndex {
@@ -594,10 +597,16 @@ impl NameIndex {
 			}
 		}
 
+		let addons = entries
+			.iter()
+			.filter(|entry| entry.kind == SearchKind::Addon && !entry.archive_name.is_empty())
+			.map(|entry| entry.archive_name.to_lowercase())
+			.collect();
 		let mut index = Self {
 			fingerprint: source_fingerprint(&files.dirs, archive, mod_names),
 			entries,
 			norms: Vec::new(),
+			addons,
 		};
 
 		index.rebuild_norms();
@@ -623,6 +632,11 @@ impl NameIndex {
 	/// Строки индекса.
 	pub fn rows(&self) -> &[IndexEntry] {
 		&self.entries
+	}
+
+	/// Имя записи аддона есть в индексе (без учёта регистра).
+	pub fn has_addon(&self, archive_name: &str) -> bool {
+		self.addons.contains(&archive_name.to_lowercase())
 	}
 
 	/// Ищет запись по точному имени файла без учёта регистра, `_`/`-` и мода.

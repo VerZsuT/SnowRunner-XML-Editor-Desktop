@@ -28,6 +28,8 @@ export const commands = {
 	 * 
 	 *  Отзыв разрешения на запись сразу отбрасывает несохранённую правку записи
 	 *  (§4.14): режим уже без права писать её, и очередь не должна пережить отзыв.
+	 *  Очистка идёт под охранником операции: идущее сохранение не должно пережить
+	 *  отзыв со снимком очереди (план 16, §3.1, этап 3).
 	 */
 	aiRevoke: (mode: string, archiveName: string | null, options?: InvokeOptions) => typedError<AiStatusDto, CommandError>(__TAURI_INVOKE("ai_revoke", { mode, archiveName }, options)),
 	/**
@@ -449,6 +451,8 @@ export type AiExitReportDto = {
 	discarded: number,
 	/**  Бэкап, созданный при входе. */
 	backup: string | null,
+	/**  Записи архива, чьи файлы не удалось вернуть к содержимому архива. */
+	leftover: string[],
 	/**  Состояние архива после выхода. */
 	archive: ArchiveStatusDto,
 };
