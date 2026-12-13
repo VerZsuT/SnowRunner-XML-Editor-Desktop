@@ -237,6 +237,43 @@ fn catalog() -> Catalog {
 	catalog
 }
 
+/// Ссылка `<файл>/<id>` находит файл установленного мода по идентификатору.
+#[test]
+fn ссылка_на_файл_мода_ищется_по_идентификатору() {
+	let catalog = Catalog::new();
+	let dir = catalog.mods.join("mrb-wheels/classes/wheels");
+
+	fs::create_dir_all(&dir).unwrap();
+	fs::write(
+		dir.join("wheels_mod.xml"),
+		"<TruckWheels><TruckTires><TruckTire Name=\"t\" /></TruckTires></TruckWheels>",
+	)
+	.unwrap();
+	fs::create_dir_all(catalog.game.root.join("jsons")).unwrap();
+	fs::write(
+		catalog.game.root.join("jsons/mods.json"),
+		concat!(
+			r#"[{"fileName":"pc.pak","name":"mrb-wheels","#,
+			r#""path":"C:/Mods/.modio/mods/3280471/pc.pak"}]"#,
+		),
+	)
+	.unwrap();
+
+	let index = catalog.index();
+	let entry = index
+		.find_stem(SearchKind::Wheel, "wheels_mod/3280471", None)
+		.expect("файл мода");
+
+	assert_eq!(entry.stem, "wheels_mod");
+	assert_eq!(entry.mod_name.as_deref(), Some("mrb-wheels"));
+	assert!(
+		index
+			.find_stem(SearchKind::Wheel, "wheels_mod/999999", None)
+			.is_none(),
+		"неустановленный мод не находится"
+	);
+}
+
 /// Резолвер понимает регистр, `_`/`-` и лишние пробелы.
 #[test]
 fn резолвер_понимает_регистр_подчёркивания_и_дефисы() {

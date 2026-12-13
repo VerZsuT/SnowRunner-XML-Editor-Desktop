@@ -45,6 +45,7 @@ impl TestGame {
 				templates: self.root.join("[media]/_templates"),
 				dlc: self.root.join("[media]/_dlc"),
 				mods: self.root.join("mods"),
+				mods_json: self.root.join("jsons/mods.json"),
 			},
 			None,
 		)

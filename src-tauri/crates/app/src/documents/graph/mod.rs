@@ -29,7 +29,7 @@ use sxmle_domain::game::entities::Truck;
 use super::Documents;
 use super::types::{DocumentError, DocumentInfo, DocumentKind};
 use crate::epf::EpfError;
-use crate::game::GameFiles;
+use crate::game::{GameFiles, is_mod_reference};
 
 pub use crate::documents::types::{SharedRecord, SharedTracker};
 pub use apply::{AppliedVehicle, apply_vehicle, apply_vehicle_batch};
@@ -119,14 +119,20 @@ fn open_graph_with(
 
 	if related {
 		for (kind, name) in related_parts(documents, main)? {
-			let already = files
-				.resolve(kind.folder(), &name)
-				.as_deref()
-				.is_some_and(|path| documents.is_open(path));
+			let Some(path) = files.resolve(kind.folder(), &name) else {
+				// Ссылка на файл неустановленного мода — не ошибка: игра такую
+				// строку молча пропускает, поэтому в missing она не попадает.
+				if !is_mod_reference(&name) {
+					graph.missing.push((kind, name));
+				}
+
+				continue;
+			};
+			let already = documents.is_open(&path);
 			let opened = if raw {
-				documents.open_raw(files, kind, &name)
+				documents.open_at_raw(files, kind, &path)
 			} else {
-				documents.open(files, kind, &name)
+				documents.open_at(files, kind, &path)
 			};
 
 			match opened {

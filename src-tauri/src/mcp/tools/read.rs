@@ -30,7 +30,7 @@ use crate::mcp::error::{ToolError, codes};
 use crate::state::AppState;
 use sxmle_app::documents::{DocumentError, DocumentInfo, DocumentKind, DocumentText};
 use sxmle_app::editable;
-use sxmle_app::game::{AddonFile, GameDirs, GameError, GameFiles};
+use sxmle_app::game::{AddonFile, GameDirs, GameError, GameFiles, is_mod_reference};
 use sxmle_app::search::{
 	self, NameIndex, ResolveError, ResolveTrust, Resolved, SearchKind, SearchRequest, SearchScope,
 };
@@ -935,6 +935,7 @@ fn related_files(
 				"uiNameText": search::display_name(entry, locale),
 				"current": current,
 			})),
+			None if is_mod_reference(&current) => {}
 			None => missing.push(json!({
 				"socket": socket,
 				"kind": kind.as_str(),
@@ -959,6 +960,7 @@ fn related_files(
 				"uiNameText": search::display_name(entry, locale),
 				"current": current,
 			})),
+			None if is_mod_reference(&current) => {}
 			None => missing.push(json!({
 				"socket": "wheels",
 				"kind": "wheel",
@@ -984,7 +986,7 @@ fn related_files(
 					"uiNameText": search::display_name(entry, locale),
 					"current": current,
 				}));
-			} else {
+			} else if !is_mod_reference(&current) {
 				missing.push(json!({
 					"socket": "compatibleWheels",
 					"kind": "wheel",

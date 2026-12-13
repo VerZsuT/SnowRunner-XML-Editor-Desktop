@@ -291,6 +291,9 @@ CSP уже разрешает `data:` в `img-src`, поэтому webview не 
 
 `DocumentKind`: `truck`, `trailer`, `engines`, `gearboxes`, `suspensions`, `winches`,
 `wheels`, `wheel`, `addon`. `Crane`: `ru`, `us`. `Trailer`: `scout`, `truck`.
+`open_document.name` — имя файла без расширения или ссылка `<файл>/<id>` на файл
+установленного мода (см. `data-and-archive.md`, «Граф автомобиля»); у ссылки на
+неустановленный мод команда возвращает `notFound`.
 
 `FieldValue` (`set_field`) — adjacent-tag DTO: `{kind:"string", value}`, `{kind:"number", value}`,
 `{kind:"bool", value}`, `{kind:"list", value: string[]}`, `{kind:"position", value: {x, y, z}}`

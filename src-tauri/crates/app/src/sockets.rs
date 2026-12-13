@@ -1277,7 +1277,8 @@ impl AvailableKind {
 pub struct AvailableItem {
 	/// Вид элемента (`engine`, `gearbox`, …).
 	pub kind: String,
-	/// Значение для сокета: имя файла классов (у аддона — имя файла аддона).
+	/// Значение для сокета: имя файла классов; у файла чужого мода —
+	/// `<файл>/<id>` (у аддона — имя файла аддона).
 	pub name: String,
 	/// Имя записи архива.
 	pub archive_name: String,
@@ -1383,7 +1384,7 @@ fn available_modules(
 		let (dlc, mod_name) = files.source_of(&path);
 		let mut item = AvailableItem {
 			kind: kind.item_kind().to_owned(),
-			name,
+			name: module_reference(files, name, mod_name.as_deref()),
 			archive_name: files.archive_name(&path),
 			path: path.to_string_lossy().into_owned(),
 			ui_name: None,
@@ -1646,6 +1647,26 @@ fn read_dirs(dir: &Path) -> Vec<String> {
 
 	names.sort();
 	names
+}
+
+/// Значение ссылки на файл: файл чужого мода адресуется как `<файл>/<id>`.
+///
+/// Файл активного мода и основной игры пишется простым именем: так его и
+/// понимает игра. Мод без известного идентификатора также остаётся простым
+/// именем — сослаться на него из другого мода нечем.
+fn module_reference(files: &GameFiles, name: String, mod_name: Option<&str>) -> String {
+	let Some(mod_name) = mod_name else {
+		return name;
+	};
+
+	if files.mod_name.as_deref() == Some(mod_name) {
+		return name;
+	}
+
+	match files.mod_id_of(mod_name) {
+		Some(id) => format!("{name}/{id}"),
+		None => name,
+	}
 }
 
 /// Название из переводов: EN → ключ. Мод-файлы ищутся в строках мода.

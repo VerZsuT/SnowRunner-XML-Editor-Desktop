@@ -84,8 +84,9 @@ impl Documents {
 		let path = files
 			.resolve(kind.folder(), name)
 			.ok_or_else(|| GameError::NotFound(format!("{}/{name}.xml", kind.folder())))?;
+		let name = Self::file_stem(&path, kind, name)?;
 
-		self.register(files, kind, name, &path, true)
+		self.register(files, kind, &name, &path, true)
 	}
 
 	/// Открывает документ без эффективного вида: для batch-сценариев обмена.
@@ -102,8 +103,17 @@ impl Documents {
 		let path = files
 			.resolve(kind.folder(), name)
 			.ok_or_else(|| GameError::NotFound(format!("{}/{name}.xml", kind.folder())))?;
+		let name = Self::file_stem(&path, kind, name)?;
 
-		self.register(files, kind, name, &path, false)
+		self.register(files, kind, &name, &path, false)
+	}
+
+	/// Имя файла по пути для регистрации документа.
+	fn file_stem(path: &Path, kind: DocumentKind, source: &str) -> Result<String, DocumentError> {
+		path.file_stem()
+			.and_then(|stem| stem.to_str())
+			.map(str::to_owned)
+			.ok_or_else(|| GameError::NotFound(format!("{}/{source}.xml", kind.folder())).into())
 	}
 
 	/// Открывает документ по пути внутри распакованных данных игры.

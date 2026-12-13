@@ -192,7 +192,7 @@ UI не парсит `selector`: он передаёт его обратно в 
 |---|---|
 | `paths` | режим данных, каталоги, json-файлы (включая `action-baselines.json`), URL сайта и релизов, смена режима |
 | `action_baselines` | снимки пяти переключателей действий в `jsons/action-baselines.json` |
-| `game` | `GameDirs`, `GameFiles`, приоритет DLC → мод → `classes`, списки траков/прицепов/аддонов, кэш каталога аддонов (`OnceLock`), `UiDesc/region:default` и `ui_icon` для списков |
+| `game` | `GameDirs`, `GameFiles`, приоритет DLC → мод → `classes`, ссылки `<файл>/<id>` на файлы модов (карта из `mods.json`), списки траков/прицепов/аддонов, кэш каталога аддонов (`OnceLock`), `UiDesc/region:default` и `ui_icon` для списков |
 | `documents` | реестр `Documents` по модулям `documents/{types,registry,edit,text,pending,view,graph}`: `docId`, `revision`, `dirty`, индекс путей, raw-открытие без вида, сохранение/сброс, снимок действий и `reset_actions`, EPF-обёртки |
 | `edit` | замена реального дерева XML: предел размера, `expectHash`, разбор и неизменность корня (`replace_tree`); общий сценарий адаптеров |
 | `defaults` | выгрузка значений по умолчанию: формат v3 (значения полей и базовые действия траков), проверка метаданных и контрольных сумм, поиск по `archive_name` |
@@ -335,7 +335,10 @@ pub fn apply_vehicle_batch(/* ... */) -> Result<AppliedVehicle, EpfError>;
 * `open_graph` ищет связанные так же, как редактор: `Type` сокетов `EngineSocket`,
   `GearboxSocket`, `SuspensionSocket`, `WinchUpgradeSocket` (значение поля или значение
   по умолчанию, имена через запятую) и `Type` каждого `CompatibleWheels`; одинаковые
-  `(kind, name)` открываются один раз. Аддоны — установленные из каталога
+  `(kind, name)` открываются один раз. Значение `<файл>/<id>` разрешается только в моде
+  с этим идентификатором (`mods.json` → каталог `modsTemp`): файл открывается по пути,
+  а не по имени. Ссылка на неустановленный мод молча пропускается и в `missing` не
+  попадает — так же поступает игра. Аддоны — установленные из каталога
   `GameFiles::installed_addon_files`, через `Documents::open_at`; каталог аддонов
   строится один раз на `GameFiles`, а установленные типы берутся из реального дерева
   уже открытого трака (без повторного чтения файла). Признак `installed` прежний:

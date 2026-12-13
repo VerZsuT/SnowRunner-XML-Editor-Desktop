@@ -143,6 +143,7 @@ impl GameFixture {
 				templates: self.media.join("_templates"),
 				dlc: self.media.join("_dlc"),
 				mods: self.root.join("mods"),
+				mods_json: self.root.join("jsons/mods.json"),
 			},
 			None,
 		)

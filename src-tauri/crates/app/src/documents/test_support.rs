@@ -27,6 +27,7 @@ pub(crate) fn files(dir: &Path) -> GameFiles {
 			templates: dir.join("[media]/_templates"),
 			dlc: dir.join("[media]/_dlc"),
 			mods: dir.join("mods"),
+			mods_json: dir.join("jsons/mods.json"),
 		},
 		None,
 	)

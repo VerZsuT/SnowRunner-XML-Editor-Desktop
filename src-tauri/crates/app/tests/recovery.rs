@@ -94,6 +94,7 @@ impl Workspace {
 				templates: self.main.join("[media]/_templates"),
 				dlc: self.main.join("[media]/_dlc"),
 				mods: self.root.join("modsTemp"),
+				mods_json: self.root.join("jsons/mods.json"),
 			},
 			None,
 		)

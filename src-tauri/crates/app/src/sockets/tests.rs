@@ -253,6 +253,96 @@ fn заменяет_тип_сокета_и_проверяет_файл() {
 }
 
 #[test]
+fn пишет_ссылку_на_файл_мода() {
+	let game = TestGame::new("sockets-mod-reference");
+
+	game.write("trucks", "truck", TRUCK);
+
+	let engines = game.root.join("mods/mrb/classes/engines");
+	let wheels = game.root.join("mods/mrb/classes/wheels");
+
+	fs::create_dir_all(&engines).expect("каталог двигателей мода");
+	fs::write(
+		engines.join("e_mod.xml"),
+		"<EngineVariants><Engine Name=\"e_mod\" Torque=\"1\" /></EngineVariants>",
+	)
+	.expect("двигатель мода");
+	fs::create_dir_all(&wheels).expect("каталог колёс мода");
+	fs::write(wheels.join("wheels_mod.xml"), "<TruckWheels />").expect("колёса мода");
+	fs::create_dir_all(game.root.join("jsons")).expect("каталог jsons");
+	fs::write(
+		game.root.join("jsons/mods.json"),
+		concat!(
+			r#"[{"fileName":"pc.pak","name":"mrb","#,
+			r#""path":"C:/Mods/.modio/mods/3280471/pc.pak"}]"#,
+		),
+	)
+	.expect("mods.json");
+
+	let (files, mut documents, doc_id) = open_truck(&game, "truck");
+	let socket = edit_with(&mut documents, &doc_id, |tree, view| {
+		set_socket(tree, view, &files, "engine", "e_mod/3280471")
+	})
+	.expect("замена сокета");
+
+	assert_eq!(socket.to, "e_mod/3280471");
+	assert_eq!(
+		socket.file.as_deref(),
+		Some("classes\\engines\\e_mod.xml"),
+		"файл мода, а не основной игры"
+	);
+
+	let wheels = edit_with(&mut documents, &doc_id, |tree, view| {
+		set_wheels(
+			tree,
+			view,
+			&files,
+			&WheelsRequest {
+				add: vec!["wheels_mod/3280471".to_owned()],
+				..WheelsRequest::default()
+			},
+		)
+	})
+	.expect("добавление колёс");
+
+	assert!(
+		wheels
+			.compatible
+			.iter()
+			.any(|wheel| wheel.r#type == "wheels_mod/3280471")
+	);
+}
+
+#[test]
+fn каталог_адресует_файл_чужого_мода_по_идентификатору() {
+	let game = TestGame::new("sockets-mod-reference-available");
+	let engines = game.root.join("mods/mrb/classes/engines");
+
+	fs::create_dir_all(&engines).expect("каталог двигателей мода");
+	fs::write(
+		engines.join("e_mod.xml"),
+		"<EngineVariants><Engine Name=\"e_mod\" Torque=\"1\" /></EngineVariants>",
+	)
+	.expect("двигатель мода");
+	fs::create_dir_all(game.root.join("jsons")).expect("каталог jsons");
+	fs::write(
+		game.root.join("jsons/mods.json"),
+		concat!(
+			r#"[{"fileName":"pc.pak","name":"mrb","#,
+			r#""path":"C:/Mods/.modio/mods/3280471/pc.pak"}]"#,
+		),
+	)
+	.expect("mods.json");
+
+	let files = game.files();
+	let texts = GameTexts::default();
+	let items = available(&files, &texts, AvailableKind::Engines, None, None);
+
+	assert_eq!(items.len(), 1);
+	assert_eq!(items[0].name, "e_mod/3280471");
+}
+
+#[test]
 fn материализует_унаследованный_сокет() {
 	let game = TestGame::new("sockets-parent");
 	game.write(

@@ -47,6 +47,21 @@ pub struct ModEntry {
 	pub crc32: Option<u32>,
 }
 
+impl ModEntry {
+	/// Идентификатор мода на mod.io: имя каталога `.modio/mods/<id>`.
+	///
+	/// Игра ссылается на файл чужого мода как `<файл>/<id>`, поэтому по
+	/// идентификатору нужно найти каталог `modsTemp` с распакованными файлами.
+	/// `None` — `.pak` лежит вне стандартного каталога mod.io (или имя каталога
+	/// не числовое): такую ссылку сопоставить не с чем.
+	pub fn resource_id(&self) -> Option<&str> {
+		let parent = Path::new(&self.path).parent()?;
+		let name = parent.file_name()?.to_str()?;
+
+		(!name.is_empty() && name.bytes().all(|byte| byte.is_ascii_digit())).then_some(name)
+	}
+}
+
 /// Найденный `.pak` модификации, ещё не добавленный в программу.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

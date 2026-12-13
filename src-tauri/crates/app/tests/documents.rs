@@ -60,6 +60,7 @@ fn files(root: &Path) -> GameFiles {
 			templates: root.join("[media]/_templates"),
 			dlc: root.join("[media]/_dlc"),
 			mods: root.join("mods"),
+			mods_json: root.join("jsons/mods.json"),
 		},
 		None,
 	)

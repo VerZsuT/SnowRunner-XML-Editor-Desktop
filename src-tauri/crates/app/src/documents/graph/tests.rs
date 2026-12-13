@@ -3,6 +3,7 @@
 use super::*;
 
 use std::collections::BTreeMap;
+use std::fs;
 
 use crate::epf::{self, AttributeData, EpfDocument, EpfScope, EpfVehicle, SelectorData};
 use crate::test_support::TestGame;
@@ -108,6 +109,53 @@ fn открывает_связанные_по_сокетам() {
 	assert!(graph.addons.is_empty(), "аддоны не запрошены");
 	assert_eq!(graph.main.doc_id, main.doc_id);
 	assert_eq!(graph.all().count(), 4, "основной и три связанных");
+}
+
+/// Трак со ссылкой на файл другого мода и ссылкой на неустановленный мод.
+const TRUCK_WITH_MOD_REFERENCE: &str = r#"<Truck>
+	<TruckData>
+		<CompatibleWheels Type="wheels_mod/3280471" Scale="1.0" />
+		<CompatibleWheels Type="wheels_absent/777777" Scale="1.0" />
+	</TruckData>
+</Truck>"#;
+
+#[test]
+fn ссылка_на_файл_мода_открывается_а_неустановленный_мод_молчит() {
+	let game = TestGame::new("graph-mod-reference");
+	let mod_dir = game.root.join("mods/mrb-wheels/classes/wheels");
+
+	fs::create_dir_all(&mod_dir).expect("каталог мода");
+	fs::write(mod_dir.join("wheels_mod.xml"), WHEELS).expect("колёса мода");
+	fs::create_dir_all(game.root.join("jsons")).expect("каталог jsons");
+	fs::write(
+		game.root.join("jsons/mods.json"),
+		concat!(
+			r#"[{"fileName":"pc.pak","name":"mrb-wheels","#,
+			r#""path":"C:/Mods/.modio/mods/3280471/pc.pak"}]"#,
+		),
+	)
+	.expect("mods.json");
+	game.write("trucks", "truck_mod", TRUCK_WITH_MOD_REFERENCE);
+
+	let files = game.files();
+	let mut documents = Documents::new();
+	let main = documents
+		.open(&files, DocumentKind::Truck, "truck_mod")
+		.expect("открытие трака");
+	let graph = open_graph(&mut documents, &files, &main, true, false).expect("граф");
+
+	assert_eq!(graph.related.len(), 1, "файл установленного мода открыт");
+	assert_eq!(graph.related[0].kind, DocumentKind::Wheels);
+	assert_eq!(graph.related[0].name, "wheels_mod", "имя — файл, не ссылка");
+	assert_eq!(graph.related[0].mod_name.as_deref(), Some("mrb-wheels"));
+	assert_eq!(
+		graph.related[0].archive_name,
+		"classes\\wheels\\wheels_mod.xml"
+	);
+	assert!(
+		graph.missing.is_empty(),
+		"ссылка на неустановленный мод не считается ошибкой"
+	);
 }
 
 #[test]

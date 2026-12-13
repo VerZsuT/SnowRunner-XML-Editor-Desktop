@@ -19,7 +19,7 @@ use sxmle_domain::xml::{Element, XmlDocument, XmlError, parse_bytes};
 
 use crate::paths::Paths;
 
-/// Каталоги игры.
+/// Пути файлов игры: каталоги и список установленных модов.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameDirs {
 	/// Корень распакованных данных: от него считаются имена записей архива.
@@ -32,6 +32,8 @@ pub struct GameDirs {
 	pub dlc: PathBuf,
 	/// Каталог модификаций.
 	pub mods: PathBuf,
+	/// Список установленных модификаций `mods.json`.
+	pub mods_json: PathBuf,
 }
 
 impl GameDirs {
@@ -47,6 +49,7 @@ impl GameDirs {
 			templates: paths.templates(),
 			dlc: base.join("[media]/_dlc"),
 			mods: paths.mods_temp(),
+			mods_json: paths.json("mods"),
 		}
 	}
 }
@@ -357,12 +360,14 @@ impl ViewSources {
 /// Файлы игры и порядок их поиска.
 #[derive(Debug, Clone)]
 pub struct GameFiles {
-	/// Каталоги игры.
+	/// Каталоги игры и список установленных модов.
 	pub dirs: GameDirs,
 	/// Список DLC в порядке обнаружения.
 	pub dlcs: Vec<String>,
 	/// Название активной модификации.
 	pub mod_name: Option<String>,
+	/// Каталоги модов по идентификатору mod.io: строится один раз на контекст.
+	mod_ids: OnceLock<HashMap<String, String>>,
 	/// Кэш каталога аддонов: обход и разбор XML выполняются один раз.
 	addon_catalog: OnceLock<Arc<AddonCatalog>>,
 	/// Канонические корни игры для проверки путей [`GameFiles::is_game_file`].
@@ -378,13 +383,37 @@ impl GameFiles {
 			dirs,
 			dlcs,
 			mod_name,
+			mod_ids: OnceLock::new(),
 			addon_catalog: OnceLock::new(),
 			game_roots: OnceLock::new(),
 		}
 	}
 
 	/// Пути-кандидаты в порядке приоритета: DLC (обратный порядок), мод, `classes`.
+	///
+	/// Ссылка `<файл>/<id>` ищется только в моде с этим идентификатором: так же
+	/// поступает игра. Нет установленного мода — кандидатов нет, и вызывающий
+	/// молча пропускает ссылку.
 	pub fn candidates(&self, folder: &str, name: &str) -> Vec<PathBuf> {
+		if !is_relative_folder(folder) {
+			return Vec::new();
+		}
+
+		if let Some((file, mod_id)) = split_mod_reference(name) {
+			let Some(mod_name) = self.mod_directory(mod_id) else {
+				return Vec::new();
+			};
+
+			return vec![
+				self.dirs
+					.mods
+					.join(mod_name)
+					.join("classes")
+					.join(folder)
+					.join(format!("{file}.xml")),
+			];
+		}
+
 		// Имя приходит из webview: оно должно быть именем файла, а не путём.
 		// Иначе "../.." вышел бы за каталог игры и позволил открыть и сохранить
 		// произвольный XML-файл.
@@ -414,6 +443,57 @@ impl GameFiles {
 		paths.push(self.dirs.classes.join(&file));
 
 		paths
+	}
+
+	/// Каталог установленного мода по идентификатору mod.io.
+	///
+	/// Идентификатор — имя каталога `.modio/mods/<id>`, откуда взят `.pak`;
+	/// он сохраняется в `mods.json` только путём к `.pak`, поэтому карта
+	/// строится из записей списка. Каталог с числовым именем подходит и сам
+	/// по себе: так распаковывались моды без названия в `modio.json`.
+	fn mod_directory(&self, mod_id: &str) -> Option<String> {
+		if !is_file_stem(mod_id) {
+			return None;
+		}
+
+		self.mod_index().get(mod_id).cloned()
+	}
+
+	/// Каталог мода по идентификатору: обратная карта для `<файл>/<id>`.
+	pub fn mod_id_of(&self, mod_name: &str) -> Option<&str> {
+		self.mod_index()
+			.iter()
+			.find(|(_, directory)| directory.as_str() == mod_name)
+			.map(|(id, _)| id.as_str())
+	}
+
+	/// Карта «идентификатор mod.io → каталог `modsTemp`».
+	fn mod_index(&self) -> &HashMap<String, String> {
+		self.mod_ids.get_or_init(|| {
+			let mut map = HashMap::new();
+			let entries: Vec<crate::mods::ModEntry> = fs::read(&self.dirs.mods_json)
+				.ok()
+				.and_then(|bytes| serde_json::from_slice(&bytes).ok())
+				.unwrap_or_default();
+
+			// Запись списка точнее каталога: имя каталога могло быть получено
+			// из названия мода, а не из идентификатора.
+			for entry in &entries {
+				if let Some(id) = entry.resource_id()
+					&& is_file_stem(&entry.name)
+				{
+					map.insert(id.to_owned(), entry.name.clone());
+				}
+			}
+
+			for name in read_dirs(&self.dirs.mods) {
+				if !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_digit()) {
+					map.entry(name.clone()).or_insert(name);
+				}
+			}
+
+			map
+		})
 	}
 
 	/// Первый существующий файл.
@@ -481,7 +561,7 @@ impl GameFiles {
 		Some(folder.join("/"))
 	}
 
-	/// Путь родительского файла `_parent`: папка документа, затем поиск по классам.
+	/// Путь родительского файла `_parent`: папка документа, затем источник, затем поиск по классам.
 	fn parent_path(&self, path: &Path, name: &str) -> Option<PathBuf> {
 		if !is_file_stem(name) {
 			return None;
@@ -492,6 +572,22 @@ impl GameFiles {
 
 		if local.is_file() {
 			return Some(local);
+		}
+
+		// Документ мода наследует файл своего мода раньше активного: так же
+		// открывается связанный файл по ссылке `<файл>/<id>` из чужого мода.
+		if let Some(owner) = self.source_of(path).1 {
+			let in_owner = self
+				.dirs
+				.mods
+				.join(owner)
+				.join("classes")
+				.join(&folder)
+				.join(format!("{name}.xml"));
+
+			if in_owner.is_file() {
+				return Some(in_owner);
+			}
 		}
 
 		self.resolve(&folder, name)
@@ -1214,6 +1310,22 @@ impl GameFiles {
 /// Имя файла без расширения: без разделителей пути и двоеточий.
 fn is_file_stem(name: &str) -> bool {
 	!name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', ':', '\0'])
+}
+
+/// Ссылка на файл мода: `<имя файла>/<идентификатор мода>`.
+///
+/// Так игра адресует файл чужого мода в атрибутах `Type`: `<файл>/<id>`.
+/// Обе части обязаны быть именами без пути; иначе это не ссылка на мод,
+/// а обычное (некорректное) имя файла.
+pub fn split_mod_reference(value: &str) -> Option<(&str, &str)> {
+	let (file, mod_id) = value.split_once('/')?;
+
+	(is_file_stem(file) && is_file_stem(mod_id)).then_some((file, mod_id))
+}
+
+/// Значение похоже на ссылку `<файл>/<id>`.
+pub fn is_mod_reference(value: &str) -> bool {
+	split_mod_reference(value).is_some()
 }
 
 /// Относительная папка внутри `classes`: без абсолютных путей и `..`.

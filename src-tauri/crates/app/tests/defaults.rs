@@ -176,6 +176,7 @@ fn сброс_аддона_из_архива_берёт_базовое_знач�
 			templates: dir.join("[media]/_templates"),
 			dlc: dir.join("[media]/_dlc"),
 			mods: dir.join("mods"),
+			mods_json: dir.join("jsons/mods.json"),
 		},
 		None,
 	);

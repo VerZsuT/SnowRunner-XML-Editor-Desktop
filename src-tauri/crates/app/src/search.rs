@@ -24,7 +24,7 @@
 //! [`ResolveTrust::Reliable`] для записи (только точное имя, название и
 //! уникальное вхождение слов).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
@@ -33,7 +33,7 @@ use std::time::UNIX_EPOCH;
 use serde::Serialize;
 
 use crate::documents::DocumentKind;
-use crate::game::{GameDirs, GameFiles};
+use crate::game::{GameDirs, GameFiles, split_mod_reference};
 use crate::texts::GameTexts;
 use sxmle_domain::xml::{XmlDocument, walk_paths};
 
@@ -522,6 +522,9 @@ pub struct NameIndex {
 
 	/// Имена записей аддонов в нижнем регистре (ветка `document.path`).
 	addons: HashSet<String>,
+
+	/// Каталоги модов по идентификатору mod.io: ссылки `<файл>/<id>`.
+	mod_ids: HashMap<String, String>,
 }
 
 impl NameIndex {
@@ -602,11 +605,20 @@ impl NameIndex {
 			.filter(|entry| entry.kind == SearchKind::Addon && !entry.archive_name.is_empty())
 			.map(|entry| entry.archive_name.to_lowercase())
 			.collect();
+		let mod_ids = mod_names
+			.iter()
+			.filter_map(|name| {
+				files
+					.mod_id_of(name)
+					.map(|id| (id.to_owned(), name.clone()))
+			})
+			.collect();
 		let mut index = Self {
 			fingerprint: source_fingerprint(&files.dirs, archive, mod_names),
 			entries,
 			norms: Vec::new(),
 			addons,
+			mod_ids,
 		};
 
 		index.rebuild_norms();
@@ -648,6 +660,24 @@ impl NameIndex {
 		stem: &str,
 		mod_name: Option<&str>,
 	) -> Option<&IndexEntry> {
+		// Ссылка `<файл>/<id>` адресует файл конкретного мода: подходящий
+		// документ обязан быть в нём, откат к другому моду или игре недопустим.
+		if let Some((file, mod_id)) = split_mod_reference(stem) {
+			let directory = self.mod_ids.get(mod_id)?;
+			let wanted = fold_homoglyphs(&normalize(file));
+
+			return self
+				.entries
+				.iter()
+				.zip(&self.norms)
+				.find(|(entry, norm)| {
+					entry.kind == kind
+						&& norm.stem == wanted
+						&& entry.mod_name.as_deref() == Some(directory.as_str())
+				})
+				.map(|(entry, _)| entry);
+		}
+
 		let wanted = fold_homoglyphs(&normalize(stem));
 		let mut fallback: Option<&IndexEntry> = None;
 

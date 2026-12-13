@@ -15,6 +15,7 @@ fn dirs() -> GameDirs {
 		templates: PathBuf::from("game/_templates"),
 		dlc: PathBuf::from("game/_dlc"),
 		mods: PathBuf::from("game/mods"),
+		mods_json: PathBuf::from("game/jsons/mods.json"),
 	}
 }
 
@@ -24,6 +25,7 @@ fn stub(dirs: GameDirs, dlcs: Vec<String>, mod_name: Option<String>) -> GameFile
 		dirs,
 		dlcs,
 		mod_name,
+		mod_ids: OnceLock::new(),
 		addon_catalog: OnceLock::new(),
 		game_roots: OnceLock::new(),
 	}
@@ -91,6 +93,76 @@ fn без_мода_кандидаты_короче() {
 		files.candidates("engines", "e_us_truck_old"),
 		[PathBuf::from("game/classes/engines/e_us_truck_old.xml")]
 	);
+}
+
+#[test]
+fn ссылка_на_файл_мода_ищется_по_идентификатору() {
+	let game = TestGame::new("game-mod-reference");
+	let mod_dir = game.root.join("mods/mrb-wheels/classes/wheels");
+	let mod_file = mod_dir.join("wheels_mrb.xml");
+
+	fs::create_dir_all(&mod_dir).expect("каталог мода");
+	fs::write(&mod_file, "<TruckWheels />").expect("файл колёс мода");
+	fs::create_dir_all(game.root.join("jsons")).expect("каталог jsons");
+	fs::write(
+		game.root.join("jsons/mods.json"),
+		concat!(
+			r#"[{"fileName":"pc.pak","name":"mrb-wheels","#,
+			r#""path":"C:/Mods/.modio/mods/3280471/pc.pak"}]"#,
+		),
+	)
+	.expect("mods.json");
+
+	let files = game.files();
+
+	assert_eq!(
+		files.resolve("wheels", "wheels_mrb/3280471"),
+		Some(mod_file),
+		"файл берётся из каталога мода с этим идентификатором"
+	);
+	assert_eq!(
+		files.resolve("wheels", "wheels_mrb"),
+		None,
+		"без суффикса файл чужого мода не виден"
+	);
+	assert_eq!(
+		files.resolve("wheels", "wheels_mrb/999999"),
+		None,
+		"неустановленный мод не резолвится"
+	);
+}
+
+#[test]
+fn числовой_каталог_мода_служит_идентификатором() {
+	let game = TestGame::new("game-mod-id-directory");
+	let mod_dir = game.root.join("mods/12345/classes/engines");
+	let mod_file = mod_dir.join("e_mod.xml");
+
+	fs::create_dir_all(&mod_dir).expect("каталог мода");
+	fs::write(&mod_file, "<EngineVariants />").expect("файл двигателей");
+
+	let files = game.files();
+
+	assert_eq!(files.resolve("engines", "e_mod/12345"), Some(mod_file));
+	assert_eq!(files.mod_id_of("12345"), Some("12345"));
+}
+
+#[test]
+fn ссылка_на_мод_не_пропускает_путь() {
+	let game = TestGame::new("game-mod-reference-path");
+	let files = game.files();
+
+	for value in ["../e/1", "e/..", "e/1/2", "e\\1", "e:1"] {
+		assert!(
+			files.candidates("engines", value).is_empty(),
+			"значение {value} не должно резолвиться"
+		);
+	}
+
+	assert!(super::is_mod_reference("e/1"));
+	assert!(super::is_mod_reference("e_mod/12345"));
+	assert!(!super::is_mod_reference("e"), "обычное имя — не ссылка");
+	assert!(!super::is_mod_reference("e/1/2"));
 }
 
 #[test]
@@ -214,6 +286,7 @@ fn files_with_mod(game: &TestGame, mod_name: Option<&str>) -> GameFiles {
 			templates: game.root.join("[media]/_templates"),
 			dlc: game.root.join("[media]/_dlc"),
 			mods: game.root.join("mods"),
+			mods_json: game.root.join("jsons/mods.json"),
 		},
 		mod_name.map(str::to_owned),
 	)
