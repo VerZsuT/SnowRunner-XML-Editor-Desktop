@@ -215,15 +215,16 @@ Errors
 const API_WHEELS: &str = r#"Wheel API
 
 Wheel files
-- Wheel classes are documents of kind `wheel`; wheel sets live in `classes/wheels`. Use `sxmle_search {query, kinds:["wheel"]}` or `sxmle_list_available {vehicle, kind:"wheels"}`.
+- Wheel classes are documents of kind `wheel`; wheel sets live in `classes/wheels`. Use `sxmle_search {query, kinds:["wheel"]}` or `sxmle_list_available {vehicle, kind:"wheels"}` (`current:true` marks the sets already in the truck).
 - A wheel file defines one wheel type; the type name is what `Wheels@DefaultWheelType` and `<CompatibleWheels>` reference.
-- A file from another mod is referenced as `<file>/<mod id>`, for example `wheels_mrb_superheavy/3280471`; the id is the mod's folder under `.modio/mods`. `sxmle_list_available` returns that form when the id is known.
+- A file from another mod is referenced as `<file>/<mod id>`, for example `wheels_mrb_superheavy/3280471`; the id is the mod's folder under `.modio/mods`. `sxmle_list_available` returns every file of the kind, and a file from another mod comes in that form when its id is known. A mod without a known id is not offered: its plain name would resolve to another file or to nothing.
 - A reference to a mod that is not installed is valid XML, but the game ignores it; `sxmle_get_vehicle` and the graph skip it silently. `add`/`default` still need an installed file to validate the write.
 
 How sxmle_set_wheels works
 Arguments: `vehicle` (required), `default?` (wheel type written to `Wheels@DefaultWheelType`), `add?` (array of types appended as `<CompatibleWheels Type="..." Scale="1"/>`), `remove?` (types whose `<CompatibleWheels>` is removed), `wheelEntry?` (full `<Wheel ...>` entry added to `<Wheels>`), `save?`, `dryRun?`.
 - `add` validates that the wheel file exists: `classes/wheels/<type>.xml`, or `<file>/<id>` inside that installed mod. An unknown type is `invalidArgument` with `valid[]`.
 - `remove` only removes compatibility entries; it cannot remove the current `DefaultWheelType` - that is `invalidArgument`.
+- Existing `<CompatibleWheels>` entries are rewritten as they are: `OffsetZ`, `RearOffsetZ` and a `<file>/<mod id>` reference survive `add` and `remove`. Only a newly added entry is written as `Type` + `Scale="1"`.
 - `default` also implies the type must exist. Idempotent calls return `changed:false`.
 - Result: `changed`, `default`, `compatible[]`, `revision`, `unsaved`.
 

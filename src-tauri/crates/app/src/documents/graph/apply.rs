@@ -297,27 +297,53 @@ fn apply_data(
 
 /// Находит документ цели для записи профиля.
 ///
-/// Сначала точное совпадение вида и имени записи архива; иначе вид и имя,
-/// если такой документ в графе ровно один. Неоднозначное имя пропускается:
-/// угадывать файл нельзя.
+/// Сначала точное совпадение вида, имени записи архива и мода; иначе вид и имя
+/// записи, вид и имя файла с модом — только если кандидат ровно один. Несколько
+/// кандидатов пропускаются: у файлов разных модов один и тот же относительный
+/// путь (`classes\wheels\w.xml`), и без мода запись ушла бы не в тот файл.
 pub(super) fn find_target<'a>(
 	targets: &'a [DocumentInfo],
 	record: &EpfDocument,
 ) -> Option<&'a DocumentInfo> {
-	if let Some(target) = targets
-		.iter()
-		.find(|target| target.kind == record.kind && target.archive_name == record.archive_name)
-	{
+	if let Some(target) = targets.iter().find(|target| {
+		target.kind == record.kind
+			&& target.archive_name == record.archive_name
+			&& target.mod_name == record.mod_name
+	}) {
 		return Some(target);
 	}
 
-	let named: Vec<&DocumentInfo> = targets
-		.iter()
-		.filter(|target| target.kind == record.kind && target.name == record.name)
-		.collect();
-
-	match named.as_slice() {
-		[target] => Some(target),
-		_ => None,
+	// Уровни без мода — только для старых профилей: у записи с `mod` совпадение
+	// по пути с документом другого мода означало бы чужой файл.
+	if record.mod_name.is_none()
+		&& let Some(target) = unique(targets.iter().filter(|target| {
+			target.kind == record.kind && target.archive_name == record.archive_name
+		})) {
+		return Some(target);
 	}
+
+	if let Some(target) = unique(targets.iter().filter(|target| {
+		target.kind == record.kind
+			&& target.name == record.name
+			&& target.mod_name == record.mod_name
+	})) {
+		return Some(target);
+	}
+
+	if record.mod_name.is_none() {
+		return unique(
+			targets
+				.iter()
+				.filter(|target| target.kind == record.kind && target.name == record.name),
+		);
+	}
+
+	None
+}
+
+/// Единственный кандидат; несколько — не угадываем.
+fn unique<'a>(mut items: impl Iterator<Item = &'a DocumentInfo>) -> Option<&'a DocumentInfo> {
+	let first = items.next()?;
+
+	items.next().is_none().then_some(first)
 }

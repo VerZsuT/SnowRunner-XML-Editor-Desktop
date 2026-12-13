@@ -1238,7 +1238,8 @@ fn write_journal(
 	decisions: &RecoveryDecisions,
 	journal_error: &mut Option<String>,
 ) {
-	let current = library.document(&candidate.archive_name);
+	// Восстановление работает только с файлами игры: молча опускаем мод.
+	let current = library.document(&candidate.archive_name, None);
 	let info = document_info(candidate);
 
 	if let Some(document) = changes::merge_recovered(&info, file, file_index, decisions, current)

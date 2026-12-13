@@ -107,6 +107,7 @@ fn document(
 		kind,
 		name: name.to_owned(),
 		archive_name: archive_name.to_owned(),
+		mod_name: None,
 		fields,
 	}
 }

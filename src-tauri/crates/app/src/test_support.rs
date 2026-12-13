@@ -38,17 +38,24 @@ impl TestGame {
 
 	/// Файлы игры поверх дерева.
 	pub(crate) fn files(&self) -> GameFiles {
-		GameFiles::new(
-			GameDirs {
-				root: self.root.clone(),
-				classes: self.root.join("[media]/classes"),
-				templates: self.root.join("[media]/_templates"),
-				dlc: self.root.join("[media]/_dlc"),
-				mods: self.root.join("mods"),
-				mods_json: self.root.join("jsons/mods.json"),
-			},
-			None,
-		)
+		GameFiles::new(self.dirs(), None)
+	}
+
+	/// Файлы игры с активным модом: его файлы ищутся раньше основной игры.
+	pub(crate) fn files_in(&self, mod_name: &str) -> GameFiles {
+		GameFiles::new(self.dirs(), Some(mod_name.to_owned()))
+	}
+
+	/// Каталоги игры поверх дерева.
+	fn dirs(&self) -> GameDirs {
+		GameDirs {
+			root: self.root.clone(),
+			classes: self.root.join("[media]/classes"),
+			templates: self.root.join("[media]/_templates"),
+			dlc: self.root.join("[media]/_dlc"),
+			mods: self.root.join("mods"),
+			mods_json: self.root.join("jsons/mods.json"),
+		}
 	}
 
 	/// Путь XML-файла внутри `[media]/classes`.

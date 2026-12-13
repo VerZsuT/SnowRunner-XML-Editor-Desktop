@@ -203,6 +203,7 @@ fn truck_document(archive_name: &str, fields: Vec<EditedField>) -> EditedDocumen
 		kind: DocumentKind::Truck,
 		name: "a".to_owned(),
 		archive_name: archive_name.to_owned(),
+		mod_name: None,
 		fields,
 	}
 }
@@ -291,7 +292,7 @@ fn трёхстороннее_восстановление() {
 	);
 
 	let journal = workspace.library();
-	let document = journal.document(TRUCK).expect("журнал обновлён");
+	let document = journal.document(TRUCK, None).expect("журнал обновлён");
 	let values: Vec<(&str, Option<&str>, Option<&str>)> = document
 		.fields
 		.iter()
@@ -372,7 +373,7 @@ fn решение_игры_оставляет_значение_игры() {
 	);
 
 	let journal = workspace.library();
-	let document = journal.document(TRUCK).expect("история сохранена");
+	let document = journal.document(TRUCK, None).expect("история сохранена");
 
 	assert!(document.fields.is_empty(), "решение «игры» убрало запись");
 }
@@ -470,7 +471,7 @@ fn совпавшее_поле_не_пишет_документ() {
 	assert!(
 		workspace
 			.library()
-			.document(TRUCK)
+			.document(TRUCK, None)
 			.expect("история")
 			.fields
 			.is_empty()
@@ -519,7 +520,7 @@ fn без_истории_поля_восстанавливаются_по_реш
 	);
 
 	let journal = workspace.library();
-	let document = journal.document(TRUCK).expect("журнал заполнен");
+	let document = journal.document(TRUCK, None).expect("журнал заполнен");
 
 	assert_eq!(document.fields.len(), 1);
 	assert_eq!(document.fields[0].base.as_deref(), Some("110"));
@@ -565,7 +566,7 @@ fn без_истории_файл_можно_пропустить() {
 	assert!(
 		workspace
 			.library()
-			.document(TRUCK)
+			.document(TRUCK, None)
 			.expect("история записана")
 			.fields
 			.is_empty()
@@ -605,6 +606,7 @@ fn связанный_документ_без_журнала_не_восстан
 			kind: DocumentKind::Engines,
 			name: "e".to_owned(),
 			archive_name: engine.to_owned(),
+			mod_name: None,
 			fields: vec![field(
 				"/EngineVariants/Engine",
 				"Torque",
@@ -658,6 +660,7 @@ fn аддон_создаёт_блок_truckdata() {
 			kind: DocumentKind::Addon,
 			name: "fuel".to_owned(),
 			archive_name: addon.to_owned(),
+			mod_name: None,
 			fields: vec![field(
 				"/TruckAddon/TruckData",
 				"FuelCapacity",
@@ -711,6 +714,7 @@ fn битый_xml_не_прерывает_восстановление() {
 			kind: DocumentKind::Engines,
 			name: "e".to_owned(),
 			archive_name: engine.to_owned(),
+			mod_name: None,
 			fields: vec![field(
 				"/EngineVariants/Engine",
 				"Torque",
@@ -737,7 +741,7 @@ fn битый_xml_не_прерывает_восстановление() {
 	assert_eq!(
 		workspace
 			.library()
-			.document(engine)
+			.document(engine, None)
 			.expect("журнал")
 			.fields
 			.len(),
@@ -808,6 +812,7 @@ fn отмена_оставляет_копию_и_применённое() {
 				kind: DocumentKind::Engines,
 				name: file.to_owned(),
 				archive_name: name.to_owned(),
+				mod_name: None,
 				fields: vec![field(
 					"/EngineVariants/Engine",
 					"Torque",
@@ -901,6 +906,7 @@ fn dlc_трак_восстанавливается() {
 			kind: DocumentKind::Truck,
 			name: "d".to_owned(),
 			archive_name: archive_name.to_owned(),
+			mod_name: None,
 			fields: vec![field(
 				"/Truck/TruckData",
 				"FuelCapacity",

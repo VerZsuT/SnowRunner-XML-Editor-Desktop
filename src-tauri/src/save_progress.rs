@@ -19,11 +19,14 @@
 //! [`AppState`](crate::state::AppState). Поэтому адаптер UI и адаптер MCP
 //! пользуются одним сценарием и одним захватом.
 
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use sxmle_app::integrity::ArchiveState;
+use sxmle_app::mods::archive_crc;
 use sxmle_app::save::{SaveOutcome, SaveProgress, SaveReason, SaveRequest, SaveSession};
+use sxmle_app::workspace::Workspace;
 use tauri::{AppHandle, Manager};
 
 use crate::commands::archive::emit_state;
@@ -105,10 +108,114 @@ pub async fn run_save(
 	let progress = TauriSaveProgress::shared(app.clone());
 
 	tauri::async_runtime::spawn_blocking(move || {
-		session
+		let result = session
 			.run(progress, &workspace, &archive, request)
-			.map_err(CommandError::from)
+			.map_err(CommandError::from);
+
+		if let Ok(outcome) = &result {
+			refresh_mod_entries(&workspace, &outcome.archives);
+		}
+
+		result
 	})
 	.await
 	.map_err(CommandError::internal)?
+}
+
+/// Обновляет размер и CRC32 записей `mods.json` после пересборки `.pak` мода.
+///
+/// Запись списка хранит состояние `.pak` на момент распаковки: без обновления
+/// следующая `sync_mods` увидит расхождение и распакует мод заново, хотя его
+/// файлы уже записаны этим сохранением. Ошибка записи списка не отменяет
+/// сохранение: `.pak` уже на диске, повторное сохранение ничего не исправит.
+pub(crate) fn refresh_mod_entries(workspace: &Workspace, archives: &[PathBuf]) {
+	for archive in archives {
+		let entry = {
+			let mods = workspace.mods();
+
+			mods.entries()
+				.iter()
+				.find(|entry| Path::new(&entry.path) == archive)
+				.cloned()
+		};
+		let Some(mut entry) = entry else {
+			continue;
+		};
+		let Ok(metadata) = fs::metadata(archive) else {
+			continue;
+		};
+		let Some(crc32) = archive_crc(archive) else {
+			continue;
+		};
+
+		entry.size = metadata.len() as f64;
+		entry.crc32 = Some(crc32);
+
+		let _ = workspace.mods().store(entry);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	use sxmle_app::config::Config;
+	use sxmle_app::mods::ModEntry;
+	use sxmle_app::paths::{DataMode, Paths};
+
+	/// Собирает `.pak` с одной записью: пустой zip плюс добавление.
+	fn write_pak(path: &Path) {
+		let mut empty = vec![0u8; 22];
+
+		empty[..4].copy_from_slice(&[0x50, 0x4b, 0x05, 0x06]);
+		fs::write(path, empty).expect("пустой архив");
+
+		let update = sxmle_storage::zip::ArchiveUpdate {
+			appended: vec![("classes/trucks/a.xml".to_owned(), b"<Truck/>".to_vec())],
+			..sxmle_storage::zip::ArchiveUpdate::default()
+		};
+
+		sxmle_storage::zip::update(path, &update, |_, _| {}).expect("запись архива");
+	}
+
+	#[test]
+	fn refresh_mod_entries_обновляет_размер_и_crc() {
+		let root = std::env::temp_dir().join(format!("sxmle-refresh-{}", std::process::id()));
+		let _ = fs::remove_dir_all(&root);
+		fs::create_dir_all(&root).expect("каталог теста");
+
+		let paths = Paths {
+			root: root.clone(),
+			data_root: root.clone(),
+			mode: DataMode::Installed,
+		};
+		let workspace = Workspace::new(paths, Config::default());
+		let pak = root.join("mod.pak");
+
+		write_pak(&pak);
+
+		workspace
+			.mods()
+			.store(ModEntry {
+				file_name: "mod.pak".to_owned(),
+				name: "mod".to_owned(),
+				title: None,
+				path: pak.to_string_lossy().into_owned(),
+				size: 0.0,
+				crc32: None,
+			})
+			.expect("запись `mods.json`");
+
+		refresh_mod_entries(&workspace, std::slice::from_ref(&pak));
+
+		let entry = workspace.mods().entries()[0].clone();
+
+		assert_eq!(
+			entry.size,
+			fs::metadata(&pak).expect("размер архива").len() as f64
+		);
+		assert_eq!(entry.crc32, archive_crc(&pak));
+
+		let _ = fs::remove_dir_all(&root);
+	}
 }

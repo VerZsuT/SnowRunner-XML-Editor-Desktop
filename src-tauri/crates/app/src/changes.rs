@@ -87,6 +87,7 @@ pub fn merge_saved(
 		kind: info.kind,
 		name: info.name.clone(),
 		archive_name: info.archive_name.clone(),
+		mod_name: info.mod_name.clone(),
 		fields: fields
 			.into_iter()
 			.map(|((selector, attribute), (base, value))| EditedField {
@@ -175,6 +176,7 @@ pub fn merge_recovered(
 		kind: info.kind,
 		name: info.name.clone(),
 		archive_name: info.archive_name.clone(),
+		mod_name: info.mod_name.clone(),
 		fields: fields
 			.into_iter()
 			.map(|((selector, attribute), (base, value))| EditedField {

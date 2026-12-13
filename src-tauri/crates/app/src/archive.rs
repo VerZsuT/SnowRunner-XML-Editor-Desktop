@@ -316,10 +316,11 @@ pub fn update_checked(
 
 /// Обновляет архив только перечисленными записями, не обходя каталог.
 ///
-/// Имена сопоставляются с central directory без учёта регистра, как в
-/// [`update_from_dir`]: совпадение заменяет запись (с её точным именем), а
-/// отсутствующее имя добавляется в конец. Пустой список ничего не пересобирает:
-/// если изменений нет, вызывающий сценарий использует `update_from_dir`.
+/// Имена сопоставляются с central directory без учёта регистра и разделителя
+/// `/`/`\`, как в [`update_from_dir`]: совпадение заменяет запись (с её точным
+/// именем), дубли того же пути удаляются, отсутствующее имя добавляется в конец
+/// в стиле разделителя архива. Пустой список ничего не пересобирает: если
+/// изменений нет, вызывающий сценарий использует `update_from_dir`.
 pub fn update_changed(
 	archive_path: &Path,
 	changes: &[ArchiveChange],
@@ -333,12 +334,15 @@ pub fn update_changed(
 		return empty_result(archive_path);
 	}
 
-	let (changed, appended) =
-		Phase::with("archive scan/CRC", || split_changes(archive_path, changes))?;
+	let delta = Phase::with("archive scan/CRC", || split_changes(archive_path, changes))?;
 
 	rebuild(
 		archive_path,
-		ArchiveUpdate { changed, appended },
+		ArchiveUpdate {
+			changed: delta.changed,
+			appended: delta.appended,
+			removed: delta.removed,
+		},
 		on_progress,
 	)
 }
@@ -466,8 +470,10 @@ fn remove_dir_all_if_exists(path: &Path) -> io::Result<()> {
 
 /// Обновляет архив файлами из каталога.
 ///
-/// Файлы, содержимое которых совпадает с записью архива (CRC32 и размер), не пересобираются.
-/// Маркер `edited` не добавляется: в 2.0.0 признак правки — обновлённый отпечаток архива.
+/// Файлы, содержимое которых совпадает с записью архива (CRC32 и размер), не
+/// пересобираются; дубли одного пути с разными разделителями удаляются, новые
+/// файлы получают разделитель, преобладающий в архиве. Маркер `edited` не
+/// добавляется: в 2.0.0 признак правки — обновлённый отпечаток архива.
 pub fn update_from_dir(
 	archive_path: &Path,
 	dir: &Path,
@@ -487,77 +493,190 @@ pub fn update_from_dir(
 		return Err(ArchiveError::EmptyDir(dir.to_path_buf()));
 	}
 
-	let (changed, appended) = Phase::with("archive scan/CRC", || {
+	let delta = Phase::with("archive scan/CRC", || {
 		scan_dir_changes(archive_path, &files)
 	})?;
 
 	rebuild(
 		archive_path,
-		ArchiveUpdate { changed, appended },
+		ArchiveUpdate {
+			changed: delta.changed,
+			appended: delta.appended,
+			removed: delta.removed,
+		},
 		on_progress,
 	)
 }
 
-/// Пары «имя записи / новые байты» для zip-слоя: изменённые и добавленные.
-type ArchivePairs = (Vec<(String, Vec<u8>)>, Vec<(String, Vec<u8>)>);
+/// Изменения для zip-слоя: заменяемые записи, новые записи и удаляемые дубли.
+#[derive(Debug, Default)]
+struct ArchiveDelta {
+	/// Записи на замену: точное имя из central directory и новые байты.
+	changed: Vec<(String, Vec<u8>)>,
+
+	/// Новые записи в стиле разделителя архива.
+	appended: Vec<(String, Vec<u8>)>,
+
+	/// Дубли того же пути с другим разделителем: игра читает первый, лишний удаляется.
+	removed: Vec<String>,
+}
 
 /// Разделяет изменения на существующие записи архива и новые.
 ///
-/// Индекс — по имени без учёта регистра, как в [`update_from_dir`]; для
-/// существующей записи берётся её точное имя из central directory, иначе
-/// zip-слой не нашёл бы запись.
+/// Имена сравниваются без учёта регистра и разделителя: мод хранит записи как
+/// `classes/engines/e.xml`, а документ адресуется именем `classes\engines\e.xml`.
+/// Совпадение заменяет запись под её точным именем из central directory, а
+/// оставшиеся дубли того же пути удаляются: игра читает первый, и без удаления
+/// правка осталась бы только во второй записи.
 fn split_changes(
 	archive_path: &Path,
 	changes: &[ArchiveChange],
-) -> Result<ArchivePairs, ArchiveError> {
+) -> Result<ArchiveDelta, ArchiveError> {
 	let archive = ZipArchive::open(archive_path)?;
 	let index = entry_index(&archive);
-	let mut changed = Vec::with_capacity(changes.len());
-	let mut appended = Vec::new();
+	let separator = archive_separator(&archive);
+	let mut delta = ArchiveDelta::default();
 
 	for change in changes {
-		match index.get(&change.name.to_lowercase()) {
-			Some(entry) => changed.push((entry.name.clone(), change.bytes.clone())),
-			None => appended.push((change.name.clone(), change.bytes.clone())),
+		match index.get(&entry_key(&change.name)) {
+			Some(entries) => {
+				let Some((entry, duplicates)) = resolve_entry(entries, &change.name, separator)
+				else {
+					continue;
+				};
+
+				delta
+					.changed
+					.push((entry.name.clone(), change.bytes.clone()));
+				delta
+					.removed
+					.extend(duplicates.into_iter().map(|entry| entry.name.clone()));
+			}
+			None => delta
+				.appended
+				.push((entry_name(separator, &change.name), change.bytes.clone())),
 		}
 	}
 
-	Ok((changed, appended))
+	Ok(delta)
 }
 
 /// Сравнивает файлы каталога с записями архива по CRC32 и размеру.
 fn scan_dir_changes(
 	archive_path: &Path,
 	files: &[(String, PathBuf)],
-) -> Result<ArchivePairs, ArchiveError> {
+) -> Result<ArchiveDelta, ArchiveError> {
 	let archive = ZipArchive::open(archive_path)?;
 	let index = entry_index(&archive);
-	let mut changed = Vec::new();
-	let mut appended = Vec::new();
+	let separator = archive_separator(&archive);
+	let mut delta = ArchiveDelta::default();
 
 	for (name, path) in files {
-		match index.get(&name.to_lowercase()) {
-			Some(entry) => {
+		match index.get(&entry_key(name)) {
+			Some(entries) => {
+				let Some((entry, duplicates)) = resolve_entry(entries, name, separator) else {
+					continue;
+				};
+
+				// Дубли одного пути снимаются даже при совпадении содержимого:
+				// так архив, испорченный прежней записью, очищается пересборкой.
+				delta.removed.extend(
+					duplicates
+						.into_iter()
+						.map(|duplicate| duplicate.name.clone()),
+				);
+
 				let (crc32, size) = file_crc32(path)?;
 
 				if crc32 != entry.crc32 || size != entry.uncompressed_size {
-					changed.push((entry.name.clone(), fs::read(path)?));
+					delta.changed.push((entry.name.clone(), fs::read(path)?));
 				}
 			}
-			None => appended.push((name.clone(), fs::read(path)?)),
+			None => {
+				let bytes = fs::read(path)?;
+
+				delta.appended.push((entry_name(separator, name), bytes));
+			}
 		}
 	}
 
-	Ok((changed, appended))
+	Ok(delta)
 }
 
-/// Индекс записей архива по имени без учёта регистра: побеждает первая запись.
-fn entry_index(archive: &ZipArchive) -> HashMap<String, &EntryMeta> {
-	let mut index = HashMap::new();
+/// Ключ сравнения имён записей: без регистра и с `/` вместо `\`.
+fn entry_key(name: &str) -> String {
+	name.replace('\\', "/").to_lowercase()
+}
+
+/// Имя без вариантов разделителя: `\` → `/`, регистр сохраняется.
+fn entry_identity(name: &str) -> String {
+	name.replace('\\', "/")
+}
+
+/// Разделитель, которым пользуется архив: `/`, если он есть хотя бы в одной
+/// записи, иначе `\` (так записан основной `initial.pak`).
+fn archive_separator(archive: &ZipArchive) -> char {
+	if archive
+		.entries()
+		.iter()
+		.any(|entry| entry.name.contains('/'))
+	{
+		'/'
+	} else {
+		'\\'
+	}
+}
+
+/// Имя записи в стиле архива: новые файлы мода получают `/`, игры — `\`.
+fn entry_name(separator: char, name: &str) -> String {
+	if separator == '/' {
+		name.replace('\\', "/")
+	} else {
+		name.replace('/', "\\")
+	}
+}
+
+/// Запись для замены и дубли того же пути с другим разделителем.
+///
+/// Точное имя (с регистром) предпочитается: у мода и игры регистр записи
+/// совпадает с именем файла на диске. Если регистр не совпал, берётся первая
+/// запись без удаления дублей — прежнее поведение, чтобы не угадывать.
+fn resolve_entry<'a>(
+	entries: &[&'a EntryMeta],
+	name: &str,
+	separator: char,
+) -> Option<(&'a EntryMeta, Vec<&'a EntryMeta>)> {
+	let wanted = entry_identity(name);
+	let group: Vec<&EntryMeta> = entries
+		.iter()
+		.copied()
+		.filter(|entry| entry_identity(&entry.name) == wanted)
+		.collect();
+
+	if group.is_empty() {
+		return entries.first().map(|entry| (*entry, Vec::new()));
+	}
+
+	let kept = group
+		.iter()
+		.copied()
+		.find(|entry| entry.name.contains(separator))
+		.unwrap_or(group[0]);
+	let duplicates = group
+		.into_iter()
+		.filter(|entry| !std::ptr::eq(*entry, kept))
+		.collect();
+
+	Some((kept, duplicates))
+}
+
+/// Индекс записей архива по нормализованному имени: все записи одного пути.
+fn entry_index(archive: &ZipArchive) -> HashMap<String, Vec<&EntryMeta>> {
+	let mut index: HashMap<String, Vec<&EntryMeta>> = HashMap::new();
 
 	for entry in archive.entries() {
 		if !entry.is_directory() {
-			index.entry(entry.name.to_lowercase()).or_insert(entry);
+			index.entry(entry_key(&entry.name)).or_default().push(entry);
 		}
 	}
 

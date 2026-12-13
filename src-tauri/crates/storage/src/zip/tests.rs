@@ -216,6 +216,7 @@ fn updates_archive() {
 	let request = ArchiveUpdate {
 		changed: vec![(target_name.clone(), changed_data.clone())],
 		appended: vec![("edited".to_owned(), Vec::new())],
+		removed: Vec::new(),
 	};
 	let report = update(&archive_path, &request, |_, _| {}).expect("архив должен обновляться");
 	assert_eq!(report.copied, names.len() - 1);
@@ -404,6 +405,7 @@ fn rebuilt_archive_passes_winrar_test() {
 	let request = ArchiveUpdate {
 		changed: vec![(target_name, data)],
 		appended: vec![("edited".to_owned(), Vec::new())],
+		removed: Vec::new(),
 	};
 	let report = update(&archive_path, &request, |_, _| {}).expect("архив должен обновляться");
 	let output = std::process::Command::new(&winrar)
@@ -549,6 +551,7 @@ fn round_trips_synthetic_archive() {
 	let request = ArchiveUpdate {
 		changed: vec![("b.bin".to_owned(), b"beta".to_vec())],
 		appended: vec![("edited".to_owned(), Vec::new())],
+		removed: Vec::new(),
 	};
 	let size_before = fs::metadata(&path)
 		.expect("архив должен существовать")
@@ -592,6 +595,90 @@ fn round_trips_synthetic_archive() {
 		b"alpha".to_vec()
 	);
 	drop(rebuilt);
+}
+
+/// Удаление записи: дубль пути с другим разделителем исчезает, остальные целы.
+#[test]
+fn removes_duplicate_entry() {
+	let dir = TempDir::new("removed");
+	let path = dir.path().join("mod.pak");
+	build_stored_zip(
+		&path,
+		&[
+			("classes/wheels/w.xml", b"old"),
+			("classes\\wheels\\w.xml", b"stale"),
+			("texts/strings.str", b"text"),
+		],
+	);
+
+	let request = ArchiveUpdate {
+		changed: vec![("classes/wheels/w.xml".to_owned(), b"new".to_vec())],
+		appended: Vec::new(),
+		removed: vec!["classes\\wheels\\w.xml".to_owned()],
+	};
+	let report = update(&path, &request, |_, _| {}).expect("архив должен обновляться");
+
+	assert_eq!(report.copied, 1, "неизменённая запись скопирована");
+	assert_eq!(report.recompressed, 1);
+	assert_eq!(report.added, 0);
+
+	let rebuilt = ZipArchive::open(&path).expect("пересобранный архив должен открываться");
+	let names: Vec<&str> = rebuilt
+		.entries()
+		.iter()
+		.map(|entry| entry.name.as_str())
+		.collect();
+
+	assert_eq!(
+		names,
+		["classes/wheels/w.xml", "texts/strings.str"],
+		"дубль с обратными слэшами удалён"
+	);
+	assert_eq!(
+		rebuilt
+			.read(rebuilt.entry("classes/wheels/w.xml").expect("запись"))
+			.expect("чтение"),
+		b"new".to_vec()
+	);
+	drop(rebuilt);
+}
+
+/// Удалить отсутствующую запись или ту же, что меняется, нельзя.
+#[test]
+fn rejects_removing_missing_or_conflicting_entry() {
+	let dir = TempDir::new("removed-errors");
+	let path = dir.path().join("errors.pak");
+	build_stored_zip(&path, &[("a.txt", b"old")]);
+
+	let missing = ArchiveUpdate {
+		removed: vec!["missing.txt".to_owned()],
+		..ArchiveUpdate::default()
+	};
+
+	assert!(matches!(
+		update(&path, &missing, |_, _| {}),
+		Err(ZipError::EntryNotFound(name)) if name == "missing.txt"
+	));
+
+	let conflict = ArchiveUpdate {
+		changed: vec![("a.txt".to_owned(), b"new".to_vec())],
+		removed: vec!["a.txt".to_owned()],
+		..ArchiveUpdate::default()
+	};
+
+	assert!(matches!(
+		update(&path, &conflict, |_, _| {}),
+		Err(ZipError::InvalidName(_))
+	));
+
+	let archive = ZipArchive::open(&path).expect("архив должен открываться");
+	assert_eq!(
+		archive
+			.read(archive.entry("a.txt").expect("запись"))
+			.expect("чтение"),
+		b"old".to_vec(),
+		"после ошибки архив не изменился"
+	);
 }
 
 /// Кэш созданных каталогов: вложенное дерево извлекается полностью, повторный
@@ -904,6 +991,7 @@ fn rejects_zip64_and_broken_archives() {
 	let request = ArchiveUpdate {
 		changed: vec![("missing.txt".to_owned(), b"x".to_vec())],
 		appended: Vec::new(),
+		removed: Vec::new(),
 	};
 	let before = fs::metadata(&archive)
 		.expect("архив должен существовать")

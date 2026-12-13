@@ -505,3 +505,73 @@ fn set_field_удаляет_атрибут_и_не_меняет_версию_п�
 
 	let _ = fs::remove_dir_all(&dir);
 }
+
+/// Траки модов ссылаются на чужие наборы колёс и задают смещение колеса.
+const TRUCK_WITH_REFERENCES: &str = r#"<Truck>
+	<TruckData>
+		<Wheels DefaultWheelType="wheels_a">
+			<Wheel Type="wheel_front" Pos="(0; 1; 0)" />
+		</Wheels>
+		<CompatibleWheels Scale="0.65" Type="wheels_mrb_hvy_kaz/3280471" OffsetZ="0" RearOffsetZ="0" />
+		<CompatibleWheels Scale="0.65" Type="wheels_quasi_mud_monster/3280471" OffsetZ="0.18" RearOffsetZ="0.18" />
+	</TruckData>
+</Truck>"#;
+
+/// Правка `Scale` из интерфейса меняет один атрибут своего элемента.
+///
+/// Интерфейс шлёт `set_field` с селектором набора (`CompatibleWheels[1]`), а не
+/// пересобирает список: ссылка `<файл>/<id>` и смещения соседей остаются.
+#[test]
+fn правка_scale_не_теряет_атрибуты_совместимых_наборов() {
+	let dir = work_dir();
+	write_truck(&dir, "truck", TRUCK_WITH_REFERENCES);
+
+	let mut documents = open_fresh(&dir);
+	documents
+		.set_field(
+			"doc-1",
+			0,
+			"/Truck/TruckData/CompatibleWheels[1]",
+			"Scale",
+			&FieldValue::Number(0.7),
+		)
+		.unwrap();
+
+	let data = resolve(
+		documents.get("doc-1").unwrap().document(),
+		"/Truck/TruckData",
+	)
+	.unwrap();
+
+	let wheels: Vec<(String, String, String, String)> = data
+		.children_named("CompatibleWheels")
+		.map(|element| {
+			(
+				element.attr_value("Type").unwrap_or_default(),
+				element.attr_value("Scale").unwrap_or_default(),
+				element.attr_value("OffsetZ").unwrap_or_default(),
+				element.attr_value("RearOffsetZ").unwrap_or_default(),
+			)
+		})
+		.collect();
+
+	assert_eq!(
+		wheels,
+		[
+			(
+				"wheels_mrb_hvy_kaz/3280471".to_owned(),
+				"0.65".to_owned(),
+				"0".to_owned(),
+				"0".to_owned()
+			),
+			(
+				"wheels_quasi_mud_monster/3280471".to_owned(),
+				"0.7".to_owned(),
+				"0.18".to_owned(),
+				"0.18".to_owned()
+			),
+		]
+	);
+
+	let _ = fs::remove_dir_all(&dir);
+}

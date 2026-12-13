@@ -41,6 +41,7 @@ fn journal(base: Option<&str>, value: Option<&str>) -> EditedDocument {
 		kind: DocumentKind::Truck,
 		name: "doc".to_owned(),
 		archive_name: "[media]\\classes\\doc.xml".to_owned(),
+		mod_name: None,
 		fields: vec![EditedField {
 			selector: "/Truck/TruckData".to_owned(),
 			attribute: "FuelCapacity".to_owned(),

@@ -117,8 +117,10 @@ flag tells whether children or bytes were cut. Use it when the whole file is too
 			title: "List socket candidates",
 			description: "List upgrade candidates for a vehicle socket: engines, gearboxes, \
 suspensions, winches, wheels or addons, with technical names and key specs (torque, price, \
-radius, installType). Take the returned name for sxmle_set_socket or sxmle_install_addon; \
-total and hasMore show the full count.",
+radius, installType). All files of the kind are returned, not only the current one; \
+`current:true` marks values already written in the truck. A file from another mod is returned \
+as its name followed by the mod id after a slash. Take the returned name for \
+sxmle_set_socket or sxmle_install_addon; total and hasMore show the full count.",
 			schema: list_available_schema,
 			write: false,
 			handler: list_available,
@@ -1470,11 +1472,11 @@ fn read_xml_blocking(app: &AppHandle, args: &Value) -> Result<Value, ToolError> 
 // sxmle_list_available
 // ---------------------------------------------------------------------------
 
-/// Типы сокета трака: что именно принимает его сокет нужного вида.
+/// Текущие значения сокета трака: `Type` или `<CompatibleWheels>`.
 ///
-/// Каталог кандидатов строит `sxmle_app::sockets::available`; инструмент
-/// оставляет только подходящие этому траку файлы. У аддонов фильтр уже внутри
-/// каталога (`available_addons`), поэтому здесь пусто.
+/// Используются для отметки `current` в каталоге и для `socket` в ответе;
+/// фильтром кандидатов больше не служат: каталог показывает все файлы вида,
+/// иначе новый файл нельзя было бы выбрать и записать.
 fn socket_values(truck: &Truck, kind: sockets::AvailableKind) -> Vec<String> {
 	let Some(data) = truck.truck_data.as_ref() else {
 		return Vec::new();
@@ -1533,8 +1535,10 @@ fn candidate_matches(candidate: &Value, query: &str) -> bool {
 /// `sxmle_list_available`: кандидаты сокета трака.
 ///
 /// Каталог и характеристики даёт сценарий `sxmle_app::sockets::available`
-/// (план 14, §4.12, §8.4): здесь остаются фильтр по сокету машины, язык ответа
-/// и страницы `total`/`hasMore`.
+/// (план 14, §4.12, §8.4): здесь остаются пометка `current` у значений, уже
+/// записанных в траке, язык ответа и страницы `total`/`hasMore`. Кандидаты не
+/// фильтруются по текущему значению: иначе новый файл (в том числе `<файл>/<id>`
+/// чужого мода) нельзя было бы выбрать и записать в сокет.
 fn list_available_blocking(app: &AppHandle, args: &Value) -> Result<Value, ToolError> {
 	let state = app.state::<AppState>();
 	let locale = locale_from_args(args)?;
@@ -1573,16 +1577,12 @@ fn list_available_blocking(app: &AppHandle, args: &Value) -> Result<Value, ToolE
 		let documents = state.documents();
 		documents.truck(&info.doc_id).map_err(document_error)?
 	};
-	let allowed = socket_values(&truck, kind);
+	let current = socket_values(&truck, kind);
 	let requested = state.game_texts(locale);
 	let english = state.game_texts("EN");
 	let mut candidates: Vec<Value> =
 		sockets::available(&files, &requested, kind, Some(&resolved.name), None)
 			.into_iter()
-			.filter(|item| {
-				kind == sockets::AvailableKind::Addons
-					|| allowed.iter().any(|allowed| allowed == &item.name)
-			})
 			.filter_map(|mut item| {
 				if item.ui_name_text.is_none() {
 					item.ui_name_text = translate(
@@ -1593,7 +1593,14 @@ fn list_available_blocking(app: &AppHandle, args: &Value) -> Result<Value, ToolE
 					);
 				}
 
-				serde_json::to_value(&item).ok()
+				let active = current.iter().any(|value| value == &item.name);
+				let mut value = serde_json::to_value(&item).ok()?;
+
+				if let Value::Object(object) = &mut value {
+					object.insert("current".to_owned(), Value::Bool(active));
+				}
+
+				Some(value)
 			})
 			.collect();
 
@@ -1605,7 +1612,7 @@ fn list_available_blocking(app: &AppHandle, args: &Value) -> Result<Value, ToolE
 
 	let total = candidates.len();
 	let page: Vec<Value> = candidates.into_iter().skip(offset).take(limit).collect();
-	let socket = allowed.first().cloned();
+	let socket = current.first().cloned();
 	let mut result = json!({
 		"resolved": resolved_json(&resolved)?,
 		"kind": kind_value.to_ascii_lowercase(),
@@ -1623,7 +1630,7 @@ fn list_available_blocking(app: &AppHandle, args: &Value) -> Result<Value, ToolE
 			Value::String(if kind == sockets::AvailableKind::Addons {
 				"No addon candidates for this vehicle. Check the vehicle name and the installed mods."
 					.to_owned()
-			} else if allowed.is_empty() {
+			} else if current.is_empty() {
 				format!(
 					"Vehicle has no `{}` socket; read the XML with sxmle_read_file to check the TruckData block.",
 					kind_value.to_ascii_lowercase()

@@ -69,6 +69,7 @@ fn journal_entries(count: usize) -> Vec<EditedDocument> {
 			kind: DocumentKind::Truck,
 			name: format!("truck_{index}"),
 			archive_name: format!("[media]\\classes\\trucks\\truck_{index}.xml"),
+			mod_name: None,
 			fields: vec![EditedField {
 				selector: "/Truck/TruckData".to_owned(),
 				attribute: "FuelCapacity".to_owned(),

@@ -351,6 +351,92 @@ fn update_changed_учитывает_регистр_имени() {
 }
 
 #[test]
+fn update_changed_заменяет_запись_мода_с_прямыми_слэшами() {
+	// Мод хранит записи с `/`, а документ адресуется именем с `\`: совпадение
+	// должно заменить запись под её точным именем, а не дописать вторую.
+	let root = work_dir("archive-mod-slash");
+	let archive = root.join("mod.pak");
+	let entry = "classes/wheels/wheels_mod.xml";
+
+	build_stored_zip(&archive, &[(entry, b"old"), ("texts/strings.str", b"text")]);
+
+	let changes = [ArchiveChange {
+		name: "classes\\wheels\\wheels_mod.xml".to_owned(),
+		bytes: b"new".to_vec(),
+	}];
+	let result = update_changed(&archive, &changes, |_, _| {}).expect("обновление архива мода");
+
+	assert_eq!(
+		result.changed,
+		[entry.to_owned()],
+		"замена под именем архива"
+	);
+	assert!(
+		result.added.is_empty(),
+		"дубль с обратными слэшами не добавлен"
+	);
+
+	let after = ZipArchive::open(&archive).expect("обновлённый архив");
+
+	assert_eq!(after.entries().len(), 2, "число записей не изменилось");
+	assert_eq!(
+		after
+			.read(after.entry(entry).expect("запись мода"))
+			.expect("чтение записи"),
+		b"new"
+	);
+
+	let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn update_changed_удаляет_дубль_пути_с_другим_разделителем() {
+	// Архив, испорченный прежней записью: одна и та же запись дважды. Игра
+	// читает первую, поэтому правка заменяет её, а дубль удаляется.
+	let root = work_dir("archive-mod-duplicate");
+	let archive = root.join("mod.pak");
+	let entry = "classes/wheels/wheels_mod.xml";
+
+	build_stored_zip(
+		&archive,
+		&[
+			(entry, b"old"),
+			("classes\\wheels\\wheels_mod.xml", b"stale"),
+		],
+	);
+
+	let changes = [ArchiveChange {
+		name: "classes\\wheels\\wheels_mod.xml".to_owned(),
+		bytes: b"new".to_vec(),
+	}];
+	let result = update_changed(&archive, &changes, |_, _| {}).expect("обновление архива мода");
+
+	assert_eq!(result.changed, [entry.to_owned()]);
+	assert!(result.added.is_empty());
+
+	let after = ZipArchive::open(&archive).expect("обновлённый архив");
+	let names: Vec<&str> = after
+		.entries()
+		.iter()
+		.map(|entry| entry.name.as_str())
+		.collect();
+
+	assert_eq!(
+		names,
+		[entry],
+		"дубль удалён, осталась запись с прямыми слэшами"
+	);
+	assert_eq!(
+		after
+			.read(after.entry(entry).expect("запись мода"))
+			.expect("чтение записи"),
+		b"new"
+	);
+
+	let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn update_changed_без_изменений_не_трогает_архив() {
 	let root = work_dir("archive-changed-empty");
 	let archive = root.join("initial.pak");
@@ -427,6 +513,68 @@ fn update_from_dir_остаётся_запасным_путём() {
 
 	assert_eq!(result.changed, [name.to_owned()]);
 	assert_eq!(result.added, ["foreign.bin".to_owned()]);
+
+	let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn update_from_dir_чистит_дубли_и_пишет_новые_записи_в_стиле_мода() {
+	let root = work_dir("archive-mod-dir");
+	let archive = root.join("mod.pak");
+	let dir = root.join("modsTemp/mod");
+	let wheel = "classes/wheels/wheels_mod.xml";
+	let truck = "classes/trucks/truck.xml";
+
+	build_stored_zip(
+		&archive,
+		&[
+			(wheel, b"old"),
+			("classes\\wheels\\wheels_mod.xml", b"stale"),
+			(truck, b"old-truck"),
+		],
+	);
+
+	for folder in ["classes/wheels", "classes/trucks"] {
+		fs::create_dir_all(dir.join(folder)).expect("каталог мода");
+	}
+
+	fs::write(dir.join(wheel), b"new").expect("файл колеса");
+	fs::write(dir.join(truck), b"old-truck").expect("файл трака");
+	fs::write(dir.join("classes/wheels/new_wheel.xml"), b"added").expect("новый файл");
+
+	let result = update_from_dir(&archive, &dir, |_, _| {}).expect("пересборка мода");
+
+	assert_eq!(result.changed, [wheel.to_owned()]);
+	assert_eq!(
+		result.added,
+		["classes/wheels/new_wheel.xml".to_owned()],
+		"новый файл мода получает прямые слэши"
+	);
+
+	let after = ZipArchive::open(&archive).expect("архив мода");
+	let names: Vec<&str> = after
+		.entries()
+		.iter()
+		.map(|entry| entry.name.as_str())
+		.collect();
+
+	assert_eq!(
+		names,
+		[wheel, truck, "classes/wheels/new_wheel.xml"],
+		"дубль удалён, порядок прежних записей сохранён"
+	);
+	assert_eq!(
+		after
+			.read(after.entry(wheel).expect("колесо"))
+			.expect("чтение"),
+		b"new"
+	);
+	assert_eq!(
+		after
+			.read(after.entry(truck).expect("трак"))
+			.expect("чтение"),
+		b"old-truck"
+	);
 
 	let _ = fs::remove_dir_all(&root);
 }

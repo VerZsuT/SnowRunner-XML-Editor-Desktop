@@ -229,6 +229,58 @@ fn сопоставление_по_архиву_и_имени() {
 }
 
 #[test]
+fn сопоставление_учитывает_мод() {
+	// Относительный путь у файлов двух модов одинаковый: без мода запись
+	// импорта ушла бы в первый документ.
+	let target = |mod_name: &str| DocumentInfo {
+		doc_id: format!("doc-{mod_name}"),
+		kind: DocumentKind::Wheels,
+		name: "w".to_owned(),
+		path: String::new(),
+		archive_name: "classes\\wheels\\w.xml".to_owned(),
+		dlc: None,
+		mod_name: Some(mod_name.to_owned()),
+		revision: 0,
+		dirty: false,
+	};
+	let record = |mod_name: Option<&str>| EpfDocument {
+		kind: DocumentKind::Wheels,
+		name: "w".to_owned(),
+		dlc: None,
+		mod_name: mod_name.map(str::to_owned),
+		archive_name: "classes\\wheels\\w.xml".to_owned(),
+		exported_at: None,
+		data: SelectorData::new(),
+	};
+	let targets = [target("mod-a"), target("mod-b")];
+
+	assert_eq!(
+		find_target(&targets, &record(Some("mod-b")))
+			.expect("запись второго мода")
+			.doc_id,
+		"doc-mod-b"
+	);
+	assert!(
+		find_target(&targets, &record(None)).is_none(),
+		"без мода совпадение неоднозначно — запись пропускается"
+	);
+	assert!(
+		find_target(&targets, &record(Some("mod-c"))).is_none(),
+		"запись мода C не уходит в файл другого мода с тем же путём"
+	);
+
+	// Старый профиль без поля `mod` при единственном кандидате однозначен.
+	let single = [target("mod-a")];
+
+	assert_eq!(
+		find_target(&single, &record(None))
+			.expect("единственный кандидат")
+			.doc_id,
+		"doc-mod-a"
+	);
+}
+
+#[test]
 fn общий_документ_даты() {
 	let mut shared = SharedTracker::new();
 

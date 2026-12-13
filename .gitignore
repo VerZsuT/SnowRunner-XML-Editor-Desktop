@@ -102,6 +102,7 @@ build-scripts/out
 test.js
 dist
 initialpak/
+mod_example/
 plans/
 
 # Rust / Tauri

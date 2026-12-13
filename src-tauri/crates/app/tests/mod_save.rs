@@ -31,7 +31,11 @@ const MOD_ID: &str = "3280471";
 const MOD_NAME: &str = "mrb-wheels";
 
 /// Имя записи архива, в которую попадает сохранённый файл мода.
-const MOD_ENTRY: &str = "classes\\wheels\\wheels_mod.xml";
+///
+/// Мод (и игра с ним) хранит записи с прямыми слэшами, а редактор адресует файл
+/// именем `classes\wheels\wheels_mod.xml`: тест проверяет, что правка заменяет
+/// запись под её именем, а не дописывает дубль с обратными слэшами.
+const MOD_ENTRY: &str = "classes/wheels/wheels_mod.xml";
 
 /// Трак основного архива со ссылкой на файл неактивного мода.
 const TRUCK: &str = r#"<Truck>
@@ -90,6 +94,7 @@ fn write_pak(path: &Path, files: &[(&str, &[u8])]) {
 		&sxmle_storage::zip::ArchiveUpdate {
 			changed: Vec::new(),
 			appended,
+			removed: Vec::new(),
 		},
 		|_, _| {},
 	)
@@ -153,7 +158,16 @@ fn правка_документа_мода_сохраняется_в_pak_мод
 
 	fs::create_dir_all(mod_file.parent().expect("каталог колёс")).expect("каталог колёс");
 	fs::write(&mod_file, MOD_WHEELS).expect("файл мода");
-	write_pak(&mod_pak, &[(MOD_ENTRY, MOD_WHEELS.as_bytes())]);
+	// `.pak` уже испорчен прежней записью: тот же путь есть и с обратными
+	// слэшами, и игра читает запись с прямыми. Сохранение должно заменить её и
+	// удалить дубль.
+	write_pak(
+		&mod_pak,
+		&[
+			(MOD_ENTRY, MOD_WHEELS.as_bytes()),
+			("classes\\wheels\\wheels_mod.xml", b"stale"),
+		],
+	);
 
 	// `mods.json`: идентификатор мода читается только из пути `.modio/mods/<id>`.
 	let size = fs::metadata(&mod_pak).expect("размер `.pak` мода").len();
@@ -197,7 +211,10 @@ fn правка_документа_мода_сохраняется_в_pak_мод
 	};
 
 	assert_eq!(info.kind, DocumentKind::Wheels);
-	assert_eq!(info.archive_name, MOD_ENTRY);
+	assert_eq!(
+		info.archive_name, "classes\\wheels\\wheels_mod.xml",
+		"документ адресуется именем с обратными слэшами, архив хранит запись с прямыми"
+	);
 
 	// Правка документа мода: произвольный атрибут корня файла колёс.
 	let changed = workspace
@@ -258,6 +275,11 @@ fn правка_документа_мода_сохраняется_в_pak_мод
 	);
 
 	let archive = ZipArchive::open(&mod_pak).expect("архив мода");
+	assert_eq!(
+		archive.entries().len(),
+		1,
+		"правка не должна дописывать дубль записи"
+	);
 	let entry = archive
 		.entry(MOD_ENTRY)
 		.expect("запись файла мода в архиве");

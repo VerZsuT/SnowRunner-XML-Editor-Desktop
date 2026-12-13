@@ -1,6 +1,6 @@
 //! Пересборка zip-архива: сохранение порядка и сжатых данных, атомарная замена.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -36,6 +36,13 @@ pub struct ArchiveUpdate {
 	pub changed: Vec<(String, Vec<u8>)>,
 	/// Новые записи, которые добавляются в конец архива в этом порядке.
 	pub appended: Vec<(String, Vec<u8>)>,
+	/// Записи, которые исключаются из пересобранного архива.
+	///
+	/// Нужны для дублей одного пути: мод хранит записи с прямыми слэшами
+	/// (`classes/engines/e.xml`), а редактор адресует файл именем с обратными
+	/// (`classes\engines\e.xml`). Такой дубль оставляет в архиве две записи, и
+	/// игра читает старую, поэтому лишняя удаляется вместе с заменой оставшейся.
+	pub removed: Vec<String>,
 }
 
 /// Итог обновления архива.
@@ -120,7 +127,8 @@ fn rebuild(
 ) -> Result<Rebuilt, ZipError> {
 	let archive = ZipArchive::open(path)?;
 	let size_before = archive.file_size();
-	let total = archive.entries().len() + update.appended.len();
+	let removed = removed_index(&archive, update)?;
+	let total = archive.entries().len() - removed.len() + update.appended.len();
 	if archive
 		.entries()
 		.iter()
@@ -147,6 +155,10 @@ fn rebuild(
 	let mut added = 0usize;
 	let mut processed = 0usize;
 	for source in archive.entries() {
+		if removed.contains(source.name.as_str()) {
+			continue;
+		}
+
 		let mut record = source.clone();
 		record.local_header_offset = local_offset;
 		record.data_offset = local_offset + LOCAL_HEADER_SIZE + record.name.len() as u64;
@@ -246,6 +258,36 @@ fn changed_index<'a>(
 		}
 	}
 	Ok(index)
+}
+
+/// Набор удаляемых записей: имена существуют и не пересекаются с изменениями.
+fn removed_index<'a>(
+	archive: &ZipArchive,
+	update: &'a ArchiveUpdate,
+) -> Result<HashSet<&'a str>, ZipError> {
+	let mut removed = HashSet::with_capacity(update.removed.len());
+
+	for name in &update.removed {
+		if archive.entry(name).is_none() {
+			return Err(ZipError::EntryNotFound(name.clone()));
+		}
+
+		if update.changed.iter().any(|(changed, _)| changed == name)
+			|| update.appended.iter().any(|(appended, _)| appended == name)
+		{
+			return Err(ZipError::InvalidName(format!(
+				"запись {name} одновременно изменена и удалена"
+			)));
+		}
+
+		if !removed.insert(name.as_str()) {
+			return Err(ZipError::InvalidName(format!(
+				"запись {name} удалена дважды"
+			)));
+		}
+	}
+
+	Ok(removed)
 }
 
 /// Проверить новые записи: имена и размеры.

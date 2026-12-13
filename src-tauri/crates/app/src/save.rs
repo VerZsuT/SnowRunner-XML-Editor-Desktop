@@ -210,10 +210,13 @@ impl<G: SaveGate> SaveSession<G> {
 		}
 
 		// Проверка отпечатка до записи: в изменившийся архив писать нельзя.
-		ensure_initial_unchanged(workspace, &documents)?;
+		// Проверяются и пересобираются только изменённые документы: явно
+		// перечисленный в `docIds` чистый документ чужого мода не должен
+		// пересобирать свой `.pak` из `modsTemp` (у модов нет отпечатка).
+		ensure_initial_unchanged(workspace, &dirty)?;
 
 		// Архив, занятый игрой, не пересобирается: файлы не пишутся, `dirty` остаётся.
-		ensure_archives_writable(workspace, &documents)?;
+		ensure_archives_writable(workspace, &dirty)?;
 
 		// `pending`-записи всегда идут в основной архив: он проверяется и тогда,
 		// когда сохраняются только записи архива без документов.
@@ -274,9 +277,8 @@ impl<G: SaveGate> SaveSession<G> {
 			.map(|entry| entry.archive_name.clone())
 			.collect();
 
-		let archives = update_archives(
-			&progress, workspace, archive, documents, saved, pending, reason,
-		)?;
+		let archives =
+			update_archives(&progress, workspace, archive, dirty, saved, pending, reason)?;
 
 		// Очередь очищается только после успешной пересборки: при ошибке
 		// несохранённая правка остаётся и может быть сохранена после исправления.
@@ -684,14 +686,20 @@ fn merge_snapshot(
 /// каждый документ.
 fn save_journal(workspace: &Workspace, snapshots: &[JournalSnapshot]) -> Result<(), SaveError> {
 	let mut library = workspace.library();
-	let mut replaced: BTreeMap<String, EditedDocument> = BTreeMap::new();
+	let mut replaced: BTreeMap<(Option<String>, String), EditedDocument> = BTreeMap::new();
 	let mut updates = Vec::new();
 
 	for snapshot in snapshots {
-		let key = snapshot.info.archive_name.to_lowercase();
-		let current = replaced
-			.get(&key)
-			.or_else(|| library.document(&snapshot.info.archive_name));
+		let key = (
+			snapshot.info.mod_name.as_deref().map(str::to_lowercase),
+			snapshot.info.archive_name.to_lowercase(),
+		);
+		let current = replaced.get(&key).or_else(|| {
+			library.document(
+				&snapshot.info.archive_name,
+				snapshot.info.mod_name.as_deref(),
+			)
+		});
 
 		if let Some(document) = merge_snapshot(
 			&snapshot.info,

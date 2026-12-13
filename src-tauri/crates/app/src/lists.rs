@@ -65,6 +65,13 @@ pub struct EditedDocument {
 	/// Точный путь записи архива.
 	pub archive_name: String,
 
+	/// Мод источника: вместе с `archive_name` задаёт файл.
+	///
+	/// У файлов разных модов один и тот же относительный путь
+	/// (`classes\wheels\w.xml`), поэтому запись архива без мода не уникальна.
+	#[serde(rename = "mod", default)]
+	pub mod_name: Option<String>,
+
 	/// Изменённые поля; пустой список — история есть, правок нет.
 	pub fields: Vec<EditedField>,
 }
@@ -150,11 +157,17 @@ impl Library {
 		&self.documents
 	}
 
-	/// Запись журнала по точному пути записи архива (без учёта регистра).
-	pub fn document(&self, archive_name: &str) -> Option<&EditedDocument> {
-		self.documents
-			.iter()
-			.find(|document| document.archive_name.eq_ignore_ascii_case(archive_name))
+	/// Запись журнала по точному пути записи архива и моду (без учёта регистра).
+	///
+	/// Мод входит в ключ: относительное имя записи у файлов разных модов
+	/// совпадает, и без него история одного файла затирала бы другой.
+	pub fn document(&self, archive_name: &str, mod_name: Option<&str>) -> Option<&EditedDocument> {
+		let mod_name = mod_key(mod_name);
+
+		self.documents.iter().find(|document| {
+			document.archive_name.eq_ignore_ascii_case(archive_name)
+				&& mod_key(document.mod_name.as_deref()) == mod_name
+		})
 	}
 
 	/// Заменяет или добавляет запись журнала и сохраняет файл.
@@ -164,8 +177,8 @@ impl Library {
 
 	/// Заменяет/добавляет все записи журнала, сортирует и пишет файл один раз.
 	///
-	/// Записи сопоставляются по `archive_name` без учёта регистра; при
-	/// нескольких входных записях с одинаковым путём побеждает последняя.
+	/// Записи сопоставляются по моду и `archive_name` без учёта регистра; при
+	/// нескольких входных записях с одинаковым ключом побеждает последняя.
 	/// Сортировка выполняется один раз после всех замен, поэтому результат
 	/// совпадает с последовательными вызовами [`Self::replace_document`].
 	pub fn replace_documents(
@@ -176,16 +189,23 @@ impl Library {
 			return Ok(());
 		}
 
-		let mut index: HashMap<String, usize> = HashMap::with_capacity(self.documents.len());
+		let mut index: HashMap<(Option<String>, String), usize> =
+			HashMap::with_capacity(self.documents.len());
 
 		for (position, item) in self.documents.iter().enumerate() {
 			index
-				.entry(item.archive_name.to_lowercase())
+				.entry((
+					mod_key(item.mod_name.as_deref()),
+					item.archive_name.to_lowercase(),
+				))
 				.or_insert(position);
 		}
 
 		for document in documents {
-			let key = document.archive_name.to_lowercase();
+			let key = (
+				mod_key(document.mod_name.as_deref()),
+				document.archive_name.to_lowercase(),
+			);
 
 			if let Some(position) = index.get(&key).copied() {
 				self.documents[position] = document;
@@ -339,6 +359,11 @@ impl Library {
 	fn save_documents(&self) -> Result<(), LibraryError> {
 		write_json(&self.documents_path, &self.documents)
 	}
+}
+
+/// Ключ мода для сравнения записей журнала: без учёта регистра.
+fn mod_key(name: Option<&str>) -> Option<String> {
+	name.map(str::to_lowercase)
 }
 
 /// Читает json-список; None при отсутствии или ошибке разбора.

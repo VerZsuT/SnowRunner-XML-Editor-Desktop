@@ -525,22 +525,26 @@ pub fn set_wheels(
 		}
 	}
 
+	// Элементы копируются целиком: у совместимого набора, кроме `Type` и
+	// `Scale`, бывают `OffsetZ`/`RearOffsetZ`, а `Type` чужого мода — ссылка
+	// `<файл>/<id>`. Сборка элемента из пары «тип + скейл» записала бы
+	// такие колёса неправильно.
 	let effective = effective_compatible(view_data);
-	let mut compatible = effective.clone();
+	let mut elements = effective.clone();
 
 	for name in &request.remove {
-		compatible.retain(|wheel| wheel.r#type != *name);
+		elements.retain(|element| element.attr_value("Type").as_deref() != Some(name.as_str()));
 	}
 
 	for name in &request.add {
-		if compatible.iter().any(|wheel| wheel.r#type == *name) {
+		if elements
+			.iter()
+			.any(|element| element.attr_value("Type").as_deref() == Some(name.as_str()))
+		{
 			continue;
 		}
 
-		compatible.push(CompatibleWheel {
-			r#type: name.clone(),
-			scale: 1.0,
-		});
+		elements.push(compatible_element(name));
 	}
 
 	let mut changed = false;
@@ -557,11 +561,13 @@ pub fn set_wheels(
 		changed = true;
 	}
 
-	if compatible != effective {
+	if elements != effective {
 		// Снять можно только элемент, записанный в файле: унаследованный список
 		// перекрывается по индексу, и простое удаление вернуло бы имя родителя.
 		for name in &request.remove {
-			if effective.iter().any(|wheel| wheel.r#type == *name)
+			if effective
+				.iter()
+				.any(|element| element.attr_value("Type").as_deref() == Some(name.as_str()))
 				&& !own_compatible(document, name)
 			{
 				return Err(SocketError::Inherited {
@@ -569,8 +575,6 @@ pub fn set_wheels(
 				});
 			}
 		}
-
-		let elements: Vec<Element> = compatible.iter().map(compatible_element).collect();
 
 		replace_children(document, "/Truck/TruckData", "CompatibleWheels", &elements)?;
 		changed = true;
@@ -596,21 +600,24 @@ pub fn set_wheels(
 	Ok(WheelsResult {
 		changed,
 		default: final_default,
-		compatible,
+		compatible: elements.iter().map(compatible_wheel).collect(),
 	})
 }
 
-/// Список `CompatibleWheels` эффективного вида.
-fn effective_compatible(data: &Element) -> Vec<CompatibleWheel> {
-	data.children_named("CompatibleWheels")
-		.map(|element| CompatibleWheel {
-			r#type: element.attr_value("Type").unwrap_or_default(),
-			scale: element
-				.attr_value("Scale")
-				.and_then(|value| value.trim().parse().ok())
-				.unwrap_or(1.0),
-		})
-		.collect()
+/// Элементы `CompatibleWheels` эффективного вида как есть.
+fn effective_compatible(data: &Element) -> Vec<Element> {
+	data.children_named("CompatibleWheels").cloned().collect()
+}
+
+/// Пара «тип + скейл» из элемента `CompatibleWheels`.
+fn compatible_wheel(element: &Element) -> CompatibleWheel {
+	CompatibleWheel {
+		r#type: element.attr_value("Type").unwrap_or_default(),
+		scale: element
+			.attr_value("Scale")
+			.and_then(|value| value.trim().parse().ok())
+			.unwrap_or(1.0),
+	}
 }
 
 /// `CompatibleWheels` этого типа записан в реальном дереве (а не унаследован).
@@ -623,12 +630,12 @@ fn own_compatible(document: &XmlDocument, name: &str) -> bool {
 		.unwrap_or(false)
 }
 
-/// Элемент `<CompatibleWheels>`.
-fn compatible_element(wheel: &CompatibleWheel) -> Element {
+/// Новый элемент `<CompatibleWheels>` добавленного набора.
+fn compatible_element(name: &str) -> Element {
 	let mut element = Element::new("CompatibleWheels");
 
-	element.set_attr_value("Type", &wheel.r#type);
-	element.set_attr_value("Scale", wheel.scale.to_string());
+	element.set_attr_value("Type", name);
+	element.set_attr_value("Scale", "1");
 	element.self_closing = true;
 
 	element
@@ -1382,9 +1389,18 @@ fn available_modules(
 			continue;
 		};
 		let (dlc, mod_name) = files.source_of(&path);
+		let value = module_reference(files, name, mod_name.as_deref());
+
+		// Значение должно разрешаться в этот же файл: у мода без известного
+		// идентификатора своего имени нет, а простое имя нашло бы другой файл
+		// или не нашлось вовсе — такую ссылку нельзя записать.
+		if files.resolve(folder, &value).as_deref() != Some(path.as_path()) {
+			continue;
+		}
+
 		let mut item = AvailableItem {
 			kind: kind.item_kind().to_owned(),
-			name: module_reference(files, name, mod_name.as_deref()),
+			name: value,
 			archive_name: files.archive_name(&path),
 			path: path.to_string_lossy().into_owned(),
 			ui_name: None,

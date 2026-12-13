@@ -132,6 +132,7 @@ fn stress_worker(
 					kind: DocumentKind::Truck,
 					name: name.clone(),
 					archive_name: format!("[media]/classes/trucks/{name}.xml"),
+					mod_name: None,
 					fields: Vec::new(),
 				})
 				.map_err(|error| error.to_string())?;

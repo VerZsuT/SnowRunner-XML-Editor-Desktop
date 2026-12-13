@@ -139,6 +139,7 @@ fn write_mod_pak(path: &Path, files: &[(&str, &[u8])]) {
 		&sxmle_storage::zip::ArchiveUpdate {
 			changed: Vec::new(),
 			appended,
+			removed: Vec::new(),
 		},
 		|_, _| {},
 	)

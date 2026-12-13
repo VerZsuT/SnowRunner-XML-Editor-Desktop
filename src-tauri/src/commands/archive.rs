@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use crate::commands::operations::{OperationKind, ProgressThrottle, emit_progress};
 use crate::error::{AppResult, CommandError};
+use crate::save_progress::refresh_mod_entries;
 use crate::state::AppState;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -373,6 +374,9 @@ pub async fn update_archive(
 	let store = state.paths().archive_fingerprint();
 	let main = state.config().initial_path.map(PathBuf::from);
 	let checked = mod_name.is_none();
+	// Пересобранный `.pak` мода нужно отразить в `mods.json`: путь уходит в
+	// поток, а обновление записи идёт после успешной пересборки.
+	let refresh_path = (!checked).then(|| archive_path.clone());
 	let dir = match mod_name {
 		Some(name) => {
 			if name.is_empty()
@@ -436,6 +440,10 @@ pub async fn update_archive(
 	emit_state(&app, updated);
 	// Пересборка меняет файлы игры: ревизия растёт, кэши перестроятся.
 	state.bump_game_revision();
+
+	if let Some(path) = refresh_path {
+		refresh_mod_entries(state.workspace(), &[path]);
+	}
 
 	Ok(UpdateResultDto {
 		changed: result.changed,

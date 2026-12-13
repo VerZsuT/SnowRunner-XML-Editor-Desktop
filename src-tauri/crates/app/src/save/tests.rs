@@ -11,7 +11,7 @@ use std::sync::{Arc, Barrier, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use sxmle_storage::zip::ZipArchive;
+use sxmle_storage::zip::{ArchiveUpdate, ZipArchive};
 
 use crate::changes::FieldMap;
 use crate::config::Config;
@@ -19,6 +19,7 @@ use crate::documents::{DocumentInfo, DocumentKind, PendingEntry};
 use crate::game::{GameDirs, GameFiles};
 use crate::integrity::{self, ArchiveState};
 use crate::locks::ArchiveService;
+use crate::mods::ModEntry;
 use crate::paths::{DataMode, Paths};
 use crate::test_support::temp_dir;
 use crate::workspace::Workspace;
@@ -716,6 +717,109 @@ fn mcp_и_ui_используют_один_сценарий_последоват
 		"оба адаптера идут одним сценарием с одной причиной"
 	);
 	assert!(first.archives.is_empty() && second.archives.is_empty());
+
+	let _ = fs::remove_dir_all(&dir);
+}
+
+/// Собирает `.pak` из записей: пустой архив плюс добавление записей.
+fn write_pak(path: &Path, files: &[(&str, &[u8])]) {
+	if let Some(parent) = path.parent() {
+		fs::create_dir_all(parent).expect("каталог архива");
+	}
+
+	fs::write(path, empty_zip()).expect("пустой архив");
+
+	let appended = files
+		.iter()
+		.map(|(name, content)| ((*name).to_owned(), content.to_vec()))
+		.collect();
+	let update = ArchiveUpdate {
+		appended,
+		..ArchiveUpdate::default()
+	};
+
+	sxmle_storage::zip::update(path, &update, |_, _| {}).expect("записи архива");
+}
+
+/// Сохранение пересобирает только архивы изменённых документов.
+///
+/// Чистый документ чужого мода может попасть в `documents` явно (`docIds`
+/// MCP): его `.pak` не должен пересобираться из `modsTemp`, иначе внешне
+/// обновлённый мод затирается без отпечатка.
+#[test]
+fn сохранение_не_пересобирает_архив_чистого_документа_чужого_мода() {
+	let dir = temp_dir("save-clean-mod");
+	let workspace = workspace(&dir, None);
+	let paths = workspace.paths();
+
+	fs::create_dir_all(paths.templates()).expect("каталог шаблонов");
+
+	let truck = "<Truck><TruckData /></Truck>";
+	let mut mods = Vec::new();
+
+	for (mod_name, id, file) in [("mod-a", "111", "a"), ("mod-b", "222", "b")] {
+		let pak = dir.join(".modio/mods").join(id).join("pc.pak");
+		let entry = format!("classes/trucks/{file}.xml");
+
+		write_pak(&pak, &[(&entry, truck.as_bytes())]);
+
+		let size = fs::metadata(&pak).expect("размер архива").len();
+
+		workspace
+			.mods()
+			.store(ModEntry {
+				file_name: "pc.pak".to_owned(),
+				name: mod_name.to_owned(),
+				title: None,
+				path: pak.to_string_lossy().into_owned(),
+				size: size as f64,
+				crc32: None,
+			})
+			.expect("запись `mods.json`");
+
+		let document = paths
+			.mods_temp()
+			.join(mod_name)
+			.join("classes/trucks")
+			.join(format!("{file}.xml"));
+
+		fs::create_dir_all(document.parent().expect("каталог файла")).expect("каталог мода");
+		fs::write(&document, truck).expect("файл мода");
+
+		let files = GameFiles::new(GameDirs::from_paths(paths), Some(mod_name.to_owned()));
+		let info = workspace
+			.documents()
+			.open_at(&files, DocumentKind::Truck, &document)
+			.expect("документ мода");
+
+		mods.push((pak, info));
+	}
+
+	let (pak_a, info_a) = &mods[0];
+	let (pak_b, info_b) = &mods[1];
+	let other_before = fs::read(pak_b).expect("архив второго мода до сохранения");
+
+	set_attribute(&workspace, info_a, "1");
+
+	let gate = TestGate::default();
+	let outcome = save(
+		&gate,
+		&workspace,
+		&ArchiveService::new(),
+		vec![info_a.clone(), info_b.clone()],
+	);
+
+	assert_eq!(
+		outcome.archives,
+		vec![pak_a.clone()],
+		"пересобран только архив изменённого мода"
+	);
+	assert_eq!(
+		fs::read(pak_b).expect("архив второго мода после сохранения"),
+		other_before,
+		"архив чистого документа не тронут"
+	);
+	assert_eq!(outcome.saved.len(), 1, "сохранён один документ");
 
 	let _ = fs::remove_dir_all(&dir);
 }

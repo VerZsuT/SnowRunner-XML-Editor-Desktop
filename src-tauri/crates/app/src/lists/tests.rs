@@ -22,6 +22,7 @@ fn document(name: &str, fields: Vec<EditedField>) -> EditedDocument {
 		kind: DocumentKind::Truck,
 		name: name.to_owned(),
 		archive_name: format!("[media]\\classes\\trucks\\{name}.xml"),
+		mod_name: None,
 		fields,
 	}
 }
@@ -132,13 +133,55 @@ fn журнал_добавляет_и_читает_записи() {
 
 	items.replace_document(entry.clone()).unwrap();
 
-	assert_eq!(items.document(&entry.archive_name), Some(&entry));
+	assert_eq!(items.document(&entry.archive_name, None), Some(&entry));
 	assert_eq!(
-		items.document(&entry.archive_name.to_uppercase()),
+		items.document(&entry.archive_name.to_uppercase(), None),
 		Some(&entry),
 		"путь записи сравнивается без учёта регистра"
 	);
 	assert_eq!(library(&dir).documents(), [entry]);
+}
+
+#[test]
+fn журнал_различает_моды_с_одинаковым_путём_записи() {
+	// У файлов двух модов один и тот же относительный путь: без мода в ключе
+	// вторая запись заменила бы первую.
+	let dir = work_dir();
+	let mut items = library(&dir);
+	let mut first = document("ank_mk38", Vec::new());
+	let mut second = document("ank_mk38", Vec::new());
+
+	first.archive_name = "classes\\trucks\\ank_mk38.xml".to_owned();
+	first.mod_name = Some("mod_a".to_owned());
+	second.archive_name = first.archive_name.clone();
+	second.mod_name = Some("mod_b".to_owned());
+
+	items.replace_document(first.clone()).unwrap();
+	items.replace_document(second.clone()).unwrap();
+
+	assert_eq!(items.documents().len(), 2, "мод входит в ключ записи");
+	assert_eq!(
+		items.document(&first.archive_name, Some("mod_a")),
+		Some(&first)
+	);
+	assert_eq!(
+		items.document(&first.archive_name, Some("mod_b")),
+		Some(&second)
+	);
+	assert_eq!(
+		items.document(&first.archive_name, None),
+		None,
+		"записи игры с таким путём нет"
+	);
+
+	// Поле `mod` переживает запись и чтение файла журнала.
+	let reopened = library(&dir);
+
+	assert_eq!(reopened.documents().len(), 2);
+	assert_eq!(
+		reopened.document(&first.archive_name, Some("mod_b")),
+		Some(&second)
+	);
 }
 
 #[test]

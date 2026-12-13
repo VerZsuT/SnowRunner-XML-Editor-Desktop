@@ -343,6 +343,41 @@ fn каталог_адресует_файл_чужого_мода_по_иден�
 }
 
 #[test]
+fn каталог_не_предлагает_чужой_мод_без_идентификатора() {
+	// У мода без `.modio/mods/<id>` ссылки нет, а простое имя в чужом контексте
+	// нашло бы другой файл или не нашлось вовсе — кандидат не предлагается.
+	let game = TestGame::new("sockets-orphan-mod");
+	let engines = game.root.join("mods/orphan/classes/engines");
+
+	fs::create_dir_all(&engines).expect("каталог двигателей мода");
+	fs::write(
+		engines.join("e_orphan.xml"),
+		"<EngineVariants><Engine Name=\"e_orphan\" Torque=\"1\" /></EngineVariants>",
+	)
+	.expect("двигатель мода");
+
+	let texts = GameTexts::default();
+	let foreign = available(&game.files(), &texts, AvailableKind::Engines, None, None);
+
+	assert!(
+		foreign.is_empty(),
+		"значение не разрешается — кандидат не предлагается"
+	);
+
+	// В контексте самого мода обычное имя правильно и предлагается.
+	let own = available(
+		&game.files_in("orphan"),
+		&texts,
+		AvailableKind::Engines,
+		None,
+		None,
+	);
+
+	assert_eq!(own.len(), 1);
+	assert_eq!(own[0].name, "e_orphan");
+}
+
+#[test]
 fn материализует_унаследованный_сокет() {
 	let game = TestGame::new("sockets-parent");
 	game.write(
@@ -819,6 +854,133 @@ fn резолвер_находит_трак_и_аддон() {
 
 	assert_eq!(addon.name, "fuel_tank_extra");
 	assert_eq!(addon.install_type.as_deref(), Some("BumperSocket"));
+}
+
+/// Трак мода: совместимые наборы из другого мода — со ссылкой и смещением.
+const TRUCK_WITH_REFERENCES: &str = r#"<Truck>
+	<TruckData>
+		<Wheels DefaultWheelType="wheels_a">
+			<Wheel Type="wheel_front" Pos="(0; 1; 0)" />
+		</Wheels>
+		<CompatibleWheels Scale="0.65" Type="wheels_a" />
+		<CompatibleWheels Scale="0.65" Type="wheels_mrb_hvy_kaz/3280471" OffsetZ="0" RearOffsetZ="0" />
+		<CompatibleWheels Scale="0.65" Type="wheels_mrb_hvy_wide/3280471" OffsetZ="0" RearOffsetZ="0" />
+		<CompatibleWheels Scale="0.65" Type="wheels_mrb_Superheavy_mud_monster/3280471" OffsetZ="0.18" RearOffsetZ="0.18" />
+		<CompatibleWheels Scale="0.65" Type="wheels_quasi_mud_monster/3280471" OffsetZ="0.18" RearOffsetZ="0.18" />
+	</TruckData>
+</Truck>"#;
+
+/// Правка списка колёс не теряет прочих атрибутов `<CompatibleWheels>`.
+///
+/// Ссылка на набор колёс из другого мода (`<файл>/<id>`) и смещение колеса
+/// (`OffsetZ`, `RearOffsetZ`) живут только в этих элементах: элемент,
+/// собранный из пары «тип + скейл», записывает четыре колеса неправильно.
+#[test]
+fn правка_колёс_сохраняет_атрибуты_совместимых_наборов() {
+	let game = TestGame::new("sockets-wheels-attributes");
+
+	game.write("trucks", "mod_truck", TRUCK_WITH_REFERENCES);
+	game.write(
+		"wheels",
+		"wheels_b",
+		"<TruckWheels Radius=\"0.6\" Width=\"0.45\" />",
+	);
+
+	let files = game.files();
+	let path = game.path("trucks", "mod_truck");
+	let mut document = files.read_document(&path).expect("трак");
+	let view = document.clone();
+	let request = WheelsRequest {
+		add: vec!["wheels_b".to_owned()],
+		..WheelsRequest::default()
+	};
+
+	set_wheels(&mut document, &view, &files, &request).expect("колёса");
+
+	let data = resolve(&document, "/Truck/TruckData").expect("TruckData");
+	let wheels: Vec<(String, String, String)> = data
+		.children_named("CompatibleWheels")
+		.map(|element| {
+			(
+				element.attr_value("Type").unwrap_or_default(),
+				element.attr_value("OffsetZ").unwrap_or_default(),
+				element.attr_value("RearOffsetZ").unwrap_or_default(),
+			)
+		})
+		.collect();
+
+	assert_eq!(
+		wheels,
+		[
+			("wheels_a".to_owned(), String::new(), String::new()),
+			(
+				"wheels_mrb_hvy_kaz/3280471".to_owned(),
+				"0".to_owned(),
+				"0".to_owned()
+			),
+			(
+				"wheels_mrb_hvy_wide/3280471".to_owned(),
+				"0".to_owned(),
+				"0".to_owned()
+			),
+			(
+				"wheels_mrb_Superheavy_mud_monster/3280471".to_owned(),
+				"0.18".to_owned(),
+				"0.18".to_owned()
+			),
+			(
+				"wheels_quasi_mud_monster/3280471".to_owned(),
+				"0.18".to_owned(),
+				"0.18".to_owned()
+			),
+			("wheels_b".to_owned(), String::new(), String::new()),
+		]
+	);
+
+	// Снятие ссылки сравнивает значение буквально (с идентификатором мода),
+	// а прочие элементы остаются нетронутыми.
+	let view = document.clone();
+	let request = WheelsRequest {
+		remove: vec!["wheels_mrb_hvy_wide/3280471".to_owned()],
+		..WheelsRequest::default()
+	};
+
+	set_wheels(&mut document, &view, &files, &request).expect("снятие");
+
+	let data = resolve(&document, "/Truck/TruckData").expect("TruckData");
+	let wheels: Vec<(String, String, String)> = data
+		.children_named("CompatibleWheels")
+		.map(|element| {
+			(
+				element.attr_value("Type").unwrap_or_default(),
+				element.attr_value("OffsetZ").unwrap_or_default(),
+				element.attr_value("RearOffsetZ").unwrap_or_default(),
+			)
+		})
+		.collect();
+
+	assert_eq!(
+		wheels,
+		[
+			("wheels_a".to_owned(), String::new(), String::new()),
+			(
+				"wheels_mrb_hvy_kaz/3280471".to_owned(),
+				"0".to_owned(),
+				"0".to_owned()
+			),
+			(
+				"wheels_mrb_Superheavy_mud_monster/3280471".to_owned(),
+				"0.18".to_owned(),
+				"0.18".to_owned()
+			),
+			(
+				"wheels_quasi_mud_monster/3280471".to_owned(),
+				"0.18".to_owned(),
+				"0.18".to_owned()
+			),
+			("wheels_b".to_owned(), String::new(), String::new()),
+		]
+	);
 }
 
 #[test]
