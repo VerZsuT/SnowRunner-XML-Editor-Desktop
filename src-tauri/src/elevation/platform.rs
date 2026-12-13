@@ -13,7 +13,9 @@ use windows_sys::Win32::System::Threading::{
 	GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_SYNCHRONIZE, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
-use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+	FindWindowW, MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MessageBoxW, SW_SHOWNORMAL,
+};
 
 /// Сколько ждать выхода родителя перед запуском после подъёма прав.
 const PARENT_WAIT_MS: u32 = 10_000;
@@ -92,6 +94,34 @@ pub fn wait_for_process(pid: u32) {
 
 		let _ = WaitForSingleObject(handle, PARENT_WAIT_MS);
 		let _ = CloseHandle(handle);
+	}
+}
+
+/// Работает ли уже экземпляр программы: окно плагина одного экземпляра.
+///
+/// Имена задаёт `tauri-plugin-single-instance` (2.5, windows.rs): класс окна
+/// `<идентификатор>-sic`, имя `<идентификатор>-siw`. Окно только находится:
+/// активировать его из процесса без прав нельзя (UIPI не пропускает сообщения
+/// и `SetForegroundWindow` через уровни целостности).
+pub fn instance_running(identifier: &str) -> bool {
+	let class = wide(OsStr::new(&format!("{identifier}-sic")));
+	let name = wide(OsStr::new(&format!("{identifier}-siw")));
+
+	unsafe { !FindWindowW(class.as_ptr(), name.as_ptr()).is_null() }
+}
+
+/// Сообщает, что программа уже запущена.
+pub fn warn_already_running(text: &str, title: &str) {
+	let text = wide(OsStr::new(text));
+	let title = wide(OsStr::new(title));
+
+	unsafe {
+		MessageBoxW(
+			ptr::null_mut(),
+			text.as_ptr(),
+			title.as_ptr(),
+			MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND,
+		);
 	}
 }
 

@@ -5,12 +5,12 @@ import {
 	isElevated,
 	loadConfig,
 	loadPaths,
-	quitApp,
 	relaunchAsAdmin,
 	restartApp,
 	saveConfig,
 	switchDataMode
 } from '@/api/settings'
+import { quitApp } from '@/api/system'
 
 /** Клиент окна настроек: подменяется в тестах. */
 export interface SettingsClient {

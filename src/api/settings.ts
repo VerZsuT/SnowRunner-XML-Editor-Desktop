@@ -34,7 +34,7 @@ export async function restartApp(): Promise<void> {
 
 /** Запущена ли программа с правами администратора. */
 export async function isElevated(): Promise<boolean> {
-	return commands.isElevated()
+	return call(commands.isElevated())
 }
 
 /**
@@ -43,9 +43,4 @@ export async function isElevated(): Promise<boolean> {
  */
 export async function relaunchAsAdmin(): Promise<boolean> {
 	return call(commands.relaunchAsAdmin())
-}
-
-/** Закрывает программу: нужно после запуска копии с правами администратора. */
-export async function quitApp(): Promise<void> {
-	await call(commands.quitApp())
 }

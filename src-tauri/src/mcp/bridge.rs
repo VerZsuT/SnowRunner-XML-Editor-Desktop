@@ -315,6 +315,33 @@ impl AppLauncher for ProcessLauncher {
 	}
 }
 
+/// Проверка прав перед запуском редактора: `None` — запуск имеет смысл.
+///
+/// В тестах подменяется, чтобы не зависеть от прав машины и настроек.
+type ElevationCheck = fn() -> Option<&'static str>;
+
+/// Права редактора и моста не совпадают: клиент не подключится к каналу.
+///
+/// `elevated` — права самого моста, `auto_elevates` — настройка редактора.
+/// `None` — расхождения нет, запуск редактора имеет смысл.
+fn elevation_hint(elevated: bool, auto_elevates: bool) -> Option<&'static str> {
+	if elevated || !auto_elevates {
+		return None;
+	}
+
+	Some(
+		"The editor starts with administrator rights (`runAsAdmin`), so a client without them cannot use the MCP channel. Start the MCP client as administrator too, or turn `runAsAdmin` off in the editor settings.",
+	)
+}
+
+/// Проверка прав по окружению процесса.
+fn elevation_check() -> Option<&'static str> {
+	elevation_hint(
+		crate::elevation::is_elevated(),
+		crate::elevation::auto_elevates(),
+	)
+}
+
 /// Состояние моста: MCP-протокол на stdio и ленивое подключение к приложению.
 struct Bridge {
 	/// Путь к `config.json`: флаг `aiMcp` перечитывается перед каждым вызовом.
@@ -337,6 +364,9 @@ struct Bridge {
 
 	/// Предел ожидания запуска; в тестах сокращается.
 	start_timeout: Duration,
+
+	/// Проверка прав перед запуском редактора; в тестах отключается.
+	elevation: ElevationCheck,
 }
 
 impl Bridge {
@@ -355,6 +385,7 @@ impl Bridge {
 			launcher,
 			launched_at: Mutex::new(None),
 			start_timeout: APP_START_TIMEOUT,
+			elevation: elevation_check,
 		}
 	}
 
@@ -498,6 +529,14 @@ impl Bridge {
 		match self.connection().await {
 			Ok(connection) => Ok(connection),
 			Err(error) if error.code.as_str() == codes::APP_UNAVAILABLE => {
+				// Поднятый редактор не пустит клиент без прав к каналу: не
+				// запускаем окно, к которому всё равно не подключимся.
+				if let Some(hint) = (self.elevation)() {
+					eprintln!("MCP мост: {hint}");
+
+					return Err(error.with_hint(hint));
+				}
+
 				if !self.launch_app() {
 					return Err(error);
 				}
@@ -1208,6 +1247,7 @@ mod tests {
 		bridge.pipe = format!(r"\\.\pipe\sxmle-mcp-test-{}", std::process::id());
 		// Запуском редактора здесь занимается отдельная проверка.
 		bridge.launcher = None;
+		bridge.elevation = || None;
 
 		for _ in 0..2 {
 			let result = bridge.call_tool("sxmle_status".to_owned(), json!({})).await;
@@ -1234,6 +1274,8 @@ mod tests {
 		bridge.launcher = Some(Arc::new(CountingLauncher {
 			calls: Arc::clone(&calls),
 		}));
+		// Проверка прав отключена: здесь важен сам запуск процесса.
+		bridge.elevation = || None;
 		// Не ждём канал: запуск должен произойти, а приложения в тесте нет.
 		bridge.start_timeout = Duration::ZERO;
 
@@ -1244,6 +1286,55 @@ mod tests {
 			calls.load(std::sync::atomic::Ordering::SeqCst),
 			1,
 			"редактор запускается один раз"
+		);
+
+		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[test]
+	fn подсказка_о_правах_только_при_расхождении() {
+		assert!(
+			elevation_hint(false, true).is_some(),
+			"клиент без прав не подключится к поднятому редактору"
+		);
+		assert!(
+			elevation_hint(true, true).is_none(),
+			"мост уже с правами редактора"
+		);
+		assert!(
+			elevation_hint(false, false).is_none(),
+			"редактор не поднимает права"
+		);
+	}
+
+	#[tokio::test]
+	async fn расхождение_прав_не_запускает_редактор() {
+		let dir = temp_dir("elevation");
+		let config = dir.join("config.json");
+
+		std::fs::write(&config, br#"{"aiMcp":true}"#).expect("запись конфигурации");
+
+		let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+		let mut bridge = Bridge::new();
+
+		bridge.config = config;
+		bridge.pipe = format!(r"\\.\pipe\sxmle-mcp-elevation-{}", std::process::id());
+		bridge.launcher = Some(Arc::new(CountingLauncher {
+			calls: Arc::clone(&calls),
+		}));
+		bridge.elevation = || Some("client must be elevated");
+
+		let result = bridge.call_tool("sxmle_status".to_owned(), json!({})).await;
+
+		assert_eq!(result["structuredContent"]["code"], "appUnavailable");
+		assert_eq!(
+			result["structuredContent"]["hint"], "client must be elevated",
+			"подсказка объясняет, что делать"
+		);
+		assert_eq!(
+			calls.load(std::sync::atomic::Ordering::SeqCst),
+			0,
+			"окно, к которому не подключиться, не запускается"
 		);
 
 		let _ = std::fs::remove_dir_all(&dir);
@@ -1291,6 +1382,7 @@ mod tests {
 			name,
 			calls: Arc::clone(&calls),
 		}));
+		bridge.elevation = || None;
 		bridge.start_timeout = Duration::from_secs(5);
 
 		let result = bridge.call_tool("sxmle_status".to_owned(), json!({})).await;

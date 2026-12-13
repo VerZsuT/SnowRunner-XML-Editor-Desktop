@@ -1,4 +1,4 @@
-import type { Config, LegacyCandidateDto, PathsDto } from '@/api/bindings'
+import type { Config, DocumentInfo, LegacyCandidateDto, PathsDto } from '@/api/bindings'
 import { LegacyImportModal } from '@/components/legacy-import'
 import { applyConfig, fromConfigDto, useConfig } from '@/config'
 import { LOCALES } from '@/utilities/localization'
@@ -150,7 +150,9 @@ export function SettingsModal({ open, onClose, client = settingsClient }: Settin
 	 *
 	 * Флаг сохраняется сразу; при включении без прав предлагается перезапуск,
 	 * потому что текущий процесс остаётся без UAC. Отказ от UAC не отменяет
-	 * настройку: следующий запуск снова попросит права.
+	 * настройку: следующий запуск снова попросит права. С несохранёнными
+	 * документами перезапуск не предлагается: пользователь сохранит правки
+	 * и перезапустит программу вручную, флаг уже действует со следующего запуска.
 	 */
 	async function changeAdmin(enabled: boolean) {
 		if (!await update({ runAsAdmin: enabled })) {
@@ -158,6 +160,22 @@ export function SettingsModal({ open, onClose, client = settingsClient }: Settin
 		}
 
 		if (!enabled || await client.elevated().catch(() => false)) {
+			return
+		}
+
+		let dirty: DocumentInfo[]
+
+		try {
+			dirty = await client.dirty()
+		} catch (reason) {
+			message.error(toMessage(reason))
+
+			return
+		}
+
+		if (dirty.length > 0) {
+			message.warning(texts.adminDirty)
+
 			return
 		}
 
@@ -181,7 +199,8 @@ export function SettingsModal({ open, onClose, client = settingsClient }: Settin
 		})
 	}
 
-	function confirmMode(portable: boolean) {		modal.confirm({
+	function confirmMode(portable: boolean) {
+		modal.confirm({
 			title: setupTexts.modeConfirm,
 			okText: portable ? setupTexts.modePortable : setupTexts.modeInstalled,
 			cancelText: setupTexts.cancel,

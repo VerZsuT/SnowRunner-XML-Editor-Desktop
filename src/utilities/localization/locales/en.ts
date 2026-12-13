@@ -251,11 +251,12 @@ export const en: Locale = {
 		backupLimit: 'Archive copies to keep',
 		backupLimitHint: 'Each copy is a complete initial.pak',
 		runAsAdmin: 'Run as administrator',
-		runAsAdminHint: 'The program asks for administrator rights on startup: without them writing initial.pak in the game folder may be denied. With the MCP server enabled, automatic elevation is skipped: the editor and the AI client must run with the same rights',
+		runAsAdminHint: 'The program asks for administrator rights on startup: without them writing initial.pak in the game folder may be denied. The AI client (MCP) must be started as administrator just like the editor',
 		adminRestart: 'Restart the program with administrator rights?',
 		adminRestartNow: 'Restart',
 		adminLater: 'Later',
-		adminDeclined: 'Running as administrator was cancelled'
+		adminDeclined: 'Running as administrator was cancelled',
+		adminDirty: 'There are unsaved changes: save them and restart the program manually'
 	},
 
 	/** 1.4.0 data import. */

@@ -200,7 +200,7 @@ UI не парсит `selector`: он передаёт его обратно в 
 | `actions` | краны, прицепы, «Банан бандита»: правки сокетов и блокировок, снимок состояния |
 | `epf` | формат `.epf` 4.0, чтение 3.0 и миграция, `collect_fields`/`apply_fields`, `merge`, `scan`/`scan_with`, `EpfScope` |
 | `graph` | публичный путь `sxmle_app::graph` — тонкий шим; реализация в `documents::graph`: граф автомобиля, открытие связанных документов и установленных аддонов, `collect_vehicle`/`apply_vehicle` и batch-варианты, `SharedTracker` |
-| `mods` | `mods.json`, распаковка `.pak`, санитайзинг имён, синхронизация, PNG-превью из `ui/textures` |
+| `mods` | `mods.json` (`title` из `modio.json`), распаковка `.pak`, санитайзинг имён и уникальные каталоги (`entry_name`), синхронизация, PNG-превью из `ui/textures` |
 | `texts` | `strings_<язык>.str` игры и модов, UTF-16LE |
 | `lists` | избранное и изменённые файлы, атомарная запись, пакетные `replace_documents`/`mark_edited_many` |
 | `perf` | no-op без фичи `perf-trace`: метки фаз массового обмена в stderr |

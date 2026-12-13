@@ -251,11 +251,12 @@ export const ch: Locale = {
 		backupLimit: '保留的压缩包副本数量',
 		backupLimitHint: '每个副本都是完整的 initial.pak',
 		runAsAdmin: '以管理员身份运行',
-		runAsAdminHint: '启动时程序会请求管理员权限：否则可能无法写入游戏目录中的 initial.pak。启用 MCP 服务器时不会自动提升权限：编辑器和 AI 客户端必须以相同权限运行',
+		runAsAdminHint: '启动时程序会请求管理员权限：否则可能无法写入游戏目录中的 initial.pak。AI 客户端（MCP）必须像编辑器一样以管理员身份启动',
 		adminRestart: '以管理员权限重新启动程序？',
 		adminRestartNow: '重新启动',
 		adminLater: '稍后',
-		adminDeclined: '已取消以管理员身份启动'
+		adminDeclined: '已取消以管理员身份启动',
+		adminDirty: '有未保存的更改：请先保存，然后手动重新启动程序'
 	},
 
 	/** 导入 1.4.0 数据。 */

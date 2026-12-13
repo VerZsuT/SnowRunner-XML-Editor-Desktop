@@ -146,7 +146,8 @@ describe('SettingsModal', () => {
 		expect(screen.getAllByRole('switch')[3]).not.toBeChecked()
 	})
 
-	it('показывает подсказку о копиях архива при наведении', async () => {		const { backupLimit, backupLimitHint } = LOCALES[Lang.ru].settings
+	it('показывает подсказку о копиях архива при наведении', async () => {
+		const { backupLimit, backupLimitHint } = LOCALES[Lang.ru].settings
 
 		render(
 			<AntApp>
@@ -236,6 +237,28 @@ describe('SettingsModal', () => {
 
 		await waitFor(() => expect(fake.saveConfig).toHaveBeenCalledWith(expect.objectContaining({ runAsAdmin: true })))
 		expect(screen.queryByText(texts.adminRestart)).not.toBeInTheDocument()
+	})
+
+	it('не предлагает перезапуск при несохранённых документах', async () => {
+		const texts = LOCALES[Lang.ru].settings
+		const fake = client({
+			config: vi.fn(async () => ({ ...config(), runAsAdmin: false })),
+			elevated: vi.fn(async () => false),
+			dirty: vi.fn(async () => [dirtyDocument()])
+		})
+
+		render(
+			<AntApp>
+				<SettingsModal open onClose={() => {}} client={fake} />
+			</AntApp>
+		)
+
+		await userEvent.click((await screen.findAllByRole('switch'))[5])
+
+		await waitFor(() => expect(fake.saveConfig).toHaveBeenCalledWith(expect.objectContaining({ runAsAdmin: true })))
+		expect(await screen.findByText(texts.adminDirty)).toBeInTheDocument()
+		expect(screen.queryByText(texts.adminRestart)).not.toBeInTheDocument()
+		expect(fake.relaunchAsAdmin).not.toHaveBeenCalled()
 	})
 
 	it('сообщает, что запуск от администратора отменён', async () => {

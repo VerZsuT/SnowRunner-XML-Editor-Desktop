@@ -133,7 +133,7 @@ fn ссылка_на_файл_мода_ищется_по_идентификат�
 }
 
 #[test]
-fn числовой_каталог_мода_служит_идентификатором() {
+fn числовой_каталог_без_записи_в_mods_json_не_идентифицируется() {
 	let game = TestGame::new("game-mod-id-directory");
 	let mod_dir = game.root.join("mods/12345/classes/engines");
 	let mod_file = mod_dir.join("e_mod.xml");
@@ -143,8 +143,12 @@ fn числовой_каталог_мода_служит_идентификат�
 
 	let files = game.files();
 
-	assert_eq!(files.resolve("engines", "e_mod/12345"), Some(mod_file));
-	assert_eq!(files.mod_id_of("12345"), Some("12345"));
+	assert_eq!(
+		files.resolve("engines", "e_mod/12345"),
+		None,
+		"числовой каталог без записи в mods.json не резолвится"
+	);
+	assert_eq!(files.mod_id_of("12345"), None);
 }
 
 #[test]

@@ -55,11 +55,29 @@ impl ModEntry {
 	/// `None` — `.pak` лежит вне стандартного каталога mod.io (или имя каталога
 	/// не числовое): такую ссылку сопоставить не с чем.
 	pub fn resource_id(&self) -> Option<&str> {
-		let parent = Path::new(&self.path).parent()?;
-		let name = parent.file_name()?.to_str()?;
-
-		(!name.is_empty() && name.bytes().all(|byte| byte.is_ascii_digit())).then_some(name)
+		modio_id(Path::new(&self.path))
 	}
+}
+
+/// Идентификатор мода на mod.io для `.pak` из `.modio/mods/<id>`.
+///
+/// Числовое имя каталога-родителя принимается только внутри стандартного
+/// каталога mod.io: `mods` и `.modio` сравниваются без учёта регистра.
+/// `None` — `.pak` лежит в произвольном числовом каталоге или имя не числовое.
+fn modio_id(pak: &Path) -> Option<&str> {
+	let id_dir = pak.parent()?;
+	let id = id_dir.file_name()?.to_str()?;
+
+	if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+		return None;
+	}
+
+	let mods_dir = id_dir.parent()?;
+	let root_dir = mods_dir.parent()?;
+	let mods = mods_dir.file_name()?.to_str()?;
+	let root = root_dir.file_name()?.to_str()?;
+
+	(mods.eq_ignore_ascii_case("mods") && root.eq_ignore_ascii_case(".modio")).then_some(id)
 }
 
 /// Найденный `.pak` модификации, ещё не добавленный в программу.
@@ -530,9 +548,15 @@ pub fn read_title(pak: &Path) -> Option<String> {
 ///
 /// Запись с тем же путём сохраняет прежнее имя: повторное добавление файла
 /// обновляет мод, а не создаёт второй каталог. Новое имя — название из
-/// `modio.json`, иначе имя файла; `pc.pak` из каталога с номером мода получает
-/// номер вместо бесполезного `pc`. Занятое имя получает суффикс `-2`, `-3`, …
-pub fn entry_name(pak: &Path, title: Option<&str>, existing: &[ModEntry]) -> String {
+/// `modio.json`, иначе имя файла; `pc.pak` из каталога mod.io получает номер
+/// вместо бесполезного `pc`. Занятое имя получает суффикс `-2`, `-3`, …;
+/// занятыми считаются и записи списка, и существующие каталоги `dirs`.
+pub fn entry_name(
+	pak: &Path,
+	title: Option<&str>,
+	existing: &[ModEntry],
+	dirs: &[String],
+) -> String {
 	let path = pak.to_string_lossy();
 
 	if let Some(entry) = existing
@@ -554,15 +578,37 @@ pub fn entry_name(pak: &Path, title: Option<&str>, existing: &[ModEntry]) -> Str
 	let mut name = base.clone();
 	let mut counter = 1_usize;
 
-	while existing
-		.iter()
-		.any(|entry| entry.name.eq_ignore_ascii_case(&name))
-	{
+	while is_taken_name(&name, existing, dirs) {
 		counter += 1;
 		name = format!("{base}-{counter}");
 	}
 
 	name
+}
+
+/// Имя каталога занято записью списка или каталогом модов (без учёта регистра).
+fn is_taken_name(name: &str, existing: &[ModEntry], dirs: &[String]) -> bool {
+	existing
+		.iter()
+		.any(|entry| entry.name.eq_ignore_ascii_case(name))
+		|| dirs.iter().any(|dir| dir.eq_ignore_ascii_case(name))
+}
+
+/// Имена каталогов внутри `dir` по алфавиту; нет каталога — пустой список.
+pub fn dir_names(dir: &Path) -> Vec<String> {
+	let Ok(entries) = fs::read_dir(dir) else {
+		return Vec::new();
+	};
+
+	let mut names: Vec<String> = entries
+		.flatten()
+		.filter(|entry| entry.path().is_dir())
+		.map(|entry| entry.file_name().to_string_lossy().into_owned())
+		.collect();
+
+	names.sort();
+
+	names
 }
 
 /// Имя файла без названия мода: `pc.pak` заменяется номером каталога mod.io.
@@ -571,13 +617,7 @@ fn fallback_stem<'a>(pak: &'a Path, stem: &'a str) -> &'a str {
 		return stem;
 	}
 
-	let folder = pak
-		.parent()
-		.and_then(Path::file_name)
-		.and_then(|name| name.to_str())
-		.filter(|name| name.bytes().all(|byte| byte.is_ascii_digit()));
-
-	folder.unwrap_or(stem)
+	modio_id(pak).unwrap_or(stem)
 }
 
 /// Порядок найденных модов: по названию для интерфейса, затем по пути.

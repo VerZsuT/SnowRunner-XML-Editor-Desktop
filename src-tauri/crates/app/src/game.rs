@@ -366,7 +366,7 @@ pub struct GameFiles {
 	pub dlcs: Vec<String>,
 	/// Название активной модификации.
 	pub mod_name: Option<String>,
-	/// Каталоги модов по идентификатору mod.io: строится один раз на контекст.
+	/// Каталоги модов по идентификатору mod.io: из `mods.json`, один раз на контекст.
 	mod_ids: OnceLock<HashMap<String, String>>,
 	/// Кэш каталога аддонов: обход и разбор XML выполняются один раз.
 	addon_catalog: OnceLock<Arc<AddonCatalog>>,
@@ -448,9 +448,8 @@ impl GameFiles {
 	/// Каталог установленного мода по идентификатору mod.io.
 	///
 	/// Идентификатор — имя каталога `.modio/mods/<id>`, откуда взят `.pak`;
-	/// он сохраняется в `mods.json` только путём к `.pak`, поэтому карта
-	/// строится из записей списка. Каталог с числовым именем подходит и сам
-	/// по себе: так распаковывались моды без названия в `modio.json`.
+	/// он сохраняется в `mods.json` только путём к `.pak`, поэтому каталог
+	/// разрешается только через записи списка.
 	fn mod_directory(&self, mod_id: &str) -> Option<String> {
 		if !is_file_stem(mod_id) {
 			return None;
@@ -467,7 +466,10 @@ impl GameFiles {
 			.map(|(id, _)| id.as_str())
 	}
 
-	/// Карта «идентификатор mod.io → каталог `modsTemp`».
+	/// Карта «идентификатор mod.io → каталог `modsTemp`», только из `mods.json`.
+	///
+	/// Запись списка хранит путь к `.pak` в `.modio/mods/<id>`, поэтому
+	/// числовой каталог `modsTemp` без записи идентификатором не считается.
 	fn mod_index(&self) -> &HashMap<String, String> {
 		self.mod_ids.get_or_init(|| {
 			let mut map = HashMap::new();
@@ -476,19 +478,11 @@ impl GameFiles {
 				.and_then(|bytes| serde_json::from_slice(&bytes).ok())
 				.unwrap_or_default();
 
-			// Запись списка точнее каталога: имя каталога могло быть получено
-			// из названия мода, а не из идентификатора.
 			for entry in &entries {
 				if let Some(id) = entry.resource_id()
 					&& is_file_stem(&entry.name)
 				{
 					map.insert(id.to_owned(), entry.name.clone());
-				}
-			}
-
-			for name in read_dirs(&self.dirs.mods) {
-				if !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_digit()) {
-					map.entry(name.clone()).or_insert(name);
 				}
 			}
 

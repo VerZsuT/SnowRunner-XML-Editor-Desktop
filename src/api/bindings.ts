@@ -46,13 +46,16 @@ export const commands = {
 	/**  Закрывает программу. */
 	quitApp: (options?: InvokeOptions) => typedError<null, CommandError>(__TAURI_INVOKE("quit_app", undefined, options)),
 	/**  Запущен ли редактор с правами администратора. */
-	isElevated: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_elevated", undefined, options),
+	isElevated: (options?: InvokeOptions) => typedError<boolean, CommandError>(__TAURI_INVOKE("is_elevated", undefined, options)),
 	/**
 	 *  Запускает копию редактора с правами администратора.
 	 * 
 	 *  `true` — копия стартовала, текущему окну пора закрыться: копия ждёт
 	 *  выхода процесса, чтобы не стать вторым экземпляром. `false` — пользователь
 	 *  отклонил UAC или программа уже запущена с правами.
+	 * 
+	 *  Во время длительной операции перезапуск отклоняется: копия стартует
+	 *  отдельным процессом, а прежний должен выйти, не оставив недописанный архив.
 	 */
 	relaunchAsAdmin: (options?: InvokeOptions) => typedError<boolean, CommandError>(__TAURI_INVOKE("relaunch_as_admin", undefined, options)),
 	/**  Сбрасывает программу к первоначальному состоянию и перезапускает её. */

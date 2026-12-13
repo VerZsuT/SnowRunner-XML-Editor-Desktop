@@ -251,11 +251,12 @@ export const de: Locale = {
 		backupLimit: 'Anzahl aufzubewahrender Archivkopien',
 		backupLimitHint: 'Jede Kopie ist eine vollständige initial.pak',
 		runAsAdmin: 'Als Administrator starten',
-		runAsAdminHint: 'Beim Start fragt das Programm nach Administratorrechten: Ohne sie kann das Schreiben von initial.pak im Spielordner verweigert werden. Bei aktiviertem MCP-Server entfällt die automatische Erhöhung: Editor und KI-Client müssen mit denselben Rechten laufen',
+		runAsAdminHint: 'Beim Start fragt das Programm nach Administratorrechten: Ohne sie kann das Schreiben von initial.pak im Spielordner verweigert werden. Der KI-Client (MCP) muss ebenso wie der Editor als Administrator gestartet werden',
 		adminRestart: 'Das Programm mit Administratorrechten neu starten?',
 		adminRestartNow: 'Neu starten',
 		adminLater: 'Später',
-		adminDeclined: 'Start als Administrator abgebrochen'
+		adminDeclined: 'Start als Administrator abgebrochen',
+		adminDirty: 'Es gibt ungespeicherte Änderungen: Speichern Sie sie und starten Sie das Programm manuell neu'
 	},
 
 	/** Import der Daten von 1.4.0. */

@@ -57,12 +57,15 @@ pub async fn add_mod(state: State<'_, AppState>, path: String) -> AppResult<Vec<
 	// Название берётся из `modio.json` рядом с `.pak`: у модов файл обычно
 	// называется `pc.pak`, и имя файла не годится ни в подпись, ни в каталог.
 	let title = mods::read_title(&pak);
+	let target = state.paths().mods_temp();
+	// Оставшиеся на диске каталоги тоже заняты: иначе новый мод молча
+	// перезаписал бы каталог без записи в `mods.json`.
+	let dirs = mods::dir_names(&target);
 	let name = {
 		let store = state.mods();
 
-		mods::entry_name(&pak, title.as_deref(), store.entries())
+		mods::entry_name(&pak, title.as_deref(), store.entries(), &dirs)
 	};
-	let target = state.paths().mods_temp();
 	let unpack_pak = pak.clone();
 	let unpack_name = name.clone();
 	let archive = state.archive_arc();

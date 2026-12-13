@@ -498,34 +498,37 @@ fn читает_название_из_modio_json() {
 #[test]
 fn имя_каталога_мода_уникально_для_pc_pak() {
 	let dir = work_dir();
-	let first = dir.join("1765360/pc.pak");
-	let second = dir.join("176593/pc.pak");
+	let first = dir.join(".modio/mods/1765360/pc.pak");
+	let second = dir.join(".modio/mods/176593/pc.pak");
 
 	fs::create_dir_all(first.parent().unwrap()).unwrap();
 	fs::create_dir_all(second.parent().unwrap()).unwrap();
 	fs::write(&first, b"pak").unwrap();
 	fs::write(&second, b"pak").unwrap();
 
-	assert_eq!(entry_name(&first, Some("KAMAZ 65201"), &[]), "kamaz-65201");
+	assert_eq!(
+		entry_name(&first, Some("KAMAZ 65201"), &[], &[]),
+		"kamaz-65201"
+	);
 
 	let existing = vec![entry("kamaz-65201", &first.to_string_lossy())];
 
 	assert_eq!(
-		entry_name(&first, Some("KAMAZ 65201"), &existing),
+		entry_name(&first, Some("KAMAZ 65201"), &existing, &[]),
 		"kamaz-65201",
 		"повторное добавление того же файла сохраняет имя"
 	);
 	assert_eq!(
-		entry_name(&second, Some("KAMAZ 65201"), &existing),
+		entry_name(&second, Some("KAMAZ 65201"), &existing, &[]),
 		"kamaz-65201-2",
 		"занятое название получает суффикс"
 	);
 	assert_eq!(
-		entry_name(&first, None, &[]),
+		entry_name(&first, None, &[], &[]),
 		"1765360",
-		"pc.pak из каталога мода получает номер mod.io"
+		"pc.pak из каталога mod.io получает номер"
 	);
-	assert_eq!(entry_name(&second, None, &[]), "176593");
+	assert_eq!(entry_name(&second, None, &[], &[]), "176593");
 }
 
 #[test]
@@ -536,14 +539,86 @@ fn имя_каталога_без_номера_мода_остаётся_име�
 	fs::create_dir_all(pak.parent().unwrap()).unwrap();
 	fs::write(&pak, b"pak").unwrap();
 
-	assert_eq!(entry_name(&pak, None, &[]), "pc");
+	assert_eq!(
+		entry_name(&pak, None, &[], &[]),
+		"pc",
+		"вне .modio номер каталога не используется"
+	);
 
 	let existing = vec![entry("pc", &pak.to_string_lossy())];
 	let another = dir.join("other/pc.pak");
 
 	fs::create_dir_all(another.parent().unwrap()).unwrap();
 	fs::write(&another, b"pak").unwrap();
-	assert_eq!(entry_name(&another, None, &existing), "pc-2");
+	assert_eq!(entry_name(&another, None, &existing, &[]), "pc-2");
+}
+
+#[test]
+fn идентификатор_мода_берётся_только_из_modio() {
+	let dir = work_dir();
+	let outside = dir.join("12345/pc.pak");
+	let inside = dir.join(".modio/mods/3280471/pc.pak");
+
+	assert_eq!(
+		entry("mod", &outside.to_string_lossy()).resource_id(),
+		None,
+		"числовой каталог вне .modio не идентификатор"
+	);
+	assert_eq!(
+		entry("mod", &inside.to_string_lossy()).resource_id(),
+		Some("3280471")
+	);
+
+	// Регистр каталогов mod.io не важен: Windows его не различает.
+	let upper = dir.join(".MODIO/MODS/1765360/pc.pak");
+
+	assert_eq!(
+		entry("mod", &upper.to_string_lossy()).resource_id(),
+		Some("1765360")
+	);
+}
+
+#[test]
+fn занятый_каталог_без_записи_даёт_суффикс() {
+	let dir = work_dir();
+	let pak = dir.join(".modio/mods/1765360/pc.pak");
+
+	fs::create_dir_all(pak.parent().unwrap()).unwrap();
+	fs::write(&pak, b"pak").unwrap();
+
+	let dirs = vec!["kamaz-65201".to_owned()];
+
+	assert_eq!(
+		entry_name(&pak, Some("KAMAZ 65201"), &[], &dirs),
+		"kamaz-65201-2",
+		"каталог без записи в mods.json не перезаписывается"
+	);
+	assert_eq!(
+		entry_name(&pak, Some("KAMAZ 65201"), &[], &["KAMAZ-65201".to_owned()]),
+		"kamaz-65201-2",
+		"регистр имени каталога не важен"
+	);
+}
+
+#[test]
+fn имена_каталогов_сортируются() {
+	let dir = work_dir();
+
+	assert!(
+		dir_names(&dir.join("missing")).is_empty(),
+		"нет каталога — пусто"
+	);
+
+	fs::create_dir_all(dir.join("modsTemp/b")).unwrap();
+	fs::create_dir_all(dir.join("modsTemp/a")).unwrap();
+	fs::write(dir.join("modsTemp/file.txt"), b"text").unwrap();
+
+	assert_eq!(
+		dir_names(&dir.join("modsTemp")),
+		vec!["a".to_owned(), "b".to_owned()]
+	);
+
+	let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
