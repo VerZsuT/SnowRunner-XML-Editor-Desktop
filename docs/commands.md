@@ -375,7 +375,9 @@ $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '1'
 npm run tauri:build
 
 New-Item -ItemType Directory -Force release | Out-Null
-Copy-Item (Get-Item src-tauri/target/release/bundle/nsis/*.exe).FullName release/SnowRunnerXMLEditor.exe
+# В bundle/nsis остаются установщики прежних версий: брать файл текущей версии, а не *.exe
+$version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+Copy-Item ("src-tauri/target/release/bundle/nsis/SnowRunnerXMLEditor_{0}_x64-setup.exe" -f $version) release/SnowRunnerXMLEditor.exe
 
 New-Item -ItemType Directory -Force portable | Out-Null
 Copy-Item src-tauri/target/release/SnowRunnerXMLEditor.exe portable/
