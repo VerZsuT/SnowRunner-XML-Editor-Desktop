@@ -19,6 +19,21 @@ Tauri v2: Rust-ядро (`sxmle` → `sxmle-app` → `sxmle-domain` / `sxmle-sto
    - `sxmle-verify` — проверки «как в CI» перед отчётом.
 3. Исходники затронутого модуля — после docs; правки минимальные.
 
+## Память (Memorix)
+
+MCP-сервер Memorix стартует в домашнем каталоге, а не в проекте: до привязки project-scoped
+инструменты (`memorix_project_context`, `memorix_search`, `memorix_store`) отвечают ошибкой.
+Первые шаги нетривиальной задачи:
+
+1. `memorix_session_start({ projectRoot: "D:\\Projects\\SXMLE" })` — по одному разу за сессию;
+2. `memorix_project_context` с формулировкой задачи — до чтения `docs/` и исходников;
+3. продолжение прошлой работы — та же связка, brief содержит проекцию прошлой работы.
+
+Хранить только то, чего нет в `docs/` и коде: решения, грабли, причины, отклонённые варианты.
+`entityName` — модуль (`sxmle-storage`, `sxmle-app`, `web`), `topicKey` — `sxmle/<область>/<тема>`;
+текст по-русски, `filesModified` — реальные пути. По завершении — `memorix_resolve`, в конце
+сессии — `memorix_session_end`. Процедура целиком — скилл `sxmle-memory`.
+
 ## Инварианты
 
 - Rust владеет данными: webview не читает файлы, не разбирает XML и не знает zip.

@@ -92,7 +92,9 @@ PLAN-*.md
 # Промежуточные html для растеризации обложек Boosty
 boosty/
 
-.dsh/
+.dsh/*
+!.dsh/config.yaml
+!.dsh/skills/
 
 .vscode/
 .idea/
