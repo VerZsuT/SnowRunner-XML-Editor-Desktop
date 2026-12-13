@@ -108,3 +108,7 @@ plans/
 # Rust / Tauri
 src-tauri/target/
 src-tauri/gen/schemas/
+
+# Артефакты релизной сборки
+release/
+portable/
