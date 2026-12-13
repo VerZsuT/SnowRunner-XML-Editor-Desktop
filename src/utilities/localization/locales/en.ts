@@ -473,32 +473,32 @@ export const en: Locale = {
 		title: "What's new in the version",
 		changes: [
 			{
-				title: 'Tauri instead of Electron',
-				text: 'The editor runs on Tauri (Rust) and is more than 30% faster. The installer is about 7.5 MB (10× smaller), the installed app about 20 MB (15× smaller). WinRAR is no longer needed.'
+				title: 'Mod edits',
+				text: 'Changes to mod files replace the .pak entry under its archive name and update mods.json: the game sees the edit, and Update mods does not unpack the mod again.'
 			},
 			{
-				title: 'React instead of Vue',
-				text: 'The interface is more responsive, animations are smoother.'
+				title: 'Socket catalog',
+				text: 'Engine, gearbox, suspension and wheel lists show every file of the kind: the current one is marked, and a mod file is offered as a <file>/<id> link.'
 			},
 			{
-				title: 'Bulk export and import',
-				text: 'Export all trucks to a single .epf file and import them back; settings are easier to move between devices and share with others.'
+				title: 'Compatible wheels',
+				text: 'After adding or removing a set, compatible wheels with a mod file link keep OffsetZ and RearOffsetZ.'
 			},
 			{
-				title: 'Addon contents',
-				text: 'Addon content changes can be exported and imported: they survive game updates and can be shared.'
+				title: 'Mods in the log and .epf',
+				text: 'Files of different mods with the same path are no longer mixed up on import or in the field log.'
 			},
 			{
-				title: 'initial.pak changes',
-				text: 'After a game update, choose what to keep: your changes or the game changes.'
+				title: 'Saving',
+				text: 'A clean document of another mod no longer rebuilds its .pak from the temporary folder.'
 			},
 			{
-				title: 'MCP server',
-				text: 'An AI agent finds a truck and edits parameters through the editor core; the archive is rebuilt the usual way.'
+				title: 'Mod titles and Type',
+				text: 'The mod list shows the name from modio.json and Select all; a <file>/<id> link in Type opens the file of the given mod.'
 			},
 			{
-				title: 'Requirements',
-				text: 'Windows 10 or 11 (x64) and WebView2.'
+				title: 'Administrator launch',
+				text: 'UAC at startup is on by default: declining does not close the program, and a repeated launch does not ask again.'
 			}
 		]
 	},

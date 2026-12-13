@@ -473,32 +473,32 @@ export const de: Locale = {
 		title: 'Was ist neu in der Version',
 		changes: [
 			{
-				title: 'Tauri statt Electron',
-				text: 'Der Editor läuft auf Tauri (Rust) und ist über 30 % schneller. Der Installer ist etwa 7,5 MB groß (10-mal kleiner), die installierte App etwa 20 MB (15-mal kleiner). WinRAR wird nicht mehr benötigt.'
+				title: 'Änderungen an Mods',
+				text: 'Änderungen an Moddateien ersetzen den Eintrag im .pak unter seinem Archivnamen und aktualisieren mods.json: Das Spiel sieht die Änderung, und Mods aktualisieren entpackt den Mod nicht erneut.'
 			},
 			{
-				title: 'React statt Vue',
-				text: 'Die Oberfläche reagiert schneller, die Animationen sind flüssiger.'
+				title: 'Katalog der Anschlüsse',
+				text: 'Listen für Motoren, Getriebe, Aufhängungen und Räder zeigen alle Dateien der Art: die aktuelle ist markiert, eine Moddatei wird als Link <Datei>/<id> angeboten.'
 			},
 			{
-				title: 'Export und Import in großen Mengen',
-				text: 'Alle Fahrzeuge werden in eine einzelne .epf-Datei exportiert und wieder importiert; Einstellungen lassen sich leichter zwischen Geräten übertragen und mit anderen teilen.'
+				title: 'Kompatible Räder',
+				text: 'Nach dem Hinzufügen oder Entfernen eines Satzes behalten kompatible Räder mit Moddatei-Link OffsetZ und RearOffsetZ.'
 			},
 			{
-				title: 'Inhalt von Addons',
-				text: 'Änderungen am Inhalt von Addons lassen sich exportieren und importieren: Sie überstehen Spielupdates und können weitergegeben werden.'
+				title: 'Mods im Journal und .epf',
+				text: 'Dateien verschiedener Mods mit gleichem Pfad werden beim Import und im Feldjournal nicht mehr verwechselt.'
 			},
 			{
-				title: 'Änderungen an initial.pak',
-				text: 'Nach einem Spielupdate lässt sich wählen, was bleibt: eigene Änderungen oder die des Spiels.'
+				title: 'Speichern',
+				text: 'Ein unverändertes Dokument eines anderen Mods baut sein .pak nicht mehr aus dem temporären Ordner neu.'
 			},
 			{
-				title: 'MCP-Server',
-				text: 'Ein KI-Agent findet das Fahrzeug und ändert Parameter über den Editor-Kern; das Archiv wird wie gewohnt neu gebaut.'
+				title: 'Modnamen und Type',
+				text: 'Die Modliste zeigt den Namen aus modio.json und Alle auswählen; ein Link <Datei>/<id> in Type öffnet die Datei des angegebenen Mods.'
 			},
 			{
-				title: 'Voraussetzungen',
-				text: 'Windows 10 oder 11 (x64) und WebView2.'
+				title: 'Start als Administrator',
+				text: 'UAC beim Start ist standardmäßig aktiv: Eine Ablehnung schließt das Programm nicht, und ein erneuter Start fragt nicht erneut.'
 			}
 		]
 	},
