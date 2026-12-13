@@ -34,6 +34,8 @@ React: the installer is about 7.5 MB and WinRAR is no longer needed.
 - **Game updates.** After `initial.pak` is replaced the editor finds its edits and restores the
   parameters: keep “mine” or the game's values, with a preview and cancellation.
 - **Mods.** Custom `.pak` files, images and translations; sync, favourites and an edited marker.
+  The list shows names from `modio.json` alongside “Select all”, and `Type` accepts a reference to
+  another mod's file: `<file>/<id>`.
 - **Data safety.** Backups, archive integrity checks and atomic writes; the game must be closed,
   otherwise saving refuses instead of corrupting the archive.
 - **MCP for AI agents.** An agent finds a file by human words, reads and edits parameters through
@@ -51,7 +53,10 @@ React: the installer is about 7.5 MB and WinRAR is no longer needed.
 Download from the [latest release](https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/releases/latest)
 or the [download page](https://verzsut.github.io/SnowRunner-XML-Editor-Desktop/). Windows 10 or 11
 (x64) and WebView2 are required: it ships with Windows 11, while the Windows 10 installer fetches
-it when there is internet access. No administrator rights are needed.
+it when there is internet access. The program asks the system for administrator rights (UAC) on
+start: without them writing `initial.pak` of a game installed in `Program Files` may be denied.
+Declining the prompt does not close the editor — it simply runs without rights. The elevation can
+be turned off in the settings.
 
 ### Upgrading from 1.4.0
 

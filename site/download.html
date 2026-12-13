@@ -6,7 +6,7 @@
 	<meta content='IE=edge' http-equiv='X-UA-Compatible'>
 	<meta content='width=device-width, initial-scale=1.0' name='viewport'>
 	<meta
-		content='Скачать SnowRunner XML Editor 2.0.1 для Windows 10 и 11: установщик .exe или портативная версия .zip, требования, список изменений и история версий.'
+		content='Скачать SnowRunner XML Editor 2.0.2 для Windows 10 и 11: установщик .exe или портативная версия .zip, требования, список изменений и история версий.'
 		name='description'>
 	<meta
 		content='SnowRunner XML Editor Desktop, SnowRunner XML Editor, SnowRunner, XML, Editor, Desktop, скачать, бесплатно, редактор, редактор файлов, Tauri, Rust, портативная версия'
@@ -20,7 +20,7 @@
 	<meta content='https://verzsut.github.io/SnowRunner-XML-Editor-Desktop/download.html' property='og:url'>
 	<link href='./icon.svg' rel='icon' type='image/svg+xml'>
 	<link href='./style.css' rel='stylesheet'>
-	<title>Скачать SnowRunner XML Editor 2.0.1</title>
+	<title>Скачать SnowRunner XML Editor 2.0.2</title>
 </head>
 
 <body>
@@ -48,7 +48,7 @@
 		<section class='hero'>
 			<div class='hero__inner'>
 				<div class='hero__content'>
-					<p class='eyebrow'>Версия 2.0.1 · Tauri / Rust</p>
+					<p class='eyebrow'>Версия 2.0.2 · Tauri / Rust</p>
 					<h1>SnowRunner XML Editor</h1>
 					<p class='hero__lead'>
 						Визуальный редактор XML-файлов SnowRunner: распаковывает нужные файлы из
@@ -57,11 +57,11 @@
 					</p>
 					<div class='hero__actions'>
 						<a class='btn btn--primary'
-							href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/releases/download/v2.0.1/SnowRunnerXMLEditor.exe'>
+							href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/releases/download/v2.0.2/SnowRunnerXMLEditor.exe'>
 							Скачать установщик <span class='btn__meta'>.exe</span>
 						</a>
 						<a class='btn btn--ghost'
-							href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/releases/download/v2.0.1/SnowRunnerXMLEditor.zip'>
+							href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/releases/download/v2.0.2/SnowRunnerXMLEditor.zip'>
 							Портативная версия <span class='btn__meta'>.zip</span>
 						</a>
 					</div>
@@ -97,11 +97,12 @@
 					<ul class='checklist'>
 						<li>Устанавливает программу в систему.</li>
 						<li>Данные хранит в <code>%APPDATA%\SnowRunner XML Editor</code>.</li>
-						<li>Запускается без прав администратора.</li>
+						<li>Спрашивает UAC при запуске: права нужны для записи
+							<code>initial.pak</code>.</li>
 						<li>WebView2 поставит сам, если есть доступ в интернет.</li>
 					</ul>
 					<a class='btn btn--primary btn--block'
-						href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/releases/download/v2.0.1/SnowRunnerXMLEditor.exe'>
+						href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/releases/download/v2.0.2/SnowRunnerXMLEditor.exe'>
 						Скачать установщик
 					</a>
 				</article>
@@ -120,7 +121,7 @@
 						<li>Удобно носить на флешке и быстро переносить между ПК.</li>
 					</ul>
 					<a class='btn btn--secondary btn--block'
-						href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/releases/download/v2.0.1/SnowRunnerXMLEditor.zip'>
+						href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/releases/download/v2.0.2/SnowRunnerXMLEditor.zip'>
 						Скачать архив
 					</a>
 				</article>
@@ -137,7 +138,10 @@
 				</div>
 				<div class='requirement'>
 					<h3>Права</h3>
-					<p>Запуск и работа не требуют прав администратора.</p>
+					<p>При запуске система спросит подтверждение (UAC): права нужны, чтобы писать
+						<code>initial.pak</code> игры из <code>Program Files</code>. Отказ не закрывает
+						редактор — он работает без прав, но сохранение может быть запрещено. Подъём
+						прав выключается в настройках.</p>
 				</div>
 				<div class='requirement'>
 					<h3>Переход с 1.4.0</h3>
@@ -215,29 +219,31 @@
 		<section class='section' id='whats-new'>
 			<div class='panel'>
 				<div class='panel__head'>
-					<span class='badge'>v2.0.1</span>
+					<span class='badge'>v2.0.2</span>
 					<h2>Что нового</h2>
 				</div>
 				<p class='panel__lead'>
-					Переход на Tauri и React, массовый обмен настройками, сохранение содержимого
-					аддонов, выбор изменений после обновления игры и MCP-сервер для ИИ-агентов.
+					Названия модов из modio.json и «Выбрать все», ссылки на файлы модов в
+					<code>Type</code>, запуск с правами администратора и исправления по итогам
+					аудита. Основа 2.0.0 — Tauri, React, массовый обмен настройками и MCP — в истории
+					версий ниже.
 				</p>
 				<ul class='release-notes release-notes--detailed'>
-					<li><strong>Tauri вместо Electron.</strong> Редактор работает на Tauri (Rust) и
-						стал более чем на 30% быстрее. Установщик занимает около 7,5 МБ (в 10 раз
-						меньше), установленная программа — около 20 МБ (в 15 раз меньше). WinRAR
-						больше не нужен.</li>
-					<li><strong>React вместо Vue.</strong> Интерфейс отзывчивее, анимации плавнее.</li>
-					<li><strong>Массовый экспорт и импорт.</strong> Все автомобили экспортируются в
-						один файл .epf и импортируются обратно; настройки проще переносить между
-						устройствами и передавать другим.</li>
-					<li><strong>Содержимое аддонов.</strong> Изменения содержимого аддонов
-						экспортируются и импортируются: не пропадают после обновления игры и
-						передаются другим.</li>
-					<li><strong>Изменения initial.pak.</strong> После обновления игры можно выбрать,
-						какие изменения оставить: свои или игровые.</li>
-					<li><strong>MCP-сервер.</strong> ИИ-агент находит автомобиль и меняет параметры
-						через ядро редактора; архив пересобирается штатным путём.</li>
+					<li><strong>Названия модов.</strong> В списке найденных модов видно название из
+						<code>modio.json</code>, а не одинаковые <code>pc.pak</code>; каталог
+						<code>modsTemp</code> называется так же и не перезаписывает соседний.</li>
+					<li><strong>«Выбрать все».</strong> Галочка над списком отмечает все видимые моды
+						и не трогает скрытые фильтром.</li>
+					<li><strong>Ссылки на файлы модов.</strong> <code>Type="&lt;файл&gt;/&lt;id&gt;"</code>
+						открывает файл из указанного мода и пишет в его архив; список доступного
+						сразу отдаёт такую ссылку.</li>
+					<li><strong>Запуск от администратора.</strong> Настройка включена по умолчанию:
+						UAC при старте, повторный запуск без лишнего запроса, отказ не закрывает
+						программу. Перезапуск с правами отклоняется во время длительной операции.</li>
+					<li><strong>Исправления аудита.</strong> Мост <code>--mcp</code> подсказывает про
+						права вместо неподключаемого окна, имена каталогов модов учитывают уже
+						распакованные, сохранение документа мода в его <code>.pak</code> покрыто
+						тестом.</li>
 				</ul>
 			</div>
 		</section>
@@ -253,6 +259,76 @@
 			</div>
 
 			<div class='history'>
+				<details class='release-item' open>
+					<summary>
+						<span class='release-item__version'>v2.0.2</span>
+						<span class='release-item__meta'>Windows 10 | 11 (x64)</span>
+					</summary>
+					<div class='release-item__body'>
+						<ul class='release-notes'>
+							<li>Названия модов из modio.json и «Выбрать все» в списке найденных модов.</li>
+							<li>Ссылки на файлы модов в атрибутах Type и CompatibleWheels.</li>
+							<li>Запуск от имени администратора включён по умолчанию: UAC при старте.</li>
+							<li>Исправления по итогам аудита: права при старте, мост --mcp, имена
+								каталогов модов, тест сохранения модового .pak.</li>
+						</ul>
+						<div class='release-item__actions'>
+							<a class='btn btn--secondary btn--sm'
+								href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/releases/download/v2.0.2/SnowRunnerXMLEditor.exe'>Скачать
+								.exe</a>
+							<a class='btn btn--quiet btn--sm'
+								href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/releases/download/v2.0.2/SnowRunnerXMLEditor.zip'>Скачать
+								.zip</a>
+						</div>
+					</div>
+				</details>
+
+				<details class='release-item'>
+					<summary>
+						<span class='release-item__version'>v2.0.1</span>
+						<span class='release-item__meta'>Windows 10 | 11 (x64)</span>
+					</summary>
+					<div class='release-item__body'>
+						<ul class='release-notes'>
+							<li>Пять исправлений безопасности MCP: право записи проверяется в момент
+								записи, отмена возвращает файл записи, пути документов, общий лимит
+								распаковки архива.</li>
+						</ul>
+						<div class='release-item__actions'>
+							<a class='btn btn--secondary btn--sm'
+								href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/releases/download/v2.0.1/SnowRunnerXMLEditor.exe'>Скачать
+								.exe</a>
+							<a class='btn btn--quiet btn--sm'
+								href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/releases/download/v2.0.1/SnowRunnerXMLEditor.zip'>Скачать
+								.zip</a>
+						</div>
+					</div>
+				</details>
+
+				<details class='release-item'>
+					<summary>
+						<span class='release-item__version'>v2.0.0</span>
+						<span class='release-item__meta'>Windows 10 | 11 (x64)</span>
+					</summary>
+					<div class='release-item__body'>
+						<ul class='release-notes'>
+							<li>Переход на Tauri (Rust) и React: установщик около 7,5 МБ, WinRAR не
+								нужен.</li>
+							<li>Массовый экспорт и импорт всех автомобилей в .epf, содержимое аддонов.</li>
+							<li>Выбор изменений после обновления игры и MCP-сервер для ИИ-агентов.</li>
+							<li>Перенос данных установленной или портативной 1.4.0 при первом запуске.</li>
+						</ul>
+						<div class='release-item__actions'>
+							<a class='btn btn--secondary btn--sm'
+								href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/releases/download/v2.0.0/SnowRunnerXMLEditor.exe'>Скачать
+								.exe</a>
+							<a class='btn btn--quiet btn--sm'
+								href='https://github.com/VerZsuT/SnowRunner-XML-Editor-Desktop/releases/download/v2.0.0/SnowRunnerXMLEditor.zip'>Скачать
+								.zip</a>
+						</div>
+					</div>
+				</details>
+
 				<details class='release-item'>
 					<summary>
 						<span class='release-item__version'>v1.4.0</span>
